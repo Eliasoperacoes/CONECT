@@ -51,7 +51,16 @@ export const formatarJornada = (minutos?: number): string => {
  */
 export const montarFicha = (
   c: Colaborador,
-  opcoes: { incluirVazios?: boolean; responsavel?: Colaborador | null } = {}
+  opcoes: {
+    incluirVazios?: boolean;
+    responsavel?: Colaborador | null;
+    /**
+     * O dia a que o documento se refere. O espelho de novembro de 2026
+     * mostra o turno de novembro (com os 10 minutos), e não o de hoje —
+     * ver `FIM_DOS_10_MINUTOS`. Sem data, é o horário vigente.
+     */
+    data?: string;
+  } = {}
 ): CampoDaFicha[] => {
   const campos: CampoDaFicha[] = [
     { chave: 'nome', rotulo: 'Nome completo', valor: c.nome },
@@ -84,11 +93,11 @@ export const montarFicha = (
        * 4h45 dizia 5h00, e o espelho dela previa 4h45: a ficha
        * desmentindo o documento que ela assina.
        */
-      valor: formatarJornada(minutosDeDiaUtilDe(c)),
+      valor: formatarJornada(minutosDeDiaUtilDe(c, opcoes.data)),
     },
     // O turno não é enfeite: é dele que sai o horário cobrado na batida e o
     // previsto do dia. Num espelho de ponto, é o que explica o saldo.
-    { chave: "turno", rotulo: "Turno", valor: turnoDe(c).nome },
+    { chave: "turno", rotulo: "Turno", valor: turnoDe(c, opcoes.data).nome },
     { chave: 'ramal', rotulo: 'Ramal', valor: c.ramal || '' },
     { chave: 'telefone', rotulo: 'Telefone', valor: c.telefone || '', sensivel: true },
     { chave: 'email', rotulo: 'E-mail', valor: c.email || '', sensivel: true },
@@ -105,9 +114,11 @@ export const montarFicha = (
  */
 export const linhasDeIdentificacao = (
   c: Colaborador,
-  responsavel?: Colaborador | null
+  responsavel?: Colaborador | null,
+  /** O começo do período do documento: o turno e a jornada daquele tempo. */
+  data?: string
 ): CampoDaFicha[] => {
-  const tudo = montarFicha(c, { incluirVazios: true, responsavel });
+  const tudo = montarFicha(c, { incluirVazios: true, responsavel, data });
   const daFicha = (chave: string): CampoDaFicha =>
     tudo.find((campo) => campo.chave === chave) || { chave, rotulo: chave, valor: '' };
 

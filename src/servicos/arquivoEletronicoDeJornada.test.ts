@@ -179,3 +179,37 @@ test('o texto livre não leva o delimitador nem quebra a linha, e respeita o tam
   expect(textoDoAej('x'.repeat(200))).toHaveLength(150);
   expect(dataHoraDoAej('2026-10-05T23:59:59.000Z')).toBe('2026-10-05T20:59:00-0300');
 });
+
+/*
+  O FIM DOS 10 MINUTOS (01/12/2026): um arquivo que atravessa a virada leva
+  os DOIS horários do turno A — o de 8h10 com o código de sempre, para o
+  arquivo de novembro não mudar, e o de 8h com código próprio. Com um
+  código só, o último gravado venceria, e novembro sairia com o relógio de
+  dezembro.
+*/
+test('o AEJ de 30/11 a 01/12 traz o A de 8h10 (código "A") e o de 8h (código "A2")', () => {
+  const dia = (data: string, horas: string[], nsr: number) => ({
+    data,
+    sequencia: QUATRO,
+    marcacoes: horas.map((h, i) => batida(`${data}-${i}`, data, QUATRO[i], h, { nsr: nsr + i })),
+    falta: false,
+  });
+  const virada: VinculoDoAej = {
+    colaborador: pessoa('ana', 'Ana Conceição', { dataAdmissao: '2026-01-01' }),
+    cpf: '12345678909',
+    dias: [
+      dia('2026-11-30', ['07:30', '12:30', '14:00', '17:10'], 1),
+      dia('2026-12-01', ['07:30', '12:30', '14:00', '17:00'], 5),
+    ],
+    originais: [],
+    ajustes: [],
+  };
+  const arquivo = montarAej({ ...base([virada]), inicio: '2026-11-30', fim: '2026-12-01' });
+  expect(arquivo.filter((l) => l.startsWith('04|'))).toEqual([
+    '04|A|490|0730|1230|1400|1710',
+    '04|A2|480|0730|1230|1400|1700',
+  ]);
+  // Cada marcação aponta o horário do SEU dia
+  expect(arquivo.find((l) => l.startsWith('05|1|2026-11-30T07:30'))).toContain('|A|');
+  expect(arquivo.find((l) => l.startsWith('05|1|2026-12-01T07:30'))).toContain('|A2|');
+});

@@ -13,9 +13,9 @@ var NIVEL_TI = 5;
 var TURNOS = [
   {
     chave: "A",
-    nome: "Turno A · 07:30 às 17:10",
+    nome: "Turno A · 07:30 às 17:00",
     entrada: "07:30",
-    saida: "17:10",
+    saida: "17:00",
     intervalo: { saida: "12:30", retorno: "14:00", desconta: true },
     perfil: "integral",
     sabado: true,
@@ -23,8 +23,8 @@ var TURNOS = [
   },
   {
     chave: "B",
-    nome: "Turno B · 08:20 às 18:00",
-    entrada: "08:20",
+    nome: "Turno B · 08:30 às 18:00",
+    entrada: "08:30",
     saida: "18:00",
     intervalo: { saida: "11:00", retorno: "12:30", desconta: true },
     perfil: "integral",
@@ -33,9 +33,9 @@ var TURNOS = [
   },
   {
     chave: "C",
-    nome: "Turno C · 08:00 às 17:40 · filiais",
+    nome: "Turno C · 08:00 às 17:30 · filiais",
     entrada: "08:00",
-    saida: "17:40",
+    saida: "17:30",
     intervalo: { saida: "11:00", retorno: "12:30", desconta: true, livre: true },
     perfil: "integral",
     sabado: true,
@@ -43,8 +43,8 @@ var TURNOS = [
   },
   {
     chave: "D",
-    nome: "Turno D · 08:20 às 18:00 · filiais",
-    entrada: "08:20",
+    nome: "Turno D · 08:30 às 18:00 · filiais",
+    entrada: "08:30",
     saida: "18:00",
     intervalo: { saida: "12:30", retorno: "14:00", desconta: true, livre: true },
     perfil: "integral",
@@ -86,6 +86,15 @@ var TURNOS = [
     sabado: true
   }
 ];
+var FIM_DOS_10_MINUTOS = "2026-12-01";
+var HORARIOS_COM_OS_10_MINUTOS = {
+  A: { nome: "Turno A · 07:30 às 17:10", entrada: "07:30", saida: "17:10" },
+  B: { nome: "Turno B · 08:20 às 18:00", entrada: "08:20", saida: "18:00" },
+  C: { nome: "Turno C · 08:00 às 17:40 · filiais", entrada: "08:00", saida: "17:40" },
+  D: { nome: "Turno D · 08:20 às 18:00 · filiais", entrada: "08:20", saida: "18:00" }
+};
+var TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MINUTOS);
+var temOs10Minutos = (data) => !!data && data < FIM_DOS_10_MINUTOS;
 var TURNO_SABADO = { entrada: "08:00", saida: "12:00" };
 var INICIO_DA_COBRANCA_DE_FALTAS = "2026-10-01";
 var inicioDoPontoDe = (c) => {
@@ -109,12 +118,14 @@ var minutosPausaDoTurno = (turno) => {
   return emMinutos(turno.intervalo.retorno) - emMinutos(turno.intervalo.saida);
 };
 var turnosDoPerfil = (ehEstagio) => TURNOS.filter((t) => t.perfil === (ehEstagio ? "estagio" : "integral"));
-var turnoDe = (colaborador) => {
+var turnoDe = (colaborador, data) => {
   if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio && !problemaNoHorarioProprio(colaborador.horarioProprio)) {
     return turnoDoHorarioProprio(colaborador.horarioProprio, ehDeEstagio(colaborador));
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
-  return doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
+  const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
+  const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
+  return antigo ? { ...turno, ...antigo } : turno;
 };
 var TURNO_PROPRIO = "P";
 var PAUSA_QUE_NAO_DESCONTA_MINUTOS = 15;
@@ -157,10 +168,12 @@ var turnoDoHorarioProprio = (h, ehEstagio) => {
 };
 var MINUTOS_SABADO = emMinutos(TURNO_SABADO.saida) - emMinutos(TURNO_SABADO.entrada);
 var JORNADA_CLT_DIA_UTIL = 8 * 60;
-var compensacaoDoSabadoDe = (colaborador) => {
+var compensacaoDoSabadoDe = (colaborador, data) => {
+  if (!temOs10Minutos(data))
+    return 0;
   if (colaborador?.cargaHorariaDiariaMinutos != null)
     return 0;
-  const turno = turnoDe(colaborador);
+  const turno = turnoDe(colaborador, data);
   if (turno.perfil !== "integral")
     return 0;
   return Math.max(0, minutosDoTurno(turno) - JORNADA_CLT_DIA_UTIL);
@@ -170,7 +183,7 @@ var MINUTOS_SEMANA_PADRAO = CARGA_HORARIA_PADRAO_MINUTOS * 5 + MINUTOS_SABADO;
 var MINUTOS_SEMANA_ESTAGIO = 30 * 60;
 var MINUTOS_DIA_ESTAGIO = 6 * 60;
 var ehDeEstagio = (colaborador) => (colaborador?.setor || "").toLowerCase().includes("está") || (colaborador?.setor || "").toLowerCase().includes("esta") || (colaborador?.cargo || "").toLowerCase().includes("estagi");
-var minutosDeDiaUtilDe = (colaborador) => colaborador?.cargaHorariaDiariaMinutos != null ? colaborador.cargaHorariaDiariaMinutos : minutosDoTurno(turnoDe(colaborador)) - compensacaoDoSabadoDe(colaborador);
+var minutosDeDiaUtilDe = (colaborador, data) => colaborador?.cargaHorariaDiariaMinutos != null ? colaborador.cargaHorariaDiariaMinutos : minutosDoTurno(turnoDe(colaborador, data)) - compensacaoDoSabadoDe(colaborador, data);
 var cargaSemanalDe = (colaborador) => {
   if (colaborador?.cargaSemanalMinutos != null) {
     return colaborador.cargaSemanalMinutos;
@@ -395,20 +408,20 @@ var cargaPrevistaEmMinutos = (colaborador, data) => {
   if (ehSabado(data)) {
     if (!trabalhaNoSabado(colaborador))
       return 0;
-    const turno = turnoDe(colaborador);
+    const turno = turnoDe(colaborador, data);
     if (turno.perfil !== "estagio")
       return MINUTOS_SABADO;
-    const uteis = minutosDeDiaUtilDe(colaborador) * 5;
+    const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
     return Math.min(MINUTOS_SABADO, Math.max(0, cargaSemanalDe(colaborador) - uteis));
   }
-  return minutosDeDiaUtilDe(colaborador);
+  return minutosDeDiaUtilDe(colaborador, data);
 };
 var compensacaoEsperadaDoDia = (colaborador, data) => {
   if (!colaborador || ehDiaDeFolga(data) || ehSabado(data))
     return 0;
   if (fonte.feriadoEm(data, colaborador.loja))
     return 0;
-  return compensacaoDoSabadoDe(colaborador);
+  return compensacaoDoSabadoDe(colaborador, data);
 };
 var horariosEsperadosDoDia = (colaborador, data) => {
   const esperadas = marcacoesEsperadas(data, colaborador);
@@ -418,7 +431,7 @@ var horariosEsperadosDoDia = (colaborador, data) => {
     const [h, m] = hora.split(":").map(Number);
     return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
   };
-  const turno = turnoDe(colaborador);
+  const turno = turnoDe(colaborador, data);
   const horarios = ehSabado(data) ? esperadas.length === 2 ? {
     entrada: emMinutos(TURNO_SABADO.entrada),
     saida: emMinutos(TURNO_SABADO.saida)
@@ -478,7 +491,7 @@ var jornadaDoDia = (colaboradorId, data) => {
   const minutosPrevistos = cargaPrevistaEmMinutos(colaborador, data);
   const completa = marcacoesEsperadas(data, colaborador).every((tipo) => !!marcacoes[tipo]);
   const emAndamento = entrada !== null && saida === null;
-  const pausa = ehSabado(data) ? 0 : minutosPausaDoTurno(turnoDe(colaborador));
+  const pausa = ehSabado(data) ? 0 : minutosPausaDoTurno(turnoDe(colaborador, data));
   const faltando = minutosPrevistos - minutosTrabalhados;
   const abatidoPelaPausa = minutosTrabalhados > 0 && faltando > 0 ? Math.min(pausa, faltando) : 0;
   const minutosPrevistosEfetivos = minutosPrevistos - abatidoPelaPausa;
@@ -1098,6 +1111,7 @@ var fecharCompensacao = (anterior, juntada, folgas) => {
   const consumida = Math.min(disponivel, Math.max(0, folgas) * MINUTOS_SABADO);
   return { consumida, saldoFinal: disponivel - consumida };
 };
+var saldoQueChegaAoMes = (mes, saldoDoMesAnterior) => `${mes}-01` >= FIM_DOS_10_MINUTOS ? 0 : saldoDoMesAnterior;
 var mesAnterior = (mes) => {
   const [ano, m] = mes.split("-").map(Number);
   return m === 1 ? `${ano - 1}-12` : `${ano}-${String(m - 1).padStart(2, "0")}`;
@@ -1204,7 +1218,7 @@ var planejarApuracao = (dados, opcoes) => {
     const datas = listarDatasDoPeriodo(inicio, fim);
     const juntada = datas.reduce((t, d) => t + jornadaDoDia(pessoa.id, d).compensacaoMinutos, 0);
     const folgas = datas.filter((d) => folgouNoSabado(pessoa.id, d)).length;
-    const anterior = gravados.get(`${pessoa.id}|${mesAnterior(mes)}`)?.saldoFinal ?? 0;
+    const anterior = saldoQueChegaAoMes(mes, gravados.get(`${pessoa.id}|${mesAnterior(mes)}`)?.saldoFinal ?? 0);
     const atual = gravados.get(`${pessoa.id}|${mes}`);
     if (!atual && juntada === 0 && anterior === 0 && folgas === 0)
       continue;

@@ -53,14 +53,20 @@ beforeEach(() => {
   });
 });
 
-test('C e D fecham 8h10 como A e B: 8h da CLT e 10 minutos da compensação do sábado', () => {
+test('C e D fechavam 8h10 até 30/11/2026 (8h da CLT + 10 min de compensação) e 8h desde 01/12', () => {
   for (const chave of ['C', 'D']) {
-    expect(minutosDoTurno(acharTurno(chave))).toBe(490);
-    expect(compensacaoDoSabadoDe(pessoa(chave))).toBe(10);
+    // Até 30/11: o relógio de 8h10, e os 10 minutos eram compensação
+    expect(minutosDoTurno(turnoDe(pessoa(chave), '2026-11-30'))).toBe(490);
+    expect(compensacaoDoSabadoDe(pessoa(chave), '2026-11-30')).toBe(10);
+    // Desde 01/12: 8h no relógio, e compensação nenhuma
+    expect(minutosDoTurno(acharTurno(chave))).toBe(480);
+    expect(compensacaoDoSabadoDe(pessoa(chave), '2026-12-01')).toBe(0);
     expect(turnoDe(pessoa(chave)).chave).toBe(chave);
   }
-  expect(acharTurno('C')).toMatchObject({ entrada: '08:00', saida: '17:40' });
-  expect(acharTurno('D')).toMatchObject({ entrada: '08:20', saida: '18:00' });
+  expect(turnoDe(pessoa('C'), '2026-11-30')).toMatchObject({ entrada: '08:00', saida: '17:40' });
+  expect(turnoDe(pessoa('D'), '2026-11-30')).toMatchObject({ entrada: '08:20', saida: '18:00' });
+  expect(acharTurno('C')).toMatchObject({ entrada: '08:00', saida: '17:30' });
+  expect(acharTurno('D')).toMatchObject({ entrada: '08:30', saida: '18:00' });
 });
 
 test('o almoço do D às 11:00 é esperado a partir da saída de verdade, não às 12:30', () => {

@@ -306,7 +306,7 @@ export const proximaMarcacaoDoDia = (
 
   const horarios = horariosEsperadosDoDia(colaborador, data);
   // O almoço livre sem a saída batida fica sem horário: vale o do turno
-  const retorno = horarios?.retorno_almoco ?? emMinutosDoTurno(turnoDe(colaborador).intervalo?.retorno);
+  const retorno = horarios?.retorno_almoco ?? emMinutosDoTurno(turnoDe(colaborador, data).intervalo?.retorno);
   if (!horarios || horarios.saida === undefined || retorno === undefined) return proxima;
 
   const corte = (retorno + horarios.saida) / 2;
@@ -417,7 +417,7 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
   if (ehSabado(data)) {
     if (!trabalhaNoSabado(colaborador)) return 0;
 
-    const turno = turnoDe(colaborador);
+    const turno = turnoDe(colaborador, data);
 
     /**
      * SÓ O ESTÁGIO TEM SÁBADO ELÁSTICO.
@@ -447,7 +447,7 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
      * previsto numa semana que o sistema dizia ser de 29h. 1h15 sem
      * dono, toda semana.
      */
-    const uteis = minutosDeDiaUtilDe(colaborador) * 5;
+    const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
 
     /**
      * A SOBRA NUNCA PASSA DO HORÁRIO DA LOJA.
@@ -520,7 +520,8 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
    * carga semanal consultam. Esta decisão morava aqui, escrita à mão, e
    * os outros quatro lugares que a repetiam discordavam dela.
    */
-  return minutosDeDiaUtilDe(colaborador);
+  // Com a data: até 30/11/2026 o turno tinha os 10 minutos (`FIM_DOS_10_MINUTOS`)
+  return minutosDeDiaUtilDe(colaborador, data);
 };
 
 /**
@@ -538,7 +539,8 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
 export const compensacaoEsperadaDoDia = (colaborador: Colaborador | undefined, data: string): number => {
   if (!colaborador || ehDiaDeFolga(data) || ehSabado(data)) return 0;
   if (fonte.feriadoEm(data, colaborador.loja)) return 0;
-  return compensacaoDoSabadoDe(colaborador);
+  // Zero desde 01/12/2026: o combinado dos 10 minutos acabou
+  return compensacaoDoSabadoDe(colaborador, data);
 };
 
 /**
@@ -564,7 +566,8 @@ export const horariosEsperadosDoDia = (
     return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
   };
 
-  const turno = turnoDe(colaborador);
+  // O horário DAQUELE dia: até 30/11/2026, o de 8h10
+  const turno = turnoDe(colaborador, data);
 
   /**
    * O DIA ÚTIL DE DUAS BATIDAS TAMBÉM TEM HORÁRIO.
@@ -749,7 +752,7 @@ export const jornadaDoDia = (colaboradorId: string, data: string): JornadaDia =>
    * A PAUSA NÃO VALE NO SÁBADO. Decisão do Elias: o sábado é de 4h
    * corridas, sem pausa. Ela perdoava 15 minutos de falta também ali.
    */
-  const pausa = ehSabado(data) ? 0 : minutosPausaDoTurno(turnoDe(colaborador));
+  const pausa = ehSabado(data) ? 0 : minutosPausaDoTurno(turnoDe(colaborador, data));
   const faltando = minutosPrevistos - minutosTrabalhados;
   const abatidoPelaPausa =
     minutosTrabalhados > 0 && faltando > 0 ? Math.min(pausa, faltando) : 0;

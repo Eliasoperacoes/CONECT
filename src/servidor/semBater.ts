@@ -82,7 +82,7 @@ const horaEsperada = (
 ): number | null => {
   const horarios = horariosEsperadosDoDia(colaborador, data);
   if (tipo === 'entrada') {
-    return horarios?.entrada ?? emMinutos(ehSabado(data) ? TURNO_SABADO.entrada : turnoDe(colaborador).entrada);
+    return horarios?.entrada ?? emMinutos(ehSabado(data) ? TURNO_SABADO.entrada : turnoDe(colaborador, data).entrada);
   }
   const esperado = horarios?.[tipo];
   if (esperado === undefined) return null;

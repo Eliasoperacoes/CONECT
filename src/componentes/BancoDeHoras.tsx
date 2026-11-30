@@ -1258,12 +1258,13 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
                     `minutosDeDiaUtilDe`, a mesma função que o espelho
                     consulta.
                   */}
-                  Jornada diária: {formatarMinutos(minutosDeDiaUtilDe(detalhe.colaborador))}
+                  {/* Do PERÍODO aberto: até 30/11/2026 o turno tinha os 10 min (FIM_DOS_10_MINUTOS) */}
+                  Jornada diária: {formatarMinutos(minutosDeDiaUtilDe(detalhe.colaborador, dataInicio))}
                   {/* Os 10 min do turno integral: a compensação do sábado, e não jornada */}
-                  {compensacaoDoSabadoDe(detalhe.colaborador) > 0 &&
-                    ` + ${formatarMinutos(compensacaoDoSabadoDe(detalhe.colaborador))} de compensação do sábado`}
+                  {compensacaoDoSabadoDe(detalhe.colaborador, dataInicio) > 0 &&
+                    ` + ${formatarMinutos(compensacaoDoSabadoDe(detalhe.colaborador, dataInicio))} de compensação do sábado`}
                   {' · '}
-                  {turnoDe(detalhe.colaborador).nome}
+                  {turnoDe(detalhe.colaborador, dataInicio).nome}
                 </p>
               </div>
               <div className="text-right flex-shrink-0">

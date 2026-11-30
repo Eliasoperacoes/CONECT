@@ -18,7 +18,7 @@
  *
  * Só importa tipos: vai inteiro para o servidor.
  */
-import { MINUTOS_SABADO, CompensacaoDoMes } from '../tipos';
+import { MINUTOS_SABADO, CompensacaoDoMes, FIM_DOS_10_MINUTOS } from '../tipos';
 
 export type { CompensacaoDoMes };
 
@@ -38,6 +38,17 @@ export const fecharCompensacao = (
   const consumida = Math.min(disponivel, Math.max(0, folgas) * MINUTOS_SABADO);
   return { consumida, saldoFinal: disponivel - consumida };
 };
+
+/**
+ * O SALDO QUE CHEGA AO MÊS, vindo do anterior.
+ *
+ * ZERA DESDE DEZEMBRO DE 2026: o combinado dos 10 minutos acabou em
+ * 01/12, e o que sobrou em 30/11 não passa adiante nem vai para o banco
+ * de horas (Elias, 30/11/2026). O espelho e o fechamento da madrugada
+ * perguntam aqui — os dois liam o mês anterior cada um por si.
+ */
+export const saldoQueChegaAoMes = (mes: string, saldoDoMesAnterior: number): number =>
+  `${mes}-01` >= FIM_DOS_10_MINUTOS ? 0 : saldoDoMesAnterior;
 
 /** "2026-10" → "2026-09"; "2027-01" → "2026-12". */
 export const mesAnterior = (mes: string): string => {

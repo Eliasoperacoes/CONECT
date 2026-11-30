@@ -90,7 +90,7 @@ import { codigoDeVerificacao, dataHoraDeBrasilia } from './comprovanteDeHolerite
 import { temComprovante, montarComprovante, textoDoAvisoDoComprovante } from './comprovanteDeBatida';
 import { pedirAvisoDoComprovante } from './envioDeAviso';
 import { nuvem } from './nuvem';
-import { fecharCompensacao, mesAnterior, CHAVE_COMPENSACAO } from './compensacaoDoSabado';
+import { fecharCompensacao, mesAnterior, CHAVE_COMPENSACAO, saldoQueChegaAoMes } from './compensacaoDoSabado';
 import { usandoNuvem } from './supabase';
 import { lerLista, lerIndicePor, gravarLista } from './cacheDeLeitura';
 import type { DiaDoAej } from './arquivoEletronicoDeJornada';
@@ -2003,7 +2003,7 @@ class ServicoPonto {
    * faltoso quem é do turno B e só entra às 08:20.
    */
   entradaEsperada(colaborador: Colaborador | undefined, data: string): string {
-    return ehSabado(data) ? TURNO_SABADO.entrada : turnoDe(colaborador).entrada;
+    return ehSabado(data) ? TURNO_SABADO.entrada : turnoDe(colaborador, data).entrada;
   }
 
   /**
@@ -2101,7 +2101,7 @@ class ServicoPonto {
      * rede: quem é do turno B entra às 08:20, e cobrar dele o horário do
      * turno A o faria justificar um atraso que não existe.
      */
-    const turno = turnoDe(colaborador);
+    const turno = turnoDe(colaborador, data);
     const emMinutos = (hora: string): number => {
       const [h, m] = hora.split(':').map(Number);
       return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
@@ -2794,8 +2794,10 @@ class ServicoPonto {
           (j) => folgouNoSabado(colaborador.id, j.data)
         ).length;
         // O saldo que veio do mês anterior, como a madrugada o fechou
-        const compensacaoAnteriorMinutos =
-          this.compensacaoFechada(colaborador.id, mesAnterior(dataInicio.slice(0, 7)))?.saldoFinal ?? 0;
+        const compensacaoAnteriorMinutos = saldoQueChegaAoMes(
+          dataInicio.slice(0, 7),
+          this.compensacaoFechada(colaborador.id, mesAnterior(dataInicio.slice(0, 7)))?.saldoFinal ?? 0
+        );
 
         return {
           colaborador,
@@ -3117,6 +3119,7 @@ class ServicoPonto {
     // batida em dia que já tinha marcação lançada de outro lugar
     if (usandoNuvem()) await nuvem.sincronizarPonto();
 
+    // Para o registro: o turno de hoje. Cada dia é preenchido com o DELE
     const turno = turnoDe(colaborador);
     let dias = 0;
 
@@ -3128,7 +3131,8 @@ class ServicoPonto {
       if (!this.ehDiaVazio(colaborador, data, jaTem.length)) continue;
       const esperadas = marcacoesEsperadas(data, colaborador);
 
-      const horarios = this.horariosDoTurnoParaODia(turno, data, esperadas);
+      // O horário DAQUELE dia: até 30/11/2026, o de 8h10 (`FIM_DOS_10_MINUTOS`)
+      const horarios = this.horariosDoTurnoParaODia(turnoDe(colaborador, data), data, esperadas);
       if (!horarios) continue;
 
       for (const [tipo, hora] of horarios) {
@@ -3432,9 +3436,10 @@ class ServicoPonto {
          * apurado. Só a carga própria da ficha, quando existe, vence o
          * turno, e é a mesma precedência de `cargaPrevistaEmMinutos`.
          */
-        // A jornada da CLT (8h no turno integral), e não o relógio do turno
-        const jornadaContratada = minutosDeDiaUtilDe(c);
-        const compensacao = compensacaoDoSabadoDe(c);
+        // A jornada da CLT (8h no turno integral), e não o relógio do turno.
+        // A do PERÍODO: até 30/11/2026 havia os 10 min de compensação
+        const jornadaContratada = minutosDeDiaUtilDe(c, dataInicio);
+        const compensacao = compensacaoDoSabadoDe(c, dataInicio);
         /*
           Só a carga. O horário do almoço saiu a pedido do Elias (01/10/2026):
           o turno, na linha ao lado, já diz o horário — repetir o almoço aqui
@@ -3453,7 +3458,7 @@ class ServicoPonto {
         const responsavel = c.responsavelId
           ? bancoDados.obterColaboradorPorId(c.responsavelId) || null
           : null;
-        const camposDaIdentificacao = linhasDeIdentificacao(c, responsavel).map((campo) =>
+        const camposDaIdentificacao = linhasDeIdentificacao(c, responsavel, dataInicio).map((campo) =>
           campo.chave === 'jornada'
             ? // A jornada do documento é a que vale de fato: sem o contratado
               // preenchido, corre a carga padrão da rede, e o espelho tem de

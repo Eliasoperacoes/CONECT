@@ -419,23 +419,31 @@ export interface Turno {
  *
  * A CONTA DE CADA UM, pelo relógio e não por número escolhido:
  *
- *   A   07:30→17:10  −1h30   =  8h10   (Pirassununga)
- *   B   08:20→18:00  −1h30   =  8h10   (Pirassununga)
- *   C   08:00→17:40  −1h30   =  8h10   (filiais, almoço livre)
- *   D   08:20→18:00  −1h30   =  8h10   (filiais, almoço livre)
- *   E1  07:30→13:30  −0h15   =  5h45
+ *   A   07:30→17:00  −1h30   =  8h00   (Pirassununga)
+ *   B   08:30→18:00  −1h30   =  8h00   (Pirassununga)
+ *   C   08:00→17:30  −1h30   =  8h00   (filiais, almoço livre)
+ *   D   08:30→18:00  −1h30   =  8h00   (filiais, almoço livre)
+ *   E1  07:30→13:30  pausa   =  6h00
  *   E2  07:30→12:30  direto  =  5h00
- *   E3  13:00→18:00  −0h15   =  4h45
+ *   E3  13:00→18:00  pausa   =  5h00
  *
- * O intervalo NÃO entra na jornada: é o art. 71 §2º da CLT, e é por isso
- * que o E1 fecha 5h45 e não as 6h de permanência.
+ * O almoço NÃO entra na jornada (art. 71 §2º da CLT); a pausa de 15 min
+ * do estágio entra (ver `minutosDoTurno`).
+ *
+ * ATÉ 30/11/2026 OS INTEGRAIS TINHAM 10 MINUTOS A MAIS — A até 17:10, B e
+ * D desde 08:20, C até 17:40: 8h10, e os 10 min pagavam a folga de um
+ * sábado (`JORNADA_CLT_DIA_UTIL`). Com o fim da escala 6x1 o combinado
+ * acabou em 01/12/2026 (Elias). Os horários antigos continuam valendo
+ * para os dias até 30/11 — `HORARIOS_COM_OS_10_MINUTOS`, lidos por
+ * `turnoDe` com a data do dia —, senão outubro e novembro mudariam
+ * sozinhos, com espelho assinado e tudo.
  */
 export const TURNOS: Turno[] = [
   {
     chave: 'A',
-    nome: 'Turno A · 07:30 às 17:10',
+    nome: 'Turno A · 07:30 às 17:00',
     entrada: '07:30',
-    saida: '17:10',
+    saida: '17:00',
     intervalo: { saida: '12:30', retorno: '14:00', desconta: true },
     perfil: 'integral',
     sabado: true,
@@ -443,8 +451,8 @@ export const TURNOS: Turno[] = [
   },
   {
     chave: 'B',
-    nome: 'Turno B · 08:20 às 18:00',
-    entrada: '08:20',
+    nome: 'Turno B · 08:30 às 18:00',
+    entrada: '08:30',
     saida: '18:00',
     intervalo: { saida: '11:00', retorno: '12:30', desconta: true },
     perfil: 'integral',
@@ -459,9 +467,9 @@ export const TURNOS: Turno[] = [
      * é outro turno, e não o B.
      */
     chave: 'C',
-    nome: 'Turno C · 08:00 às 17:40 · filiais',
+    nome: 'Turno C · 08:00 às 17:30 · filiais',
     entrada: '08:00',
-    saida: '17:40',
+    saida: '17:30',
     intervalo: { saida: '11:00', retorno: '12:30', desconta: true, livre: true },
     perfil: 'integral',
     sabado: true,
@@ -469,8 +477,8 @@ export const TURNOS: Turno[] = [
   },
   {
     chave: 'D',
-    nome: 'Turno D · 08:20 às 18:00 · filiais',
-    entrada: '08:20',
+    nome: 'Turno D · 08:30 às 18:00 · filiais',
+    entrada: '08:30',
     saida: '18:00',
     intervalo: { saida: '12:30', retorno: '14:00', desconta: true, livre: true },
     perfil: 'integral',
@@ -543,6 +551,39 @@ export const TURNOS: Turno[] = [
     sabado: true,
   },
 ];
+
+/**
+ * ===================================================================
+ * O FIM DOS 10 MINUTOS (01/12/2026)
+ * ===================================================================
+ *
+ * O primeiro dia sem o combinado dos 10 minutos. Até a véspera, o turno
+ * integral fechava 8h10 no relógio, e os 10 minutos juntavam a
+ * compensação que pagava a folga de um sábado. Daqui em diante:
+ *
+ *  - os horários de A, B, C e D são os de `TURNOS` (8h no relógio);
+ *  - ninguém junta compensação, nem quem tem horário próprio de 8h10;
+ *  - o saldo de compensação que sobrou em 30/11 ZERA — não vai para o
+ *    banco de horas (Elias, 30/11/2026).
+ *
+ * É uma data, e não uma troca de valores, porque os dias até 30/11
+ * continuam sendo contados como foram trabalhados.
+ */
+export const FIM_DOS_10_MINUTOS = '2026-12-01';
+
+/** Os horários de A, B, C e D até 30/11/2026, quando fechavam 8h10. */
+const HORARIOS_COM_OS_10_MINUTOS: Record<string, Pick<Turno, 'nome' | 'entrada' | 'saida'>> = {
+  A: { nome: 'Turno A · 07:30 às 17:10', entrada: '07:30', saida: '17:10' },
+  B: { nome: 'Turno B · 08:20 às 18:00', entrada: '08:20', saida: '18:00' },
+  C: { nome: 'Turno C · 08:00 às 17:40 · filiais', entrada: '08:00', saida: '17:40' },
+  D: { nome: 'Turno D · 08:20 às 18:00 · filiais', entrada: '08:20', saida: '18:00' },
+};
+
+/** Os turnos que mudaram de horário em 01/12/2026. */
+export const TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MINUTOS);
+
+/** O dia ainda é do tempo dos 10 minutos? Sem data, vale o de hoje em diante. */
+export const temOs10Minutos = (data?: string): boolean => !!data && data < FIM_DOS_10_MINUTOS;
 
 /** Sábado: das 8 ao meio-dia, direto, sem intervalo. */
 export const TURNO_SABADO = { entrada: '08:00', saida: '12:00' };
@@ -660,18 +701,28 @@ export const turnosDoPerfil = (ehEstagio: boolean): Turno[] =>
  * salvou um turno, com o A por padrão, e enquanto a jornada saía do setor
  * ninguém percebeu. Obedecer a esse A agora quebraria o espelho de todo
  * estagiário da rede de uma vez.
+ *
+ * COM A DATA DO DIA, o turno é o daquele dia: até 30/11/2026 o A, o B, o
+ * C e o D tinham os 10 minutos (`FIM_DOS_10_MINUTOS`). Quem conta um dia
+ * — previsto, horário de cada batida, compensação — passa a data. Sem
+ * data, é o horário de hoje em diante: o do cadastro e o da ficha.
  */
-export const turnoDe = (colaborador?: {
-  turno?: string;
-  setor?: string;
-  cargo?: string;
-  horarioProprio?: HorarioProprio;
-}): Turno => {
+export const turnoDe = (
+  colaborador?: {
+    turno?: string;
+    setor?: string;
+    cargo?: string;
+    horarioProprio?: HorarioProprio;
+  },
+  data?: string
+): Turno => {
   if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio && !problemaNoHorarioProprio(colaborador.horarioProprio)) {
     return turnoDoHorarioProprio(colaborador.horarioProprio, ehDeEstagio(colaborador));
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
-  return doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
+  const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
+  const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
+  return antigo ? { ...turno, ...antigo } : turno;
 };
 
 /**
@@ -807,19 +858,35 @@ export const MINUTOS_SABADO =
  *
  * Só o turno integral sem jornada própria na ficha. Estágio não tem o
  * combinado, e contrato individual manda mais que a escala.
+ *
+ * O COMBINADO ACABOU EM 01/12/2026, com o fim da escala 6x1
+ * (`FIM_DOS_10_MINUTOS`): os turnos passaram a fechar 8h no relógio, e
+ * tudo o que está descrito acima vale só para os dias até 30/11.
  */
 export const JORNADA_CLT_DIA_UTIL = 8 * 60;
 
-/** Os minutos de compensação do sábado que o dia útil desta pessoa carrega. */
-export const compensacaoDoSabadoDe = (colaborador?: {
-  cargaHorariaDiariaMinutos?: number | null;
-  turno?: string;
-  setor?: string;
-  cargo?: string;
-}): number => {
+/**
+ * Os minutos de compensação do sábado que o dia útil desta pessoa carrega.
+ *
+ * ZERO DESDE 01/12/2026 (`FIM_DOS_10_MINUTOS`), para todo mundo — também
+ * para o horário próprio que ainda fecha 8h10: o combinado acabou, e o
+ * que passa das 8h deixa de ser compensação. Sem data, vale a regra de
+ * hoje em diante.
+ */
+export const compensacaoDoSabadoDe = (
+  colaborador?: {
+    cargaHorariaDiariaMinutos?: number | null;
+    turno?: string;
+    setor?: string;
+    cargo?: string;
+    horarioProprio?: HorarioProprio;
+  },
+  data?: string
+): number => {
+  if (!temOs10Minutos(data)) return 0;
   // `!= null`: ver `minutosDeDiaUtilDe`
   if (colaborador?.cargaHorariaDiariaMinutos != null) return 0;
-  const turno = turnoDe(colaborador);
+  const turno = turnoDe(colaborador, data);
   if (turno.perfil !== 'integral') return 0;
   return Math.max(0, minutosDoTurno(turno) - JORNADA_CLT_DIA_UTIL);
 };
@@ -910,16 +977,22 @@ export const ehDeEstagio = (colaborador?: {
  * e `null !== undefined` é verdadeiro. Com `!==` a função devolveria
  * `null`, que vira ZERO na subtração.
  */
-export const minutosDeDiaUtilDe = (colaborador?: {
-  cargaHorariaDiariaMinutos?: number | null;
-  turno?: string;
-  setor?: string;
-  cargo?: string;
-}): number =>
+export const minutosDeDiaUtilDe = (
+  colaborador?: {
+    cargaHorariaDiariaMinutos?: number | null;
+    turno?: string;
+    setor?: string;
+    cargo?: string;
+    horarioProprio?: HorarioProprio;
+  },
+  /** O dia contado: até 30/11/2026 o turno tinha os 10 minutos. */
+  data?: string
+): number =>
   colaborador?.cargaHorariaDiariaMinutos != null
     ? colaborador.cargaHorariaDiariaMinutos
     : // O relógio do turno menos a compensação do sábado: o A e o B dão 8h
-      minutosDoTurno(turnoDe(colaborador)) - compensacaoDoSabadoDe(colaborador);
+      // (8h10 − 10 até 30/11/2026; 8h − 0 desde 01/12)
+      minutosDoTurno(turnoDe(colaborador, data)) - compensacaoDoSabadoDe(colaborador, data);
 
 /**
  * A carga da semana desta pessoa.

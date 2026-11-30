@@ -6,6 +6,8 @@
 -- batidas. Exporte em "Export → CSV" e mande a cada loja.
 --
 -- Os horários repetem TURNOS (tipos.ts). Turno novo entra lá e aqui.
+-- Desde 01/12/2026, sem os 10 minutos (FIM_DOS_10_MINUTOS): A sai 17:00,
+-- B e D entram 08:30, C sai 17:30.
 -- `confirmado` vazio: a pessoa ainda vai ver "Qual é o seu horário?" na
 -- próxima batida. Horário errado: o RH troca o turno na ficha.
 -- ============================================================
@@ -26,9 +28,9 @@ select loja,
        end as turno,
        case
          when turno = 'P' then horario_proprio ->> 'entrada'
-         when turno = 'B' and not estagio then '08:20'
+         when turno = 'B' and not estagio then '08:30'
          when turno = 'C' then '08:00'
-         when turno = 'D' then '08:20'
+         when turno = 'D' then '08:30'
          when turno = 'E3' then '13:00'
          else '07:30'
        end as entrada,
@@ -47,8 +49,8 @@ select loja,
          when estagio and turno = 'E3' then '18:00'
          when estagio then '13:30'
          when turno in ('B', 'D') then '18:00'
-         when turno = 'C' then '17:40'
-         else '17:10'
+         when turno = 'C' then '17:30'
+         else '17:00'
        end as saida,
        case
          when coalesce(trabalha_sabado,

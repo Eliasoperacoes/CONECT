@@ -44,19 +44,33 @@ test('o cadastro novo nasce no turno escolhido, e não sempre no A', async () =>
   expect(banco).toContain('turno: dados.turno || TURNO_PADRAO');
 });
 
-test('os horários A e B são os oficiais, e fecham 8h10', async () => {
-  const { TURNOS, minutosDoTurno } = await import('../tipos');
+test('os horários A e B são os oficiais: 8h desde 01/12/2026, 8h10 até 30/11', async () => {
+  const { TURNOS, minutosDoTurno, turnoDe } = await import('../tipos');
   const a = TURNOS.find((t) => t.chave === 'A')!;
   const b = TURNOS.find((t) => t.chave === 'B')!;
 
+  // Fim da escala 6x1: o A sai às 17:00, o B entra às 08:30 (Elias, 30/11/2026)
   expect([a.entrada, a.intervalo?.saida, a.intervalo?.retorno, a.saida]).toEqual([
-    '07:30', '12:30', '14:00', '17:10',
+    '07:30', '12:30', '14:00', '17:00',
   ]);
   expect([b.entrada, b.intervalo?.saida, b.intervalo?.retorno, b.saida]).toEqual([
+    '08:30', '11:00', '12:30', '18:00',
+  ]);
+  expect(minutosDoTurno(a)).toBe(480);
+  expect(minutosDoTurno(b)).toBe(480);
+
+  // Os dias até 30/11 continuam com o relógio de antes
+  const aAntes = turnoDe({ turno: 'A' }, '2026-11-30');
+  const bAntes = turnoDe({ turno: 'B' }, '2026-11-30');
+  expect([aAntes.entrada, aAntes.intervalo?.saida, aAntes.intervalo?.retorno, aAntes.saida]).toEqual([
+    '07:30', '12:30', '14:00', '17:10',
+  ]);
+  expect([bAntes.entrada, bAntes.intervalo?.saida, bAntes.intervalo?.retorno, bAntes.saida]).toEqual([
     '08:20', '11:00', '12:30', '18:00',
   ]);
-  expect(minutosDoTurno(a)).toBe(490);
-  expect(minutosDoTurno(b)).toBe(490);
+  expect(minutosDoTurno(aAntes)).toBe(490);
+  expect(minutosDoTurno(bAntes)).toBe(490);
+  expect(turnoDe({ turno: 'A' }, '2026-12-01').saida).toBe('17:00');
 });
 
 test('O BANCO ACEITA TODO TURNO QUE A TELA OFERECE', async () => {

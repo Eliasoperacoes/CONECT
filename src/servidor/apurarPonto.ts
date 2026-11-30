@@ -41,7 +41,7 @@ import {
 import { situacaoNaLista } from '../servicos/justificativasCache';
 import { feriadoNaLista } from '../servicos/feriadosCache';
 import { completarPermissoes, podeUsarComMapa, MapaDePermissoes } from '../servicos/permissoes';
-import { fecharCompensacao, mesAnterior, diasDoMes } from '../servicos/compensacaoDoSabado';
+import { fecharCompensacao, mesAnterior, diasDoMes, saldoQueChegaAoMes } from '../servicos/compensacaoDoSabado';
 
 /** O que o servidor lê do banco para apurar. */
 export interface DadosDaApuracao {
@@ -243,7 +243,7 @@ export const planejarApuracao = (
       // Folgou de verdade: folga aprovada e trabalhada não consome (05/10/2026)
       (d) => folgouNoSabado(pessoa.id, d)
     ).length;
-    const anterior = gravados.get(`${pessoa.id}|${mesAnterior(mes)}`)?.saldoFinal ?? 0;
+    const anterior = saldoQueChegaAoMes(mes, gravados.get(`${pessoa.id}|${mesAnterior(mes)}`)?.saldoFinal ?? 0);
     const atual = gravados.get(`${pessoa.id}|${mes}`);
     // Quem nunca teve compensação nem folga não ganha linha de zeros
     if (!atual && juntada === 0 && anterior === 0 && folgas === 0) continue;

@@ -38,6 +38,8 @@ import {
   MotivoForaDaJornada,
   minutosDoTurno,
   turnoDe,
+  temOs10Minutos,
+  TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO,
 } from '../tipos';
 
 /** O REP-P do sistema é um só: é o "1" do registro 02. */
@@ -142,14 +144,27 @@ const horarioDoDia = (colaborador: Colaborador, data: string): HorarioContratual
   if (sabado) {
     return { codigo: 'SAB', duracao: MINUTOS_SABADO, horas: [TURNO_SABADO.entrada, TURNO_SABADO.saida] };
   }
-  const turno = turnoDe(colaborador);
+  // O horário DAQUELE dia: até 30/11/2026 o A, o B, o C e o D tinham 8h10
+  const turno = turnoDe(colaborador, data);
   // O relógio do turno; a carga própria da ficha, quando há, é o contrato
   const propria = colaborador.cargaHorariaDiariaMinutos;
   const duracao = propria != null ? propria : minutosDoTurno(turno);
   const horas = turno.intervalo?.desconta
     ? [turno.entrada, turno.intervalo.saida, turno.intervalo.retorno, turno.saida]
     : [turno.entrada, turno.saida];
-  const codigo = propria != null && propria !== minutosDoTurno(turno) ? `${turno.chave}-${propria}` : turno.chave;
+  /*
+    O HORÁRIO NOVO TEM CÓDIGO PRÓPRIO. Os horários do arquivo são
+    guardados pelo código, e o último vence: um AEJ de novembro a
+    dezembro sairia com um "A" só, e novembro levaria o relógio de
+    dezembro. O antigo fica com o código de sempre — arquivo de mês
+    passado não muda —, e o de 01/12/2026 em diante (sem os 10 minutos)
+    é o "A2", o "B2"...
+  */
+  const chave =
+    !temOs10Minutos(data) && TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO.includes(turno.chave)
+      ? `${turno.chave}2`
+      : turno.chave;
+  const codigo = propria != null && propria !== minutosDoTurno(turno) ? `${chave}-${propria}` : chave;
   return { codigo, duracao, horas };
 };
 

@@ -376,7 +376,8 @@ test('o cabeçalho do Banco de Horas não volta a perguntar ao turno', async () 
   const tela = await Bun.file('src/componentes/BancoDeHoras.tsx').text();
   const semComentarios = tela.replace(/\/\*[\s\S]*?\*\//g, '');
 
-  expect(semComentarios).toContain('minutosDeDiaUtilDe(detalhe.colaborador)');
+  // Com o começo do período: o turno de novembro de 2026 ainda tinha os 10 minutos
+  expect(semComentarios).toContain('minutosDeDiaUtilDe(detalhe.colaborador, dataInicio)');
   expect(semComentarios).not.toContain('minutosDoTurno(turnoDe(');
 });
 

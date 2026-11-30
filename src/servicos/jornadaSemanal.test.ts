@@ -703,7 +703,7 @@ test('a PAUSA de 15 min não se bate; o ALMOÇO de 1h30 sim', async () => {
   // O almoço continua saindo da jornada e sendo batido
   expect(turno('A').intervalo!.desconta).toBe(true);
   expect(marcacoesDoTurno(turno('A'))).toBe(4);
-  expect(minutosDoTurno(turno('A'))).toBe(490); // 9h40 menos 1h30
+  expect(minutosDoTurno(turno('A'))).toBe(480); // 9h30 menos 1h30, desde 01/12/2026
 
   // E a regra chega na hora de cobrar a batida do dia
   const estagiarioManha = { id: 'e1', setor: 'Estágio', turno: 'E1' } as never;
