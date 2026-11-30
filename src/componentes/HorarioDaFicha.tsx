@@ -17,8 +17,10 @@ import {
   minutosDoTurno,
   problemaNoHorarioProprio,
   turnoDoHorarioProprio,
+  mesmoHorarioProprio,
+  vespera,
 } from '../tipos';
-import { formatarMinutos } from '../servicos/ponto';
+import { formatarMinutos, formatarDataBR } from '../servicos/ponto';
 
 /** A opção do seletor para a carga própria antiga, que não é turno */
 export const CARGA_PROPRIA = '__carga_propria__';
@@ -104,7 +106,27 @@ export const SeletorDeHorario: React.FC<{
   rotuloCampo: string;
   /** A carga própria antiga da ficha, se houver (só o painel a mostra) */
   cargaPropriaMinutos?: number;
-}> = ({ id, turno, horarioProprio, ehEstagio, aoMudar, campo, rotuloCampo, cargaPropriaMinutos }) => (
+  /**
+   * O horário próprio GRAVADO, e a partir de quando vale o novo
+   * (30/11/2026). Quem grava passa os três; a troca é feita por
+   * `trocarHorarioProprio`, que guarda o de antes até a véspera.
+   */
+  horarioGravado?: HorarioProprio;
+  valeDesde?: string;
+  aoMudarValeDesde?: (data: string) => void;
+}> = ({
+  id,
+  turno,
+  horarioProprio,
+  ehEstagio,
+  aoMudar,
+  campo,
+  rotuloCampo,
+  cargaPropriaMinutos,
+  horarioGravado,
+  valeDesde,
+  aoMudarValeDesde,
+}) => (
   <div>
     <label htmlFor={id} className={rotuloCampo}>
       Horário (turno da escala)
@@ -141,6 +163,35 @@ export const SeletorDeHorario: React.FC<{
         rotuloCampo={rotuloCampo}
       />
     )}
+    {/*
+      A PARTIR DE QUANDO VALE O HORÁRIO NOVO (30/11/2026). Só aparece quando
+      o horário próprio gravado muda de relógio. Os dias antes desta data
+      continuam contados com o de antes — sem isto, trocar 07:50 por 08:00
+      refaria novembro inteiro.
+    */}
+    {turno === TURNO_PROPRIO &&
+      horarioGravado &&
+      horarioProprio &&
+      aoMudarValeDesde &&
+      !mesmoHorarioProprio(horarioGravado, horarioProprio) && (
+        <div className="mt-2 rounded-lg border border-[var(--c-borda)] bg-[var(--c-canvas)] px-3 py-2">
+          <label htmlFor={`${id}-desde`} className={rotuloCampo}>
+            O horário novo vale a partir de
+          </label>
+          <input
+            id={`${id}-desde`}
+            type="date"
+            value={valeDesde || ''}
+            onChange={(e) => aoMudarValeDesde(e.target.value)}
+            className={campo}
+            required
+          />
+          <span className="text-[11px] text-[var(--c-texto-3)] block mt-1">
+            Até {valeDesde && /^\d{4}-\d{2}-\d{2}$/.test(valeDesde) ? formatarDataBR(vespera(valeDesde)) : 'a véspera'}, o
+            espelho continua contado com {horarioGravado.entrada} às {horarioGravado.saida}.
+          </span>
+        </div>
+      )}
   </div>
 );
 

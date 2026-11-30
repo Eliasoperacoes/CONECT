@@ -70,21 +70,44 @@ export const paraLinhaAfastamento = (a: Afastamento) => ({
   registrado_por_nome: a.registradoPorNome || null,
 });
 
-/** O horário próprio como o banco guarda (jsonb, horario-proprio.sql). */
+/**
+ * O horário próprio como o banco guarda (jsonb, horario-proprio.sql).
+ *
+ * `desde` e `anteriores` (30/11/2026) vão no mesmo jsonb: a regra do banco
+ * confere só a entrada, a saída e o intervalo, e o histórico não precisa
+ * de coluna — é o mesmo dado, com data (`trocarHorarioProprio`).
+ */
 export interface LinhaHorarioProprio {
   entrada: string;
   saida: string;
   intervalo_saida?: string | null;
   intervalo_retorno?: string | null;
+  desde?: string | null;
+  anteriores?: Array<{
+    entrada: string;
+    saida: string;
+    intervalo_saida?: string | null;
+    intervalo_retorno?: string | null;
+    ate: string;
+  }> | null;
 }
+
+const intervaloDaLinha = (l: { intervalo_saida?: string | null; intervalo_retorno?: string | null }) =>
+  l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {};
 
 export const deLinhaHorarioProprio = (l?: LinhaHorarioProprio | null): HorarioProprio | undefined =>
   l?.entrada && l.saida
     ? {
         entrada: l.entrada,
         saida: l.saida,
-        ...(l.intervalo_saida && l.intervalo_retorno
-          ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno }
+        ...intervaloDaLinha(l),
+        ...(l.desde ? { desde: l.desde } : {}),
+        ...(l.anteriores?.length
+          ? {
+              anteriores: l.anteriores
+                .filter((a) => a?.entrada && a.saida && a.ate)
+                .map((a) => ({ entrada: a.entrada, saida: a.saida, ...intervaloDaLinha(a), ate: a.ate })),
+            }
           : {}),
       }
     : undefined;
@@ -96,6 +119,18 @@ export const paraLinhaHorarioProprio = (h?: HorarioProprio | null): LinhaHorario
         saida: h.saida,
         intervalo_saida: h.intervaloSaida || null,
         intervalo_retorno: h.intervaloRetorno || null,
+        ...(h.desde ? { desde: h.desde } : {}),
+        ...(h.anteriores?.length
+          ? {
+              anteriores: h.anteriores.map((a) => ({
+                entrada: a.entrada,
+                saida: a.saida,
+                intervalo_saida: a.intervaloSaida || null,
+                intervalo_retorno: a.intervaloRetorno || null,
+                ate: a.ate,
+              })),
+            }
+          : {}),
       }
     : null;
 

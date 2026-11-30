@@ -34,8 +34,10 @@ import {
   HorarioProprio,
   problemaNoHorarioProprio,
   turnoDoHorarioProprio,
+  mesmoHorarioProprio,
+  trocarHorarioProprio,
 } from '../tipos';
-import { formatarMinutos, batePonto } from '../servicos/ponto';
+import { formatarMinutos, batePonto, dataDeHoje } from '../servicos/ponto';
 import { bancoDados } from '../servicos/bancoDados';
 import { useVoltar } from '../servicos/voltar';
 import { AfastamentoNaFicha } from './AfastamentoNaFicha';
@@ -80,6 +82,14 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   /*
+    O HORÁRIO PRÓPRIO QUE ESTÁ GRAVADO, e a partir de quando vale o novo
+    (30/11/2026). Trocar o horário sem data recontaria os meses passados
+    com o horário novo: o de antes fica guardado até a véspera
+    (`trocarHorarioProprio`).
+  */
+  const [horarioGravado, setHorarioGravado] = useState<HorarioProprio | undefined>(undefined);
+  const [horarioValeDesde, setHorarioValeDesde] = useState(dataDeHoje());
+  /*
     OS CNPJs EM QUE SE REGISTRA (estabelecimentos.ts): com eles cadastrados,
     o CNPJ da ficha é uma escolha entre eles, e obrigatória — o registrador
     de ponto numera tudo por CNPJ. Sem nenhum, o campo é o texto de antes.
@@ -107,6 +117,8 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
     if (!colaborador) return;
     const gravado = bancoDados.obterColaboradorPorId(colaborador.id) || colaborador;
     setErro(null);
+    setHorarioGravado(gravado.turno === TURNO_PROPRIO ? gravado.horarioProprio : undefined);
+    setHorarioValeDesde(dataDeHoje());
     setForm({
       nome: gravado.nome,
       cargo: gravado.cargo,
@@ -140,6 +152,12 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
    */
   const turnosOferecidos = turnosDoPerfil(ehDeEstagio(form));
   const turnoEscolhido = turnoDe(form);
+  // O horário próprio gravado mudou de relógio: pede a partir de quando vale
+  const mudouHorarioProprio =
+    form.turno === TURNO_PROPRIO &&
+    !!horarioGravado &&
+    !!form.horarioProprio &&
+    !mesmoHorarioProprio(horarioGravado, form.horarioProprio);
 
   /**
    * Trocar de contrato pode deixar a pessoa num turno que não existe mais
@@ -171,6 +189,10 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
       setErro(problemaNoHorario);
       return;
     }
+    if (mudouHorarioProprio && !/^\d{4}-\d{2}-\d{2}$/.test(horarioValeDesde)) {
+      setErro('Informe a partir de quando vale o horário novo.');
+      return;
+    }
     if (!cnpjDaFichaValido(form.cnpj, estabelecimentos, batePonto(colaborador))) {
       setErro('Escolha o CNPJ em que a pessoa está registrada.');
       return;
@@ -188,7 +210,11 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
       matricula: form.matricula.trim(),
       cnpj: form.cnpj.trim() ? formatarCnpj(form.cnpj) : undefined,
       turno: form.turno,
-      ...(form.turno === TURNO_PROPRIO ? { horarioProprio: form.horarioProprio } : {}),
+      // O horário de antes fica guardado até a véspera do novo: os meses
+      // passados continuam contados com ele (`trocarHorarioProprio`)
+      ...(form.turno === TURNO_PROPRIO && form.horarioProprio
+        ? { horarioProprio: trocarHorarioProprio(horarioGravado, form.horarioProprio, horarioValeDesde) }
+        : {}),
       dataAdmissao: form.dataAdmissao.trim(),
       // Só vai ao banco quando diz algo: vazio numa ficha que nunca teve data não
       // mexe na coluna (que pode ainda não existir, antes de ponto-desde.sql)
@@ -328,6 +354,9 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
               aoMudar={({ turno, horarioProprio }) => setForm((atual) => ({ ...atual, turno, horarioProprio }))}
               campo={campo}
               rotuloCampo={rotuloCampo}
+              horarioGravado={horarioGravado}
+              valeDesde={horarioValeDesde}
+              aoMudarValeDesde={setHorarioValeDesde}
             />
 
             {/*

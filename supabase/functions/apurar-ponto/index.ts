@@ -119,13 +119,26 @@ var minutosPausaDoTurno = (turno) => {
 };
 var turnosDoPerfil = (ehEstagio) => TURNOS.filter((t) => t.perfil === (ehEstagio ? "estagio" : "integral"));
 var turnoDe = (colaborador, data) => {
-  if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio && !problemaNoHorarioProprio(colaborador.horarioProprio)) {
-    return turnoDoHorarioProprio(colaborador.horarioProprio, ehDeEstagio(colaborador));
+  if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio) {
+    const naData = horarioProprioNaData(colaborador.horarioProprio, data);
+    if (!problemaNoHorarioProprio(naData))
+      return turnoDoHorarioProprio(naData, ehDeEstagio(colaborador));
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
   const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
   const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
   return antigo ? { ...turno, ...antigo } : turno;
+};
+var relogioDoHorario = (h) => ({
+  entrada: h.entrada,
+  saida: h.saida,
+  ...h.intervaloSaida && h.intervaloRetorno ? { intervaloSaida: h.intervaloSaida, intervaloRetorno: h.intervaloRetorno } : {}
+});
+var horarioProprioNaData = (h, data) => {
+  if (!data || !h.anteriores?.length)
+    return h;
+  const valeu = [...h.anteriores].sort((x, y) => x.ate.localeCompare(y.ate)).find((a) => data <= a.ate);
+  return valeu ? relogioDoHorario(valeu) : h;
 };
 var TURNO_PROPRIO = "P";
 var PAUSA_QUE_NAO_DESCONTA_MINUTOS = 15;
@@ -1248,10 +1261,15 @@ var paraAfastamento = (l) => ({
   registradoPorNome: l.registrado_por_nome || undefined,
   criadoEm: l.criado_em
 });
+var intervaloDaLinha = (l) => l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {};
 var deLinhaHorarioProprio = (l) => l?.entrada && l.saida ? {
   entrada: l.entrada,
   saida: l.saida,
-  ...l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {}
+  ...intervaloDaLinha(l),
+  ...l.desde ? { desde: l.desde } : {},
+  ...l.anteriores?.length ? {
+    anteriores: l.anteriores.filter((a) => a?.entrada && a.saida && a.ate).map((a) => ({ entrada: a.entrada, saida: a.saida, ...intervaloDaLinha(a), ate: a.ate }))
+  } : {}
 } : undefined;
 var paraColaboradorDaLinha = (linha, foto) => ({
   id: linha.id,

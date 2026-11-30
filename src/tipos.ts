@@ -716,8 +716,10 @@ export const turnoDe = (
   },
   data?: string
 ): Turno => {
-  if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio && !problemaNoHorarioProprio(colaborador.horarioProprio)) {
-    return turnoDoHorarioProprio(colaborador.horarioProprio, ehDeEstagio(colaborador));
+  if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio) {
+    // O horário que valia NAQUELE dia: o próprio também muda com o tempo
+    const naData = horarioProprioNaData(colaborador.horarioProprio, data);
+    if (!problemaNoHorarioProprio(naData)) return turnoDoHorarioProprio(naData, ehDeEstagio(colaborador));
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
   const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
@@ -745,7 +747,79 @@ export interface HorarioProprio {
   /** Saída e volta do intervalo; os dois ou nenhum (jornada direta). */
   intervaloSaida?: string;
   intervaloRetorno?: string;
+  /**
+   * DESDE QUANDO ESTE HORÁRIO VALE, e os que valeram antes (30/11/2026).
+   *
+   * O horário próprio ficava na ficha sem data: trocar 07:50 por 08:00 no
+   * fim dos 10 minutos recontaria novembro com 08:00 — +10 min por dia
+   * num espelho já fechado. Cada troca guarda o horário de antes, até a
+   * véspera do novo (`trocarHorarioProprio`), e `turnoDe` com a data do
+   * dia escolhe o que valia nele (`horarioProprioNaData`).
+   */
+  desde?: string;
+  anteriores?: HorarioProprioAnterior[];
 }
+
+/** Um horário próprio que valeu até o dia `ate`, inclusive. */
+export interface HorarioProprioAnterior {
+  entrada: string;
+  saida: string;
+  intervaloSaida?: string;
+  intervaloRetorno?: string;
+  ate: string;
+}
+
+/** Só o relógio: entrada, intervalo e saída — sem a data nem o histórico. */
+const relogioDoHorario = (h: {
+  entrada: string;
+  saida: string;
+  intervaloSaida?: string;
+  intervaloRetorno?: string;
+}): HorarioProprio => ({
+  entrada: h.entrada,
+  saida: h.saida,
+  ...(h.intervaloSaida && h.intervaloRetorno ? { intervaloSaida: h.intervaloSaida, intervaloRetorno: h.intervaloRetorno } : {}),
+});
+
+/** Os dois horários têm o mesmo relógio? */
+export const mesmoHorarioProprio = (a?: HorarioProprio, b?: HorarioProprio): boolean =>
+  !!a && !!b && JSON.stringify(relogioDoHorario(a)) === JSON.stringify(relogioDoHorario(b));
+
+/** O horário próprio que valia NESTE dia. Sem data, o de hoje em diante. */
+export const horarioProprioNaData = (h: HorarioProprio, data?: string): HorarioProprio => {
+  if (!data || !h.anteriores?.length) return h;
+  const valeu = [...h.anteriores].sort((x, y) => x.ate.localeCompare(y.ate)).find((a) => data <= a.ate);
+  return valeu ? relogioDoHorario(valeu) : h;
+};
+
+/** "2026-12-01" → "2026-11-30". */
+export const vespera = (data: string): string => {
+  const d = new Date(`${data}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * O HORÁRIO PRÓPRIO NOVO, guardando o de antes.
+ *
+ * O de antes vale até a véspera de `valeDesde`. Se `valeDesde` não passa
+ * do começo do horário atual, é CORREÇÃO (digitou errado): o novo toma o
+ * lugar dele, sem virar histórico — senão o horário errado ficaria
+ * valendo para algum dia. Relógio igual não mexe em nada.
+ */
+export const trocarHorarioProprio = (
+  antes: HorarioProprio | undefined,
+  novo: HorarioProprio,
+  valeDesde: string
+): HorarioProprio => {
+  if (antes && mesmoHorarioProprio(antes, novo)) return antes;
+  const relogio = relogioDoHorario(novo);
+  if (!antes) return { ...relogio, desde: valeDesde };
+  const anteriores = (antes.anteriores || []).filter((a) => a.ate < valeDesde);
+  const correcao = !!antes.desde && valeDesde <= antes.desde;
+  if (!correcao) anteriores.push({ ...relogioDoHorario(antes), ate: vespera(valeDesde) });
+  return { ...relogio, desde: valeDesde, ...(anteriores.length ? { anteriores } : {}) };
+};
 
 /** A chave do turno digitado. O banco aceita 'P' só com o horário completo. */
 export const TURNO_PROPRIO = 'P';

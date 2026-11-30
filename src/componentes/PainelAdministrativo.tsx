@@ -70,6 +70,8 @@ import {
   TURNO_PROPRIO,
   HorarioProprio,
   problemaNoHorarioProprio,
+  mesmoHorarioProprio,
+  trocarHorarioProprio,
   SETORES,
   INFORMACOES_LOJAS,
   cuidaDePessoas,
@@ -86,7 +88,7 @@ import { ModalAlterarFoto } from './ModalAlterarFoto';
 import { ImportacaoPlanilhaFuncionarios } from './ImportacaoPlanilhaFuncionarios';
 import { baixarPlanilhaModeloExcel } from '../servicos/planilhaFuncionarios';
 import { useVoltar } from '../servicos/voltar';
-import { formatarMinutos } from '../servicos/ponto';
+import { formatarMinutos, dataDeHoje } from '../servicos/ponto';
 
 /** O valor do seletor de horário quando a ficha tem carga própria. */
 /** Os campos do formulário, no estilo do painel, para os componentes compartilhados */
@@ -255,6 +257,13 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
     horarioProprio: undefined as HorarioProprio | undefined,
     trabalhaSabado: undefined as boolean | undefined,
   });
+  /*
+    O HORÁRIO PRÓPRIO GRAVADO e a partir de quando vale o novo — como na
+    ficha do RH (ModalCadastroColaborador): a troca guarda o de antes até a
+    véspera (`trocarHorarioProprio`), e os meses passados não mudam.
+  */
+  const [horarioGravado, setHorarioGravado] = useState<HorarioProprio | undefined>(undefined);
+  const [horarioValeDesde, setHorarioValeDesde] = useState(dataDeHoje());
 
   // Modal Novo Canal/Grupo
   const [modalGrupoAberto, setModalGrupoAberto] = useState(false);
@@ -517,6 +526,8 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
   // Abre modal para editar colaborador
   const abrirModalEditarColab = (colab: Colaborador) => {
     setColabEditando(colab);
+    setHorarioGravado(colab.turno === TURNO_PROPRIO ? colab.horarioProprio : undefined);
+    setHorarioValeDesde(dataDeHoje());
     setConfirmandoReset(false);
     setAvisoReset(null);
     setFormColab({
@@ -588,8 +599,22 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
     const turno = proprio || oferecidos.some((o) => o.chave === formColab.turno)
       ? formColab.turno
       : oferecidos[0]?.chave || TURNO_PADRAO;
-    // O horário só viaja quando é o turno: trocar para A não apaga o digitado
-    const horario = proprio ? { horarioProprio: formColab.horarioProprio } : {};
+    const novoHorario = proprio && formColab.horarioProprio;
+    if (
+      novoHorario &&
+      colabEditando &&
+      horarioGravado &&
+      !mesmoHorarioProprio(horarioGravado, novoHorario) &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(horarioValeDesde)
+    ) {
+      exibirToast('Informe a partir de quando vale o horário novo.', true);
+      return;
+    }
+    // O horário só viaja quando é o turno: trocar para A não apaga o digitado.
+    // O de antes fica guardado até a véspera do novo (`trocarHorarioProprio`)
+    const horario = novoHorario
+      ? { horarioProprio: trocarHorarioProprio(colabEditando ? horarioGravado : undefined, novoHorario, horarioValeDesde) }
+      : {};
 
     if (colabEditando) {
       const res = await bancoDados.atualizarColaborador(colabEditando.id, {
@@ -2319,6 +2344,9 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
                   }
                   campo={CAMPO_DO_PAINEL}
                   rotuloCampo={ROTULO_DO_PAINEL}
+                  horarioGravado={colabEditando ? horarioGravado : undefined}
+                  valeDesde={horarioValeDesde}
+                  aoMudarValeDesde={setHorarioValeDesde}
                 />
                 <p className="mt-1 text-[11px] text-[var(--c-texto-3)]">
                   {formColab.cargaHorariaDiariaMinutos != null
