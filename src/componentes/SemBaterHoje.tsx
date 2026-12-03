@@ -13,6 +13,7 @@
 import React, { useState } from 'react';
 import { MessageSquare, Loader2 } from 'lucide-react';
 import { chamarQuemNaoBateu } from '../servicos/chamarQuemNaoBateu';
+import { bancoDados } from '../servicos/bancoDados';
 import { Colaborador } from '../tipos';
 import { FotoPresenca } from './FotoPresenca';
 import { GruposDePessoas, detalheNoGrupo } from './GruposDePessoas';
@@ -24,6 +25,7 @@ export const SemBaterHoje: React.FC<{
   aoAbrirConversa: (colegaId: string) => void;
 }> = ({ pessoas, aoAbrirConversa }) => {
   const [chamando, setChamando] = useState<string | null>(null);
+  const euId = bancoDados.obterColaboradorAtual().id;
 
   /** Manda o recado do dia (uma vez só) e abre a conversa com ele enviado */
   const chamar = async (p: Colaborador) => {
@@ -58,6 +60,10 @@ export const SemBaterHoje: React.FC<{
               <span className="block text-[13px] font-semibold text-[var(--c-texto)] truncate">{p.nome}</span>
               <span className="block text-[11px] text-[var(--c-texto-3)] truncate">{detalheNoGrupo(p, por)}</span>
             </span>
+            {/* A própria pessoa aparece (o líder que ainda não bateu), mas sem recado para si (03/12/2026) */}
+            {p.id === euId ? (
+              <span className="text-[11px] font-semibold text-[var(--c-texto-3)] flex-shrink-0">você</span>
+            ) : (
             <button
               type="button"
               onClick={() => chamar(p)}
@@ -68,6 +74,7 @@ export const SemBaterHoje: React.FC<{
             >
               {chamando === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
             </button>
+            )}
           </div>
         )}
       />

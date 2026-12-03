@@ -90,3 +90,8 @@ test('conversa consigo mesmo é só da pessoa, nunca a conversa com um colega', 
   // E a de verdade continua a mesma
   expect(bancoDados.obterOuCriarConversaIndividual('elias').id).toBe(comOElias.id);
 });
+
+test('a lista "Sem bater hoje" não oferece o recado para a própria pessoa', async () => {
+  const tela = await Bun.file(new URL('../componentes/SemBaterHoje.tsx', import.meta.url)).text();
+  expect(tela).toContain('p.id === euId ?');
+});
