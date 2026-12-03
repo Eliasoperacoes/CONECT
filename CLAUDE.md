@@ -114,6 +114,25 @@ estava corrigida quando os próprios números diziam o contrário.
 Quando o dado estiver do lado do Elias (banco em produção), peça a consulta
 e espere a resposta em vez de deduzir em rodadas.
 
+### Antes de responder: nada de confusão
+
+Regra do Elias (03/12/2026): "se erra em coisas simples, imagina nas
+complexas". Troquei as duas Fernandas: a consulta mostrava o Rian acima
+de "uma Fernanda", sem dizer qual, e eu afirmei que era a Metzner — e
+ainda pedi a ele que corrigisse um organograma que estava certo.
+
+1. **Cada afirmação tem fonte** lida nesta conversa: resultado de
+   consulta, código, mensagem do Elias. O que o dado não diz, eu não
+   completo — digo que não sei, ou refaço a consulta.
+2. **Nome repetido** (duas Fernandas, dois Elias): sempre o nome
+   completo, e a consulta traz em cada linha de quem ela é.
+3. **Consulta que eu escrevo** identifica a pessoa em toda linha — não
+   só na primeira — para o resultado não depender de ordem nem de
+   suposição.
+4. **Antes de enviar**, releia o pedido e confira cada fato da resposta
+   contra a fonte. Pedido de mudança (organograma, ficha, cadastro) só
+   sai quando o dado provar que está errado.
+
 ### Testes
 
 Todo teste novo precisa **morder**: quebre a regra de propósito e confirme

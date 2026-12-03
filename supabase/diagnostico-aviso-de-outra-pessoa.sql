@@ -15,19 +15,21 @@
 --
 -- Só leitura. Não mexe em nada.
 -- ============================================================
+-- CADA LINHA DIZ DE QUEM É A CADEIA (03/12/2026): com duas Fernandas,
+-- "degrau 1 · Rian" sem dizer de qual delas levou a uma conclusão errada.
 with recursive cadeia as (
-  select c.id, c.nome, c.responsavel_id, 0 as degrau
+  select c.id, c.nome, c.responsavel_id, 0 as degrau, c.nome as de_quem
     from public.colaboradores c
    where c.nome ilike 'fernanda%'
   union all
-  select r.id, r.nome, r.responsavel_id, k.degrau + 1
+  select r.id, r.nome, r.responsavel_id, k.degrau + 1, k.de_quem
     from cadeia k
     join public.colaboradores r on r.id = k.responsavel_id
    where k.degrau < 10
 )
 select
-  'cadeia da Fernanda' as parte,
-  k.degrau::text as detalhe,
+  'cadeia acima' as parte,
+  k.de_quem || ' · degrau ' || k.degrau as detalhe,
   k.nome,
   null::text as nivel_setor,
   null::text as aparelhos
