@@ -215,6 +215,7 @@ esquema.
 | `medir-chat.sql` | Chat lento: mede o custo de uma sincronização |
 | `testar-cadastro.sql` | Cadastro recusado sem motivo claro |
 | `diagnostico-batida-que-nao-entrou.sql` | **Não altera nada.** "Tentei bater e não marcou": separa sistema de aparelho. Linha do tempo de hoje da pessoa — tentativas que chegaram ao servidor (toda batida com QR válido vira marcação original), erros da tela dela, se os colegas da loja bateram e quando o QR da loja foi trocado. Troque `renan%` pelo começo do nome |
+| `diagnostico-aviso-de-outra-pessoa.sql` | **Não altera nada.** "Chegou aviso do ponto de outra pessoa": mostra a cadeia acima da pessoa no organograma, se a conta que recebeu cuida de pessoas (nível 4+ ou RH — quem recebe o pedido de quem não tem ninguém acima), em nome de quem está cada aparelho (o mesmo celular com duas contas passa o token para a última que entrou) e os pedidos dos últimos 3 dias. Troque `fernanda%` e `elias%` pelos nomes |
 | `conferir-batida-pelo-servidor.sql` | Só leitura. Diz, para as batidas das últimas horas, se cada uma passou por `bater_ponto` (hora do servidor) ou veio pronta do aparelho |
 | `diagnostico-*.sql`, `verificar-*.sql` | Investigações pontuais, já resolvidas. Servem de modelo |
 | `corrigir-turno-maria-clara.sql` | Já aplicado (01/10/2026). Modelo para corrigir o turno de alguém pelo SQL Editor: o gatilho aceita a troca e grava a confirmação |
