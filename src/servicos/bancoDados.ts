@@ -2020,22 +2020,28 @@ class BancoDadosConecta {
     const conversas = this.obterTodasConversas();
     const colega = this.obterColaboradorPorId(colaboradorId);
 
-    // Impede conversa consigo mesmo
-    if (colaboradorId === atual.id) {
-      const existenteProprio = conversas.find(
-        (c) => c.tipo === 'individual' && c.participantesIds.includes(atual.id)
-      );
-      if (existenteProprio) return this.formatarConversaParaUsuario(existenteProprio, atual.id);
-    }
+    /*
+      CONVERSA CONSIGO MESMO É SÓ DA PRÓPRIA PESSOA (03/12/2026).
+
+      Aqui ficava "a primeira conversa individual em que eu estou" — a
+      conversa com OUTRA pessoa. A Fernanda tocou no próprio nome em "Sem
+      bater hoje" e o recado "Oi, Fernanda! Ainda não vi o seu ponto…"
+      chegou ao Elias, o primeiro da lista de conversas dela. O que vai
+      para mim fica numa conversa só minha (`conv-ind-<eu>-<eu>`, um
+      participante): no pior caso ninguém lê — nunca outra pessoa.
+    */
+    const comigoMesmo = colaboradorId === atual.id;
 
     // Procura conversa individual existente entre os dois
-    let existente = conversas.find(
-      (c) =>
-        c.tipo === 'individual' &&
-        c.participantesIds.length === 2 &&
-        c.participantesIds.includes(atual.id) &&
-        c.participantesIds.includes(colaboradorId)
-    );
+    let existente = comigoMesmo
+      ? undefined
+      : conversas.find(
+          (c) =>
+            c.tipo === 'individual' &&
+            c.participantesIds.length === 2 &&
+            c.participantesIds.includes(atual.id) &&
+            c.participantesIds.includes(colaboradorId)
+        );
 
     if (existente) {
       return this.formatarConversaParaUsuario(existente, atual.id);
@@ -2056,7 +2062,7 @@ class BancoDadosConecta {
       tipo: 'individual',
       nome: colega ? colega.nome : 'Conversa Privada',
       foto: colega?.foto,
-      participantesIds: [atual.id, colaboradorId],
+      participantesIds: comigoMesmo ? [atual.id] : [atual.id, colaboradorId],
       naoLidas: 0,
       atualizadoEm: new Date().toISOString(),
     };

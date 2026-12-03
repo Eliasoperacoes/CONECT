@@ -32,13 +32,16 @@ export const jaChameiHoje = (mensagens: Mensagem[], meuId: string, recado: strin
 export const chamarQuemNaoBateu = async (
   colegaId: string
 ): Promise<{ conversaId: string; enviada: boolean; erro?: string }> => {
+  const eu = bancoDados.obterColaboradorAtual().id;
+  // O líder que ainda não bateu aparece na própria lista: o recado não é para ele (03/12/2026)
+  if (colegaId === eu) return { conversaId: '', enviada: false, erro: 'O recado é para a equipe, não para você.' };
+
   const colega = bancoDados.obterColaboradorPorId(colegaId);
   const conversaId = bancoDados.obterOuCriarConversaIndividual(colegaId).id;
   if (!colega) return { conversaId, enviada: false, erro: 'Colaborador não encontrado.' };
 
   const hoje = dataDeHoje();
   const recado = recadoDeQuemNaoBateu(colega.nome, hoje);
-  const eu = bancoDados.obterColaboradorAtual().id;
   if (jaChameiHoje(bancoDados.obterMensagens(conversaId), eu, recado, hoje)) {
     return { conversaId, enviada: false };
   }

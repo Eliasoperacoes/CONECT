@@ -56,3 +56,37 @@ test('o segundo toque no mesmo dia só abre a conversa', async () => {
   expect(segundo).toEqual({ conversaId: primeiro.conversaId, enviada: false });
   expect(recadosDoFabio(primeiro.conversaId)).toHaveLength(1);
 });
+
+/**
+ * O RECADO QUE FOI PARAR NO ELIAS (03/12/2026). A Fernanda, líder, ainda
+ * não tinha batido e apareceu na própria lista; tocou no próprio nome, e
+ * "Oi, Fernanda! Ainda não vi o seu ponto…" caiu na conversa dela com o
+ * Elias — a primeira individual da lista dela.
+ */
+const comConversaComOElias = () => {
+  localStorage.setItem(
+    'conecta_v4_colaboradores',
+    JSON.stringify([
+      pessoa('fernanda', 'Fernanda Nathalie Metzner', 'Garantia', 2),
+      pessoa('elias', 'Elias Camila Ferreira', 'TI', 1),
+    ])
+  );
+  localStorage.setItem('conecta_v4_colaborador_atual', 'fernanda');
+  return bancoDados.obterOuCriarConversaIndividual('elias');
+};
+
+test('tocar no PRÓPRIO nome não manda recado — e nada cai na conversa com outra pessoa', async () => {
+  const comOElias = comConversaComOElias();
+  const r = await chamarQuemNaoBateu('fernanda');
+  expect(r.enviada).toBe(false);
+  expect(bancoDados.obterMensagens(comOElias.id)).toEqual([]);
+});
+
+test('conversa consigo mesmo é só da pessoa, nunca a conversa com um colega', () => {
+  const comOElias = comConversaComOElias();
+  const comigo = bancoDados.obterOuCriarConversaIndividual('fernanda');
+  expect(comigo.id).not.toBe(comOElias.id);
+  expect(comigo.participantesIds).toEqual(['fernanda']);
+  // E a de verdade continua a mesma
+  expect(bancoDados.obterOuCriarConversaIndividual('elias').id).toBe(comOElias.id);
+});
