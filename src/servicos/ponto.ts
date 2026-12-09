@@ -375,7 +375,7 @@ export interface LinhaDoEspelho {
   saldo: number | null;
   /** Dia sem batida que previa jornada: o relógio diz "Falta" e o saldo, o débito. */
   falta: boolean;
-  /** O que o feriado em dobro somou ao saldo do dia (já dentro de `saldo`). Marca "×2". */
+  /** O que o feriado em dobro somou ao saldo do dia (já dentro de `saldo`). Explicado no título da célula. */
   dobroDoFeriado: number;
 }
 
@@ -632,12 +632,28 @@ export const linhasDoRodape = (t: TotaisDoEspelho): LinhaDoRodape[] => {
           ),
         ]
       : []),
+    /*
+      O FERIADO SAI DO RELÓGIO E VOLTA INTEIRO, EM DOBRO (Elias, 09/12/2026).
+      A linha do dobro mostrava só o acréscimo (+3h50) e o dia levava um "×2"
+      ao lado do saldo — parecia que os +7h40 ainda seriam multiplicados.
+      Agora as horas do feriado aparecem como parte do relógio, igual à
+      compensação, e a linha do dobro traz o valor que entra no banco.
+    */
+    ...(t.feriadoEmDobro !== 0
+      ? [linha('   dos quais, hora extra no feriado — entra em dobro abaixo', t.feriadoEmDobro, true)]
+      : []),
     linha('Tolerância aplicada (pequenas variações que não contam)', t.tolerancia, true),
     // Só aparece quando há falta: os espelhos de antes de 01/10/2026 não mudam
     ...(t.faltas !== 0 ? [linha('Faltas (dias sem batida)', t.faltas, true)] : []),
     // Só aparece quando há feriado trabalhado: os espelhos de antes de 08/12/2026 não mudam
     ...(t.feriadoEmDobro !== 0
-      ? [linha('Feriado em dobro (a hora extra do feriado conta duas vezes)', t.feriadoEmDobro, true)]
+      ? [
+          linha(
+            `Feriado em dobro (${formatarMinutos(t.feriadoEmDobro)} de hora extra no feriado × 2)`,
+            2 * t.feriadoEmDobro,
+            true
+          ),
+        ]
       : []),
 
     ...(t.diasSemBatida > 0
@@ -655,7 +671,7 @@ export const linhasDoRodape = (t: TotaisDoEspelho): LinhaDoRodape[] => {
       ...linha(
         `Saldo do período (relógio − ${t.compensacao > 0 ? 'compensação − ' : ''}tolerância${
           t.faltas !== 0 ? ' + faltas' : ''
-        }${t.feriadoEmDobro !== 0 ? ' + feriado em dobro' : ''})${incompleto ? ' — provisório: espelho incompleto' : ''}`,
+        }${t.feriadoEmDobro !== 0 ? ' − hora do feriado + feriado em dobro' : ''})${incompleto ? ' — provisório: espelho incompleto' : ''}`,
         t.saldoPeriodo,
         true,
         true
@@ -3575,7 +3591,7 @@ class ServicoPonto {
               <td class="num">${l.falta ? 'Falta' : l.relogio === null ? '—' : formatarSaldo(l.relogio)}</td>
               <td class="num ${(l.saldo ?? 0) < 0 ? 'neg' : ''}">${
                 l.saldo === null ? '—' : formatarSaldo(l.saldo)
-              }${l.dobroDoFeriado > 0 ? ' <span class="semana">×2</span>' : ''}</td>
+              }</td>
             </tr>`;
           })
           .join('');

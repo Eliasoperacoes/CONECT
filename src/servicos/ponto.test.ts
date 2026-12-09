@@ -5249,11 +5249,24 @@ test('feriado em dobro: o rodapé ganha a linha própria e a conta continua fech
   expect(t.tolerancia).toBe(0);
   expect(t.saldoPeriodo).toBe(t.relogio - t.compensacao - t.tolerancia + t.faltas + t.feriadoEmDobro);
 
-  const rotulos = linhasDoRodape(t).map((l) => l.rotulo);
-  expect(rotulos.some((r) => r.startsWith('Feriado em dobro'))).toBe(true);
-  expect(rotulos.some((r) => r.includes('+ feriado em dobro'))).toBe(true);
+  /*
+    O QUE O PAPEL MOSTRA (Elias, 09/12/2026): a linha do dobro traz o valor
+    que entra no banco (4h × 2 = 8h), e as horas do feriado saem do relógio
+    numa linha própria — e a conta das linhas VISÍVEIS fecha no saldo.
+  */
+  const linhas = linhasDoRodape(t);
+  const valor = (inicio: string) => linhas.find((l) => l.rotulo.trimStart().startsWith(inicio))!.minutos;
+  expect(valor('Feriado em dobro')).toBe(480);
+  expect(valor('dos quais, hora extra no feriado')).toBe(240);
+  expect(
+    valor('Relógio do período') -
+      valor('dos quais, hora extra no feriado') -
+      valor('Tolerância aplicada') +
+      valor('Feriado em dobro')
+  ).toBe(t.saldoPeriodo);
+  expect(linhas.some((l) => l.rotulo.includes('− hora do feriado + feriado em dobro'))).toBe(true);
 
-  // O dia leva a marca ×2, e o conteúdo assinado do mês leva o total
+  // O dia sabe quanto do saldo é o dobro (título da célula), e o conteúdo assinado do mês leva o total
   const dia = resumo.jornadas.find((j) => j.data === '2026-12-08')!;
   expect(linhaDoEspelho(dia, resumo.colaborador).dobroDoFeriado).toBe(240);
   expect(conteudoDoEspelho(resumo, '2026-12-01', '2026-12-08')).toContain('"feriadoEmDobro":240');
