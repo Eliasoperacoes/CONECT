@@ -6,7 +6,8 @@
  * (supabase/cotador-precificacao.sql); aqui só se lê e se pede para gravar,
  * para nenhuma regra existir duas vezes.
  *
- * Quem mexe: Gerente para cima (nível ≥ 3), a mesma regra do banco.
+ * Quem mexe: Gerente para cima (nível ≥ 3), a mesma regra do banco. A
+ * planilha inteira de Compras (tabelaDeMarkups.ts) também Compras.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { NIVEL_GERENTE } from '../tipos';
@@ -21,6 +22,18 @@ export interface FatorDaMarca {
   variante: string;
   fator: number;
   atualizado_em: string;
+  /** Quem deu o fator: digitado na tela, ou a planilha de Compras. Nulo: carga antiga, pelo SQL. */
+  origem?: 'tela' | 'planilha' | null;
+}
+
+/** Uma atualização pela Tabela de Markups (atualizacoes_de_margens). */
+export interface AtualizacaoDeMargens {
+  quando: string;
+  por_nome: string | null;
+  planilha: string;
+  gravados: number;
+  mudaram: number;
+  novos: number;
 }
 
 export interface MarcaSemMargem {
@@ -35,6 +48,15 @@ export interface Apelido {
 
 /** Cuida das margens? Par de `meu_nivel() >= 3` nas regras de escrita do banco. */
 export const cuidaDasMargens = (c: { nivel: number }): boolean => c.nivel >= NIVEL_GERENTE;
+
+/**
+ * Atualiza as margens pela Tabela de Markups: Compras, que faz a planilha
+ * toda semana, e Gerente para cima (Elias, 09/12/2026). Só a planilha
+ * inteira — o fator de uma marca, na mão, continua de Gerente para cima.
+ * Par de `posso_atualizar_margens()` (cotador-margens-pela-planilha.sql).
+ */
+export const atualizaPelaPlanilha = (c: { nivel: number; setor: string }): boolean =>
+  c.setor === 'Compras' || c.nivel >= NIVEL_GERENTE;
 
 /** "1,83" ou "1.83" → 1.83; fora de 1,00 a 5,00 ou ilegível → null. */
 export const lerFator = (texto: string): number | null => {
@@ -71,7 +93,7 @@ export const margensPeloSupabase = (supabase: SupabaseClient) => ({
   async listar(): Promise<FatorDaMarca[]> {
     const { data, error } = await supabase
       .from('margens_por_marca')
-      .select('marca, variante, fator, atualizado_em')
+      .select('marca, variante, fator, atualizado_em, origem')
       .order('marca')
       .order('variante');
     if (error) throw error;
@@ -98,5 +120,25 @@ export const margensPeloSupabase = (supabase: SupabaseClient) => ({
   async removerApelido(apelido: string): Promise<void> {
     const { error } = await supabase.from('apelidos_de_marca').delete().eq('apelido', apelido);
     if (error) throw error;
+  },
+  /** A última atualização pela planilha, ou nulo se nunca houve. */
+  async ultimaAtualizacao(): Promise<AtualizacaoDeMargens | null> {
+    const { data, error } = await supabase
+      .from('atualizacoes_de_margens')
+      .select('quando, por_nome, planilha, gravados, mudaram, novos')
+      .order('quando', { ascending: false })
+      .limit(1);
+    if (error) throw error;
+    return ((data ?? [])[0] as AtualizacaoDeMargens | undefined) ?? null;
+  },
+  /** Grava a planilha inteira de uma vez: ou entram todos os fatores, ou nenhum. */
+  async gravarPlanilha(
+    planilha: string,
+    fatores: { marca: string; variante: string; fator: number }[]
+  ): Promise<{ gravados: number; mudaram: number; novos: number }> {
+    const { data, error } = await supabase.rpc('atualizar_margens_pela_planilha', { planilha, fatores });
+    if (error) throw error;
+    const r = ((data ?? []) as { gravados: number; mudaram: number; novos: number }[])[0];
+    return { gravados: Number(r?.gravados ?? 0), mudaram: Number(r?.mudaram ?? 0), novos: Number(r?.novos ?? 0) };
   },
 });

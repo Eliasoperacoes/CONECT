@@ -279,10 +279,12 @@ export const FERRAMENTAS: Ferramenta[] = [
     chave: 'margens_cotador',
     nome: 'Margens por marca (cotador)',
     descricao:
-      'O fator de cada marca que transforma o custo do B2B em preço de venda (custo × fator, para cima em ,90), na seção Ferramentas.',
+      'O fator de cada marca que transforma o custo do B2B em preço de venda (custo × fator, para cima em ,90), na seção Ferramentas. Compras atualiza pela Tabela de Markups; o Gerente também ajusta marca a marca.',
     area: 'gestao',
-    // Gravar continua exigindo nível ≥ 3 no banco, mesmo para quem enxerga
-    nivelPadrao: NIVEL_GERENTE,
+    // Quem entra de fato é Compras e Gerente para cima (atualizaPelaPlanilha,
+    // par de posso_atualizar_margens); aqui só a porta, ligada para todos.
+    // O fator de uma marca, na mão, continua exigindo nível ≥ 3 no banco.
+    nivelPadrao: NIVEL_COLABORADOR,
     cuidado: 'O fator junto com a venda revela o custo do fornecedor.',
   },
   {

@@ -15,11 +15,14 @@ import {
   lerFator,
   mostrarFator,
   cuidaDasMargens,
+  atualizaPelaPlanilha,
   MARCA_PADRAO,
   type FatorDaMarca,
   type MarcaSemMargem,
   type Apelido,
+  type AtualizacaoDeMargens,
 } from '../servicos/margens';
+import { AtualizarMargensPelaPlanilha } from './cotador/AtualizarMargensPelaPlanilha';
 import {
   CartaoNumero,
   CartaoLista,
@@ -71,6 +74,11 @@ const CampoDoFator: React.FC<{ fator: number; aoGravar: (f: number) => Promise<v
     </span>
   );
 };
+
+/** O fator para quem só atualiza pela planilha (Compras): à vista, sem campo. */
+const FatorSoLeitura: React.FC<{ fator: number }> = ({ fator }) => (
+  <span className="w-20 pr-3 text-right text-xs font-bold tabular-nums text-[var(--c-texto)]">{mostrarFator(fator)}</span>
+);
 
 /** Uma marca que chegou do B2B sem fator: cadastrar, ou apontar para uma da lista. */
 const LinhaSemMargem: React.FC<{
@@ -152,31 +160,40 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
   const [fatores, setFatores] = useState<FatorDaMarca[]>([]);
   const [semMargem, setSemMargem] = useState<MarcaSemMargem[]>([]);
   const [apelidos, setApelidos] = useState<Apelido[]>([]);
+  const [ultima, setUltima] = useState<AtualizacaoDeMargens | null>(null);
   const [busca, setBusca] = useState('');
   const [erro, setErro] = useState('');
   const [nova, setNova] = useState({ marca: '', variante: '', fator: '' });
+  // Compras entra para atualizar pela planilha; o fator na mão é do Gerente para cima
+  const ajustaNaMao = cuidaDasMargens(colaboradorAtual);
 
   const carregar = useCallback(async () => {
     if (!servico) return;
     try {
-      const [f, s, a] = await Promise.all([servico.listar(), servico.semMargem(), servico.apelidos()]);
+      const [f, s, a, u] = await Promise.all([
+        servico.listar(),
+        ajustaNaMao ? servico.semMargem() : Promise.resolve([]),
+        servico.apelidos(),
+        servico.ultimaAtualizacao(),
+      ]);
       setFatores(f);
       setSemMargem(s);
       setApelidos(a);
+      setUltima(u);
       setErro('');
     } catch (e) {
       setErro((e as Error).message);
     }
-  }, [servico]);
+  }, [servico, ajustaNaMao]);
 
   useEffect(() => void carregar(), [carregar]);
 
-  if (!servico || !cuidaDasMargens(colaboradorAtual)) {
+  if (!servico || !atualizaPelaPlanilha(colaboradorAtual)) {
     return (
       <EstadoVazio
         icone={<Percent className="h-6 w-6" />}
         titulo="Margens indisponíveis"
-        descricao="As margens do cotador são de Gerente para cima e precisam do banco conectado."
+        descricao="As margens do cotador são de Compras e de Gerente para cima, e precisam do banco conectado."
       />
     );
   }
@@ -202,6 +219,17 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
 
       {erro && <p className="rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-erro)]">{erro}</p>}
 
+      <AtualizarMargensPelaPlanilha
+        fatores={fatores}
+        apelidos={apelidos}
+        ultima={ultima}
+        aoGravar={async (planilha, lista) => {
+          const r = await servico.gravarPlanilha(planilha, lista);
+          await carregar();
+          return r;
+        }}
+      />
+
       <div className="grid gap-3 sm:grid-cols-3">
         <CartaoNumero
           rotulo="Fator padrão"
@@ -222,7 +250,11 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
         <CartaoLista>
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <span className="text-xs font-bold text-[var(--c-texto)]">Fator padrão</span>
-            <CampoDoFator rotulo="Fator padrão" fator={padrao.fator} aoGravar={(f) => salvar(MARCA_PADRAO, '', f)} />
+            {ajustaNaMao ? (
+              <CampoDoFator rotulo="Fator padrão" fator={padrao.fator} aoGravar={(f) => salvar(MARCA_PADRAO, '', f)} />
+            ) : (
+              <FatorSoLeitura fator={padrao.fator} />
+            )}
           </div>
         </CartaoLista>
       )}
@@ -254,6 +286,7 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
         barra={
           <>
             <BuscaDaLista valor={busca} aoMudar={setBusca} placeholder="Buscar marca" />
+            {ajustaNaMao && (
             <span className="flex flex-wrap items-center gap-2">
               <input
                 value={nova.marca}
@@ -294,6 +327,7 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
                 Adicionar
               </button>
             </span>
+            )}
           </>
         }
       >
@@ -312,12 +346,19 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
                     tipo: {f.variante} · a cotação mostra o preço de cada tipo
                   </span>
                 )}
+                {f.origem === 'tela' && (
+                  <span className="block text-[10px] text-[var(--c-texto-3)]">ajustado na tela · a próxima planilha substitui</span>
+                )}
               </span>
-              <CampoDoFator
-                rotulo={`Fator de ${f.marca} ${f.variante}`}
-                fator={f.fator}
-                aoGravar={(novo) => salvar(f.marca, f.variante, novo)}
-              />
+              {ajustaNaMao ? (
+                <CampoDoFator
+                  rotulo={`Fator de ${f.marca} ${f.variante}`}
+                  fator={f.fator}
+                  aoGravar={(novo) => salvar(f.marca, f.variante, novo)}
+                />
+              ) : (
+                <FatorSoLeitura fator={f.fator} />
+              )}
             </div>
           ))
         )}
@@ -330,6 +371,7 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
               <span className="text-xs text-[var(--c-texto-2)]">
                 {a.apelido} → <b className="text-[var(--c-texto)]">{a.marca}</b>
               </span>
+              {ajustaNaMao && (
               <button
                 type="button"
                 aria-label={`Remover apelido ${a.apelido}`}
@@ -345,6 +387,7 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
               >
                 <Trash2 className="h-4 w-4" />
               </button>
+              )}
             </div>
           ))}
         </CartaoLista>

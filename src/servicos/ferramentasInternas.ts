@@ -18,7 +18,7 @@
  *     da regra do banco — o banco continua sendo a trava.
  */
 import { podeCotar, podeAtenderFila, podeVerHistoricoDeTodos } from '../tipos';
-import { cuidaDasMargens } from './margens';
+import { atualizaPelaPlanilha } from './margens';
 
 export type IdFerramentaInterna = 'cotador';
 export type IdParteDaFerramenta = 'painel' | 'relatorios' | 'cotar' | 'encomendas' | 'solicitacoes' | 'pedidos' | 'historico' | 'fretes' | 'margens';
@@ -69,7 +69,8 @@ export const FERRAMENTAS_INTERNAS: FerramentaInterna[] = [
       { id: 'relatorios', chave: 'relatorios_cotador', nome: 'Relatórios', usa: podeVerHistoricoDeTodos },
       // O par de `alterar_frete` no banco: quem atende a fila (Compras e TI)
       { id: 'fretes', chave: 'fretes_cotador', nome: 'Fretes', usa: podeAtenderFila },
-      { id: 'margens', chave: 'margens_cotador', nome: 'Margens', usa: cuidaDasMargens },
+      // Compras atualiza pela Tabela de Markups (Elias, 09/12/2026); o Gerente também ajusta na mão
+      { id: 'margens', chave: 'margens_cotador', nome: 'Margens', usa: atualizaPelaPlanilha },
     ],
   },
 ];

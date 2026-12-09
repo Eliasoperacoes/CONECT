@@ -892,9 +892,9 @@ var FERRAMENTAS = [
   {
     chave: "margens_cotador",
     nome: "Margens por marca (cotador)",
-    descricao: "O fator de cada marca que transforma o custo do B2B em preço de venda (custo × fator, para cima em ,90), na seção Ferramentas.",
+    descricao: "O fator de cada marca que transforma o custo do B2B em preço de venda (custo × fator, para cima em ,90), na seção Ferramentas. Compras atualiza pela Tabela de Markups; o Gerente também ajusta marca a marca.",
     area: "gestao",
-    nivelPadrao: NIVEL_GERENTE,
+    nivelPadrao: NIVEL_COLABORADOR,
     cuidado: "O fator junto com a venda revela o custo do fornecedor."
   },
   {

@@ -20,8 +20,11 @@ test('o cotador é UM bloco só, com as partes de cada pessoa dentro', () => {
   expect(vê('Balcão', 1)).toEqual(['cotador: cotar, encomendas, historico']);
   expect(vê('Callcenter', 1)).toEqual(['cotador: cotar, encomendas, historico']);
   expect(vê('Gerência', 3)).toEqual(['cotador: cotar, encomendas, historico, relatorios, margens']);
-  // Compras não cota nem cuida das margens, mas cuida do frete (Elias, 21/10/2026)
-  expect(vê('Compras', 2)).toEqual(['cotador: painel, solicitacoes, pedidos, historico, relatorios, fretes']);
+  // Compras não cota, mas cuida do frete (Elias, 21/10/2026) e atualiza as
+  // margens pela Tabela de Markups (Elias, 09/12/2026)
+  expect(vê('Compras', 2)).toEqual(['cotador: painel, solicitacoes, pedidos, historico, relatorios, fretes, margens']);
+  // O Callcenter vê custo, mas não mexe nas margens
+  expect(vê('Callcenter', 2)).toEqual(['cotador: cotar, encomendas, historico']);
   expect(vê('TI', 5)).toEqual(['cotador: painel, cotar, encomendas, solicitacoes, pedidos, historico, relatorios, fretes, margens']);
   // Sem parte nenhuma, o bloco nem aparece
   expect(vê('Estoque', 1)).toEqual([]);
