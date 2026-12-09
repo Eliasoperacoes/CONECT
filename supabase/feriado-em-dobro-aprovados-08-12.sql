@@ -10,8 +10,9 @@
 -- Dobra só o que ainda está simples: o valor aprovado é exatamente o
 -- trabalhado menos o previsto do dia. Rodar de novo não muda nada.
 --
--- A Leigislaine Alves Barbosa fica de fora: trabalhou o dia inteiro no
--- feriado (511 min aprovados) e o dobro dela (17h02) espera o Elias.
+-- A Leigislaine Alves Barbosa trabalhou o dia inteiro no feriado (511 min
+-- aprovados): terminou em home office, e o Elias confirmou o dobro dela
+-- também (09/12/2026) — 17h02. Na primeira versão ela ficava de fora.
 -- ============================================================
 update public.ajustes_jornada j
    set minutos    = j.minutos * 2,
@@ -21,7 +22,6 @@ update public.ajustes_jornada j
   from public.colaboradores c
  where c.id = j.colaborador_id
    and c.loja = 'Pirassununga'
-   and c.nome <> 'Leigislaine Alves Barbosa'
    and j.data = date '2026-12-08'
    and j.tipo = 'hora_extra'
    and j.estado = 'aprovado'
@@ -30,7 +30,7 @@ update public.ajustes_jornada j
 
 -- ============================================================
 -- CONFERÊNCIA — toda hora extra de 08/12 em Pirassununga, por pessoa.
--- "em_dobro" tem de vir true em todas, menos na Leigislaine.
+-- "em_dobro" tem de vir true em todas.
 -- ============================================================
 select c.nome,
        j.minutos_trabalhados as trabalhou_min,
