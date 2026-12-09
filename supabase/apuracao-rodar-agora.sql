@@ -14,17 +14,25 @@
 -- A RESPOSTA CHEGA DEPOIS: o pedido sai quando este script termina. Espere
 -- uns 30 segundos e rode o `select` do fim do arquivo SOZINHO (selecione
 -- só ele e rode) — ele mostra o que a função respondeu.
+--
+-- SEM NADA PARA TROCAR (09/12/2026): roda o comando do próprio
+-- agendamento (`cron.job`), que já tem o endereço do projeto e lê o
+-- segredo do cofre. Antes era preciso colar o endereço no lugar de
+-- URL_DO_PROJETO à mão.
 -- ============================================================
 
-select net.http_post(
-  url := 'URL_DO_PROJETO/functions/v1/apurar-ponto',
-  headers := jsonb_build_object(
-    'Content-Type', 'application/json',
-    'x-apurar-segredo', (select decrypted_secret from vault.decrypted_secrets where name = 'apurar_segredo')
-  ),
-  body := '{}'::jsonb,
-  timeout_milliseconds := 120000
-) as pedido_enviado;
+do $$
+begin
+  if not exists (select 1 from cron.job where jobname = 'apurar-ponto') then
+    raise exception 'O agendamento apurar-ponto não existe: rode antes apuracao-3-agendar.sql.';
+  end if;
+  execute (select command from cron.job where jobname = 'apurar-ponto');
+end $$;
+
+-- Chegou aqui sem erro: o pedido saiu. A resposta vem no select do fim.
+select jobname as comando_rodado, active as agendamento_ativo, now() as enviado_em
+  from cron.job
+ where jobname = 'apurar-ponto';
 
 -- ------------------------------------------------------------
 -- DEPOIS DE ~30 SEGUNDOS, rode só isto: a resposta da função
