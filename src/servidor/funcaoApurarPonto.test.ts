@@ -27,8 +27,11 @@ test('o segredo e o endereço do projeto não entram no repositório', () => {
   expect(preparar).toContain("'COLE_O_SEGREDO'");
   expect(preparar).toContain("'URL_DO_PROJETO/functions/v1/apurar-ponto?simular=1'");
   expect(readFileSync('supabase/apuracao-3-agendar.sql', 'utf8')).toContain("'URL_DO_PROJETO/functions/v1/apurar-ponto'");
-  expect(readFileSync('supabase/apuracao-rodar-agora.sql', 'utf8')).toContain("'URL_DO_PROJETO/functions/v1/apurar-ponto'");
-  expect(preparar + readFileSync('supabase/apuracao-3-agendar.sql', 'utf8')).not.toMatch(/supabase\.co/);
+  // O "rodar agora" não leva endereço nenhum: roda o comando do próprio agendamento (09/12/2026)
+  const agora = readFileSync('supabase/apuracao-rodar-agora.sql', 'utf8');
+  expect(agora).toContain("execute (select command from cron.job where jobname = 'apurar-ponto')");
+  expect(agora).not.toMatch(/https?:\/\/|x-apurar-segredo/);
+  expect(preparar + readFileSync('supabase/apuracao-3-agendar.sql', 'utf8') + agora).not.toMatch(/supabase\.co/);
 });
 
 let tratar: (req: Request) => Promise<Response>;
