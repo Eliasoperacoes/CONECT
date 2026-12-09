@@ -182,6 +182,14 @@ Quem autoriza a folga que consome saldo?
 
 ### 4.6 Não existe calendário
 
+> **Atualização (09/12/2026):** o calendário existe — feriado nacional,
+> estadual e da cidade da loja (`feriadosCache.ts`, `feriadosMunicipais.ts`),
+> com meio expediente cadastrável na tabela `feriados`. E a hora extra feita
+> em feriado, de 08/12/2026 em diante, conta **em dobro** no banco de horas
+> (`dobroDoFeriado`, em `apuracaoDoDia.ts`): 4h trabalhadas no feriado
+> fechado viram +8h. Domingo continua 1 para 1. O texto abaixo é o retrato
+> de antes.
+
 Feriado é tratado como dia útil comum. Na prática ninguém bate ponto no
 feriado, e como dia sem batida não é apurado, não gera débito — **funciona
 por acidente, não por desenho**. Mas:

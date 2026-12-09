@@ -375,6 +375,8 @@ export interface LinhaDoEspelho {
   saldo: number | null;
   /** Dia sem batida que previa jornada: o relógio diz "Falta" e o saldo, o débito. */
   falta: boolean;
+  /** O que o feriado em dobro somou ao saldo do dia (já dentro de `saldo`). Marca "×2". */
+  dobroDoFeriado: number;
 }
 
 export const linhaDoEspelho = (j: JornadaDia, colaborador?: Colaborador): LinhaDoEspelho => {
@@ -398,6 +400,7 @@ export const linhaDoEspelho = (j: JornadaDia, colaborador?: Colaborador): LinhaD
     // A falta tem saldo sem ter jornada: é exatamente o que ela é
     saldo: semJornada && !j.falta ? null : j.saldoMinutos,
     falta: j.falta,
+    dobroDoFeriado: j.dobroDoFeriadoMinutos || 0,
   };
 };
 
@@ -412,6 +415,8 @@ export interface TotaisDoEspelho {
   saldoAcumulado: number;
   /** O que as faltas tiraram do período (negativo), já com o que o líder decidiu. */
   faltas: number;
+  /** O que o FERIADO EM DOBRO somou ao saldo: a hora extra do feriado, a segunda vez. */
+  feriadoEmDobro: number;
   /** Dias de trabalho em branco que não viraram falta: fora da conta. */
   diasSemBatida: number;
   /** O previsto desses dias — o tamanho do buraco que o saldo não enxerga. */
@@ -434,7 +439,7 @@ export interface TotaisDoEspelho {
  * O RODAPÉ FECHA A CONTA, e as linhas dele saem das colunas.
  *
  *   trabalhado − previsto = relógio
- *   relógio − tolerância + faltas − folga consumida = saldo do período
+ *   relógio − tolerância + faltas + feriado em dobro − folga consumida = saldo do período
  *
  * O "total previsto" contava os dias ainda não trabalhados do mês ao lado
  * de um trabalhado que só tinha os fechados — a subtração não dava o
@@ -452,6 +457,8 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
   // As faltas ficam FORA do relógio e da tolerância, numa linha própria:
   // senão "trabalhado − previsto = relógio" deixaria de fechar no papel
   const faltas = resumo.jornadas.filter((j) => j.falta).reduce((s, j) => s + j.saldoMinutos, 0);
+  // O dobro do feriado também fica FORA do relógio: ninguém trabalhou essas horas
+  const feriadoEmDobro = resumo.jornadas.reduce((s, j) => s + (j.dobroDoFeriadoMinutos || 0), 0);
   const compensacao = resumo.compensacaoMinutos;
   /*
     A COMPENSAÇÃO É UM SALDO PRÓPRIO, que passa de um mês ao outro — a
@@ -465,7 +472,7 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
     previsto: fechados.reduce((s, j) => s + j.minutosPrevistosEfetivos, 0),
     relogio,
     // A compensação está no relógio e não é variação: não entra na tolerância
-    tolerancia: relogio - compensacao + faltas - resumo.saldoPeriodoMinutos,
+    tolerancia: relogio - compensacao + faltas + feriadoEmDobro - resumo.saldoPeriodoMinutos,
     // O saldo do período é o do BANCO DE HORAS: só as variações. A
     // compensação segue no saldo dela, mais abaixo
     saldoPeriodo: resumo.saldoPeriodoMinutos,
@@ -476,6 +483,7 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
     compensacaoSegue: fechamento.saldoFinal,
     saldoAcumulado: resumo.saldoAcumuladoMinutos,
     faltas,
+    feriadoEmDobro,
     diasSemBatida: resumo.diasSemBatidaForaDaConta.length,
     previstoSemBatida: resumo.jornadas
       .filter((j) => resumo.diasSemBatidaForaDaConta.includes(j.data))
@@ -495,7 +503,14 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
  * assinado "mudaria" no fechamento do mês que vem sem nada dele ter mudado.
  */
 export const conteudoDoEspelho = (resumo: ResumoPontoColaborador, dataInicio: string, dataFim: string): string => {
-  const { saldoAcumulado: _foraDoMes, ...totais } = totaisDoEspelho(resumo);
+  const { saldoAcumulado: _foraDoMes, feriadoEmDobro, ...semDobro } = totaisDoEspelho(resumo);
+  /*
+    O DOBRO DO FERIADO SÓ ENTRA QUANDO EXISTE (09/12/2026). Um campo novo
+    nos totais mudaria o texto — e o código — de TODO espelho já assinado,
+    sem nada dele ter mudado. Mês sem feriado trabalhado fica byte a byte
+    igual ao de antes.
+  */
+  const totais = feriadoEmDobro ? { ...semDobro, feriadoEmDobro } : semDobro;
   const dias = resumo.jornadas.map((j) => {
     const l = linhaDoEspelho(j, resumo.colaborador);
     return [
@@ -620,6 +635,10 @@ export const linhasDoRodape = (t: TotaisDoEspelho): LinhaDoRodape[] => {
     linha('Tolerância aplicada (pequenas variações que não contam)', t.tolerancia, true),
     // Só aparece quando há falta: os espelhos de antes de 01/10/2026 não mudam
     ...(t.faltas !== 0 ? [linha('Faltas (dias sem batida)', t.faltas, true)] : []),
+    // Só aparece quando há feriado trabalhado: os espelhos de antes de 08/12/2026 não mudam
+    ...(t.feriadoEmDobro !== 0
+      ? [linha('Feriado em dobro (a hora extra do feriado conta duas vezes)', t.feriadoEmDobro, true)]
+      : []),
 
     ...(t.diasSemBatida > 0
       ? [
@@ -636,7 +655,7 @@ export const linhasDoRodape = (t: TotaisDoEspelho): LinhaDoRodape[] => {
       ...linha(
         `Saldo do período (relógio − ${t.compensacao > 0 ? 'compensação − ' : ''}tolerância${
           t.faltas !== 0 ? ' + faltas' : ''
-        })${incompleto ? ' — provisório: espelho incompleto' : ''}`,
+        }${t.feriadoEmDobro !== 0 ? ' + feriado em dobro' : ''})${incompleto ? ' — provisório: espelho incompleto' : ''}`,
         t.saldoPeriodo,
         true,
         true
@@ -3556,7 +3575,7 @@ class ServicoPonto {
               <td class="num">${l.falta ? 'Falta' : l.relogio === null ? '—' : formatarSaldo(l.relogio)}</td>
               <td class="num ${(l.saldo ?? 0) < 0 ? 'neg' : ''}">${
                 l.saldo === null ? '—' : formatarSaldo(l.saldo)
-              }</td>
+              }${l.dobroDoFeriado > 0 ? ' <span class="semana">×2</span>' : ''}</td>
             </tr>`;
           })
           .join('');

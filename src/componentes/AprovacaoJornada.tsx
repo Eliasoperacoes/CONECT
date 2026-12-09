@@ -343,6 +343,10 @@ export const AprovacaoJornada: React.FC<PropsAprovacaoJornada> = ({ colaboradorA
                       {formatarMinutos(ajuste.minutosTrabalhados)}
                     </strong>{' '}
                     de {formatarMinutos(ajuste.minutosPrevistos)} previstos
+                    {ehExtra &&
+                      servicoPonto.obterJornadaDoDia(ajuste.colaboradorId, ajuste.data).dobroDoFeriadoMinutos > 0 && (
+                        <> · <strong className="text-[var(--c-texto-2)]">feriado: a hora extra conta em dobro</strong></>
+                      )}
                   </span>
                 </div>
 

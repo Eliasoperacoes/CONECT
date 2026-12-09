@@ -602,6 +602,18 @@ export const TURNO_PADRAO = 'A';
 export const INICIO_DA_COBRANCA_DE_FALTAS = '2026-10-01';
 
 /**
+ * A PARTIR DE QUANDO A HORA EXTRA DO FERIADO CONTA EM DOBRO.
+ *
+ * Até aqui a hora trabalhada no feriado entrava no banco de horas como
+ * hora comum, 1 para 1. Decisão do Elias (09/12/2026), depois do feriado
+ * de Pirassununga em 08/12: a hora extra feita em feriado vale DOBRADA no
+ * banco de horas. Só feriado (nacional, estadual ou da cidade da loja) —
+ * domingo continua 1 para 1 — e a partir de 08/12/2026: os feriados de
+ * antes ficam como foram decididos.
+ */
+export const INICIO_DO_FERIADO_EM_DOBRO = '2026-12-08';
+
+/**
  * A PARTIR DE QUANDO O PONTO VALE PARA ESTA PESSOA — o mais tarde entre a
  * admissão e o "ponto desde" da ficha ('' se nenhum dos dois).
  *
@@ -1746,6 +1758,12 @@ export interface JornadaDia {
    * ("não serão descontadas nem computadas").
    */
   saldoMinutos: number;
+  /**
+   * Quanto o FERIADO EM DOBRO somou ao saldo (`INICIO_DO_FERIADO_EM_DOBRO`):
+   * a hora extra do feriado entra duas vezes. Já está DENTRO de
+   * `saldoMinutos`; zero em qualquer outro dia.
+   */
+  dobroDoFeriadoMinutos: number;
   /**
    * O fato do relógio, sem tolerância: `trabalhados − previstosEfetivos`.
    * Só para quem precisa explicar a diferença entre os dois.

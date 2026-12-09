@@ -27,6 +27,7 @@ const ANA = {
 let batidas: any[] = [];
 let ajustes: any[] = [];
 let ausencias: Array<{ colaboradorId: string; data: string; situacao: any }> = [];
+let feriados: any[] = [];
 
 /** Uma batida como o banco devolve: horário em UTC (Brasília + 3h). */
 const batida = (data: string, tipo: string, hora: string) => {
@@ -46,12 +47,13 @@ beforeEach(() => {
   batidas = [];
   ajustes = [];
   ausencias = [];
+  feriados = [];
   // A fonte do servidor: nada de cache, nada de fuso local
   usarFonteDaApuracao({
     colaborador: (id) => (id === 'ana' ? ANA : undefined),
     marcacoesDoDia: (id, data) => batidas.filter((b) => b.colaboradorId === id && b.data === data),
     situacaoDoDia: (id, data) => ausencias.find((a) => a.colaboradorId === id && a.data === data)?.situacao ?? 'normal',
-    feriadoEm: () => undefined,
+    feriadoEm: (data, loja) => feriados.find((f) => f.data === data && (!f.loja || f.loja === loja)),
     ajusteDoDia: (id, data) => ajustes.find((a) => a.colaboradorId === id && a.data === data) ?? null,
     batePonto: () => true,
     hoje: () => '2026-10-08',
@@ -137,4 +139,75 @@ test('o módulo só importa regras puras: ele vai inteiro para o servidor', () =
   // Nada de aparelho dentro das regras
   const codigo = fonte.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   expect(codigo).not.toMatch(/localStorage|getHours\(|bancoDados|servicoPonto/);
+});
+
+// ============================================================
+// O FERIADO EM DOBRO (09/12/2026)
+//
+// Decisão do Elias: a hora extra feita em feriado vale dobrada no banco de
+// horas — só feriado, e a partir de 08/12/2026. O dia continua factual: o
+// relógio diz o que foi trabalhado; o dobro vai para o saldo.
+// ============================================================
+
+const duasBatidas = (data: string, e: string, s: string) => {
+  batida(data, 'entrada', e);
+  batida(data, 'saida', s);
+};
+
+test('feriado fechado de 08/12 em diante: 4h trabalhadas viram +8h no saldo e no pedido da fila', () => {
+  feriados = [{ id: 'f', data: '2026-12-08', nome: 'Piracema', loja: 'Pirassununga', minutosPrevistos: 0 }];
+  // Feriado fechado não espera batida: as quatro da ordem, como no dia de verdade
+  diaInteiro('2026-12-08', ['08:00', '10:00', '10:30', '12:30']);
+  const j = jornadaDoDia('ana', '2026-12-08');
+  expect(j.minutosTrabalhados).toBe(240);
+  expect(j.minutosPrevistos).toBe(0);
+  // O relógio é o fato: 4h além do previsto
+  expect(j.saldoBrutoMinutos).toBe(240);
+  expect(j.dobroDoFeriadoMinutos).toBe(240);
+  expect(j.saldoMinutos).toBe(480);
+
+  // A fila recebe o dobro: é o mesmo saldo que o espelho mostra
+  const d = decidirApuracao('ana', '2026-12-08', { agora: 'x', novoId: () => 'n' });
+  expect(d).toMatchObject({ acao: 'gravar', ajuste: { tipo: 'hora_extra', minutos: 480, estado: 'pendente' } });
+});
+
+test('feriado de antes de 08/12/2026 continua 1 para 1', () => {
+  feriados = [{ id: 'f', data: '2026-11-20', nome: 'Consciência Negra', minutosPrevistos: 0 }];
+  diaInteiro('2026-11-20', ['08:00', '10:00', '10:30', '12:30']);
+  const j = jornadaDoDia('ana', '2026-11-20');
+  expect(j.dobroDoFeriadoMinutos).toBe(0);
+  expect(j.saldoMinutos).toBe(240);
+});
+
+test('dia útil depois de 08/12 não dobra: o dobro é só do feriado', () => {
+  diaInteiro('2026-12-09', ['07:30', '12:30', '14:00', '17:40']);
+  const j = jornadaDoDia('ana', '2026-12-09');
+  expect(j.dobroDoFeriadoMinutos).toBe(0);
+  // O saldo é o da tolerância, sem nada somado (o horário de dezembro já é o sem os 10 min)
+  expect(j.saldoMinutos).toBeGreaterThan(0);
+  expect(j.saldoMinutos).toBe(j.tolerancia.saldoApurado);
+});
+
+test('feriado de meio expediente: só o que passa do previsto dobra; o que falta é débito comum', () => {
+  feriados = [{ id: 'f', data: '2026-12-08', nome: 'Meio expediente', loja: 'Pirassununga', minutosPrevistos: 240 }];
+  duasBatidas('2026-12-08', '08:00', '12:30');
+  const passou = jornadaDoDia('ana', '2026-12-08');
+  expect(passou.saldoBrutoMinutos).toBe(30);
+  expect(passou.saldoMinutos).toBe(60);
+
+  batidas = [];
+  duasBatidas('2026-12-08', '08:00', '11:00');
+  const faltou = jornadaDoDia('ana', '2026-12-08');
+  expect(faltou.dobroDoFeriadoMinutos).toBe(0);
+  expect(faltou.saldoMinutos).toBe(-60);
+});
+
+test('o feriado é o da loja da pessoa: o de Pirassununga não dobra em Porto Ferreira', () => {
+  feriados = [{ id: 'f', data: '2026-12-08', nome: 'Piracema', loja: 'Porto Ferreira', minutosPrevistos: 0 }];
+  diaInteiro('2026-12-08', ['07:30', '12:30', '14:00', '17:40']);
+  // A Ana é de Pirassununga: para ela 08/12 é dia útil, e os 30 min são hora extra comum
+  const j = jornadaDoDia('ana', '2026-12-08');
+  expect(j.saldoMinutos).toBeGreaterThan(0);
+  expect(j.dobroDoFeriadoMinutos).toBe(0);
+  expect(j.saldoMinutos).toBe(j.tolerancia.saldoApurado);
 });

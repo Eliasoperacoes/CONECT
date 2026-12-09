@@ -26,6 +26,7 @@ import {
   Colaborador,
   Feriado,
   INICIO_DA_COBRANCA_DE_FALTAS,
+  INICIO_DO_FERIADO_EM_DOBRO,
   inicioDoPontoDe,
   JornadaDia,
   Loja,
@@ -810,6 +811,10 @@ export const jornadaDoDia = (colaboradorId: string, data: string): JornadaDia =>
   let saldoMinutos = abonado ? Math.max(0, tolerancia.saldoApurado) : tolerancia.saldoApurado;
   let saldoBrutoDoDia = saldoBrutoMinutos;
 
+  // A hora extra do feriado entra duas vezes (`dobroDoFeriado`)
+  const dobroDoFeriadoMinutos = dobroDoFeriado(colaborador, data, saldoMinutos);
+  saldoMinutos += dobroDoFeriadoMinutos;
+
   /**
    * A FALTA DEBITA O DIA INTEIRO — até alguém decidir outra coisa.
    *
@@ -840,12 +845,36 @@ export const jornadaDoDia = (colaboradorId: string, data: string): JornadaDia =>
     // Os 10 minutos rendem só no dia que FECHOU: dia pela metade não paga folga
     compensacaoMinutos: minutosTrabalhados > 0 && completa ? compensacaoEsperada : 0,
     saldoMinutos,
+    // A falta reescreve o saldo, e dia de falta não tem hora extra a dobrar
+    dobroDoFeriadoMinutos: falta ? 0 : dobroDoFeriadoMinutos,
     saldoBrutoMinutos: saldoBrutoDoDia,
     tolerancia,
     completa,
     emAndamento,
     falta,
   };
+};
+
+/**
+ * A HORA EXTRA DO FERIADO CONTA EM DOBRO — quanto ela soma ao saldo.
+ *
+ * Decisão do Elias (09/12/2026): no banco de horas, a hora extra feita em
+ * feriado vale dobrada. Quem trabalhou 4h no feriado fechado (previsto
+ * zero) fica com +8h; no feriado de meio expediente, só o que passou do
+ * previsto dobra. O dia continua factual: o espelho mostra as 4h
+ * trabalhadas e o relógio de +4h; o dobro é uma linha própria no rodapé.
+ *
+ * Só o saldo POSITIVO dobra: o que faltou num feriado de meio expediente
+ * é débito comum. Só feriado (o da loja da pessoa) — domingo não — e só a
+ * partir de `INICIO_DO_FERIADO_EM_DOBRO`.
+ */
+export const dobroDoFeriado = (
+  colaborador: Colaborador | undefined,
+  data: string,
+  saldoDoDia: number
+): number => {
+  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO) return 0;
+  return fonte.feriadoEm(data, colaborador?.loja) ? saldoDoDia : 0;
 };
 
 /**

@@ -97,6 +97,7 @@ var TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MIN
 var temOs10Minutos = (data) => !!data && data < FIM_DOS_10_MINUTOS;
 var TURNO_SABADO = { entrada: "08:00", saida: "12:00" };
 var INICIO_DA_COBRANCA_DE_FALTAS = "2026-10-01";
+var INICIO_DO_FERIADO_EM_DOBRO = "2026-12-08";
 var inicioDoPontoDe = (c) => {
   const admissao = c?.dataAdmissao || "";
   const desde = c?.pontoDesde || "";
@@ -526,6 +527,8 @@ var jornadaDoDia = (colaboradorId, data) => {
   const abonado = situacaoDoDia !== "normal" && !ehDescanso(situacaoDoDia);
   let saldoMinutos = abonado ? Math.max(0, tolerancia.saldoApurado) : tolerancia.saldoApurado;
   let saldoBrutoDoDia = saldoBrutoMinutos;
+  const dobroDoFeriadoMinutos = dobroDoFeriado(colaborador, data, saldoMinutos);
+  saldoMinutos += dobroDoFeriadoMinutos;
   const falta = ehFalta(colaborador, data, registros.length, minutosPrevistos);
   if (falta) {
     const decidido = fonte.ajusteDoDia(colaboradorId, data);
@@ -543,12 +546,18 @@ var jornadaDoDia = (colaboradorId, data) => {
     abatidoPelaPausa,
     compensacaoMinutos: minutosTrabalhados > 0 && completa ? compensacaoEsperada : 0,
     saldoMinutos,
+    dobroDoFeriadoMinutos: falta ? 0 : dobroDoFeriadoMinutos,
     saldoBrutoMinutos: saldoBrutoDoDia,
     tolerancia,
     completa,
     emAndamento,
     falta
   };
+};
+var dobroDoFeriado = (colaborador, data, saldoDoDia) => {
+  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO)
+    return 0;
+  return fonte.feriadoEm(data, colaborador?.loja) ? saldoDoDia : 0;
 };
 var ehFalta = (colaborador, data, batidas, minutosPrevistos) => {
   if (batidas > 0 || minutosPrevistos <= 0)

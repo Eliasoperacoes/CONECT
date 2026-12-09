@@ -1616,6 +1616,16 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
                               }`}
                             >
                               {l.saldo === null ? '—' : formatarSaldo(l.saldo)}
+                              {l.dobroDoFeriado > 0 && (
+                                <span
+                                  title={`Feriado: a hora extra conta em dobro (${formatarSaldo(
+                                    l.saldo! - l.dobroDoFeriado
+                                  )} trabalhadas além do previsto, ${formatarSaldo(l.saldo!)} no banco)`}
+                                  className="ml-1 text-[10px] font-bold text-[var(--c-texto-3)]"
+                                >
+                                  ×2
+                                </span>
+                              )}
                             </td>
 
                             {/* Como cada ponto do dia foi comprovado */}

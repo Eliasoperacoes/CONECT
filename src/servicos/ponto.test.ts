@@ -5044,6 +5044,9 @@ test('O CONTEÚDO ASSINADO: estável, muda com a batida, e não leva o saldo acu
   expect(conteudoDoEspelho(doMes(), '2026-09-01', '2026-09-30')).toBe(antes);
   expect(antes).toContain('17:10');
   expect(antes).not.toContain('saldoAcumulado');
+  // O total do feriado em dobro (09/12/2026) só entra no mês que tem feriado
+  // trabalhado: senão mudaria o código de todo espelho já assinado
+  expect(antes).not.toContain('feriadoEmDobro');
 
   // O RH corrige uma batida do mês: o conteúdo é outro
   await baterDia(DO_TURNO_A, '2026-09-15', ['07:30', '12:30', '14:00', '17:10']);
@@ -5219,4 +5222,39 @@ test('DESCONSIDERAR vai sem tipo; sem justificativa, nem chega ao banco; a recus
   recusaDoTratamento = 'Já existe essa marcação neste dia. Para trocar o horário, corrija a jornada no Banco de horas.';
   const recusada = await servicoPonto.tratarMarcacao({ marcacao: m, decisao: 'incluida', tipo: 'entrada', justificativa: 'x' });
   expect(recusada).toEqual({ sucesso: false, erro: recusaDoTratamento });
+});
+
+// ============================================================
+// O FERIADO EM DOBRO NO ESPELHO (09/12/2026)
+// ============================================================
+
+test('feriado em dobro: o rodapé ganha a linha própria e a conta continua fechando', async () => {
+  const { totaisDoEspelho, linhasDoRodape, linhaDoEspelho, conteudoDoEspelho } = await import('./ponto');
+  equipe = [ELIAS, DO_TURNO_A];
+  colaboradorLogado = DO_TURNO_A;
+  // 08/12/2026 é feriado de Pirassununga pela tabela da cidade (fechado): 4h trabalhadas
+  await baterDia(DO_TURNO_A, '2026-12-08', ['08:00', '10:00', '10:30', '12:30']);
+
+  colaboradorLogado = ELIAS;
+  const resumo = servicoPonto
+    .obterResumoDoPeriodo('2026-12-01', '2026-12-08')
+    .find((r) => r.colaborador.id === DO_TURNO_A.id)!;
+  const t = totaisDoEspelho(resumo);
+
+  // O relógio é o que foi trabalhado; o dobro fica fora dele, numa linha própria
+  expect(t.relogio).toBe(240);
+  expect(t.feriadoEmDobro).toBe(240);
+  expect(t.saldoPeriodo).toBe(480);
+  // A tolerância não engole o dobro: a conta do papel fecha
+  expect(t.tolerancia).toBe(0);
+  expect(t.saldoPeriodo).toBe(t.relogio - t.compensacao - t.tolerancia + t.faltas + t.feriadoEmDobro);
+
+  const rotulos = linhasDoRodape(t).map((l) => l.rotulo);
+  expect(rotulos.some((r) => r.startsWith('Feriado em dobro'))).toBe(true);
+  expect(rotulos.some((r) => r.includes('+ feriado em dobro'))).toBe(true);
+
+  // O dia leva a marca ×2, e o conteúdo assinado do mês leva o total
+  const dia = resumo.jornadas.find((j) => j.data === '2026-12-08')!;
+  expect(linhaDoEspelho(dia, resumo.colaborador).dobroDoFeriado).toBe(240);
+  expect(conteudoDoEspelho(resumo, '2026-12-01', '2026-12-08')).toContain('"feriadoEmDobro":240');
 });
