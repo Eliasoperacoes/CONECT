@@ -1600,6 +1600,21 @@ export interface AvisoRede {
   exigeConfirmacao?: boolean;
   lidoPorIds: string[];
   confirmacoesIds: string[];
+  /**
+   * O CONVITE (central-convite.sql, 10/12/2026): as opções que quem publica
+   * escreveu (SIM / NÃO, QUERO / NÃO QUERO…) e até quando dá para
+   * responder. Sem opções, a publicação não pede resposta.
+   */
+  opcoesResposta?: string[];
+  prazoResposta?: string;
+  /** As respostas que esta pessoa pode ver: a dela, ou todas para quem vê "quem leu". */
+  respostas?: RespostaConvite[];
+}
+
+export interface RespostaConvite {
+  colaboradorId: string;
+  resposta: string;
+  respondidoEm: string;
 }
 
 export interface SolicitacaoRadioAoVivo {

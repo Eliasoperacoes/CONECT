@@ -39,6 +39,9 @@ import { imagensCitadas } from '../servicos/textoRico';
 import { TextoFormatado } from './EditorTexto';
 import { FotoPresenca } from './FotoPresenca';
 import { useVoltar } from '../servicos/voltar';
+import { ehConvite } from '../servicos/convite';
+import { CartaoDoConvite } from './CartaoDoConvite';
+import { RespostasDoConvite } from './RespostasDoConvite';
 
 interface Props {
   publicacao: AvisoRede;
@@ -233,6 +236,18 @@ export const PainelPublicacao: React.FC<Props> = ({
                 </button>
               )}
             </div>
+          )}
+
+          {/* O convite: quem recebe responde aqui também, além do chat */}
+          {ehConvite(publicacao) && publicacao.autorId !== colaboradorAtual.id && (
+            <section className="rounded-xl border border-[var(--c-acento)]/40 bg-[var(--c-superficie-2)] p-3">
+              <span className="text-xs font-bold text-[var(--c-texto)]">Sua resposta</span>
+              <CartaoDoConvite publicacao={publicacao} colaboradorAtual={colaboradorAtual} colaboradores={colaboradores} />
+            </section>
+          )}
+
+          {ehConvite(publicacao) && vejoQuemLeu && (
+            <RespostasDoConvite publicacao={publicacao} colaboradores={colaboradores} />
           )}
 
           {vejoQuemLeu && (

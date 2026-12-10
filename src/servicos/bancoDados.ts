@@ -26,6 +26,7 @@ import { nuvem } from './nuvem';
 import { podeSerResponsavelDe } from './organograma';
 import { alcanca, podeEditarPublicacao, destinosDe, publicoAlvo } from './mural';
 import { pedirAvisoDaPublicacao, pedirAvisoDeEntradaNoGrupo, pedirAvisoDaReacao } from './envioDeAviso';
+import { ehConvite, problemaDoConvite, limparOpcoes, textoDoConvite } from './convite';
 import { lerLista } from './cacheDeLeitura';
 import { semFormatacao, pessoasCitadas, citadosNovos } from './textoRico';
 import { contaComoNaoLida } from './preferenciasConversa';
@@ -3438,6 +3439,9 @@ class BancoDadosConecta {
     exigeConfirmacao?: boolean;
     lojaDestino?: Loja | 'Todas';
     fixadoNoTopo?: boolean;
+    /** O convite (convite.ts): as opções de resposta e o fim do prazo (ISO). */
+    opcoesResposta?: string[];
+    prazoResposta?: string;
   }): Promise<{ sucesso: boolean; aviso?: AvisoRede; erro?: string }> {
     const atual = this.obterColaboradorAtual();
     /**
@@ -3454,6 +3458,12 @@ class BancoDadosConecta {
 
     if (!dados.titulo.trim() || !dados.conteudo.trim()) {
       return { sucesso: false, erro: 'Título e conteúdo são obrigatórios.' };
+    }
+
+    const pedeResposta = !!dados.opcoesResposta;
+    if (pedeResposta) {
+      const problema = problemaDoConvite(dados.opcoesResposta!, dados.prazoResposta ?? null);
+      if (problema) return { sucesso: false, erro: problema };
     }
 
     const agora = new Date();
@@ -3487,6 +3497,9 @@ class BancoDadosConecta {
       lojaDestino: dados.lojaDestino || 'Todas',
       lidoPorIds: [atual.id],
       confirmacoesIds: [atual.id],
+      ...(pedeResposta
+        ? { opcoesResposta: limparOpcoes(dados.opcoesResposta!), prazoResposta: dados.prazoResposta, respostas: [] }
+        : {}),
     };
 
     if (usandoNuvem()) {
@@ -3546,6 +3559,41 @@ class BancoDadosConecta {
     const paraARedeToda = destinosDe(novoAviso).some((d) => d.alcance === 'rede');
     const chamada = `${ROTULO_TIPO_PUBLICACAO_SINGULAR[novoAviso.tipo]}: ${dados.titulo.trim()}`;
 
+    /**
+     * O CONVITE VAI AO CHAT INDIVIDUAL DE CADA UM (Elias, 10/12/2026).
+     *
+     * Não ao grupo de avisos: cada pessoa responde por si, e a resposta mora
+     * na conversa dela com quem publicou — dúvida sobre a festa é respondida
+     * ali mesmo. Quem recebe é `publicoAlvo`, a mesma conta do "N de M"; o
+     * banco grava todos os recados numa chamada (entregar_convite). O aviso
+     * do celular sai num pedido só, como o da publicação dirigida.
+     */
+    if (ehConvite(novoAviso)) {
+      const destinatarios = publicoAlvo(novoAviso, this.obterColaboradores())
+        .map((c) => c.id)
+        .filter((id) => id !== atual.id);
+      const texto = textoDoConvite(novoAviso, atual.nome);
+      if (usandoNuvem()) {
+        const entrega = await nuvemComunicacao.entregarConvite(novoAviso.id, destinatarios, texto);
+        if (!entrega.sucesso) {
+          this.notificar();
+          return {
+            sucesso: false,
+            aviso: novoAviso,
+            erro: `O convite foi publicado na Central, mas não chegou aos chats: ${entrega.erro}`,
+          };
+        }
+        pedirAvisoDaPublicacao(novoAviso.id, destinatarios, `${novoAviso.titulo} · responda até o prazo`);
+      }
+      this.registrarAuditoria(
+        'Publicação de Convite',
+        'aviso',
+        `${atual.nome} publicou o convite '${novoAviso.titulo}' para ${destinatarios.length} pessoas.`
+      );
+      this.notificar();
+      return { sucesso: true, aviso: novoAviso };
+    }
+
     if (paraARedeToda) {
       const resumo = [
         `📢 ${chamada.toUpperCase()}`,
@@ -3577,6 +3625,32 @@ class BancoDadosConecta {
     this.registrarAuditoria('Publicação de Comunicado', 'aviso', `${atual.nome} publicou '${novoAviso.titulo}'.`);
     this.notificar();
     return { sucesso: true, aviso: novoAviso };
+  }
+
+  /**
+   * RESPONDE O CONVITE. O banco confere (responder_publicacao) e a resposta
+   * só aparece aqui depois do sim dele: botão marcado com resposta que não
+   * gravou é a pessoa achando que confirmou presença sem ter confirmado.
+   */
+  async responderConvite(avisoId: string, resposta: string): Promise<{ sucesso: boolean; erro?: string }> {
+    const atual = this.obterColaboradorAtual();
+    const res = usandoNuvem()
+      ? await nuvemComunicacao.responderConvite(avisoId, resposta)
+      : { sucesso: true, respondidoEm: new Date().toISOString() };
+    if (!res.sucesso) return { sucesso: false, erro: res.erro };
+
+    const lista = this.obterAvisosRede();
+    const aviso = lista.find((a) => a.id === avisoId);
+    if (aviso) {
+      aviso.respostas = [
+        ...(aviso.respostas || []).filter((r) => r.colaboradorId !== atual.id),
+        { colaboradorId: atual.id, resposta, respondidoEm: res.respondidoEm || new Date().toISOString() },
+      ];
+      if (!aviso.lidoPorIds.includes(atual.id)) aviso.lidoPorIds.push(atual.id);
+      localStorage.setItem(CHAVE_AVISOS_REDE, JSON.stringify(lista));
+    }
+    this.notificar();
+    return { sucesso: true };
   }
 
   confirmarLeituraAviso(avisoId: string): void {

@@ -512,6 +512,16 @@ export interface LinhaAviso {
   anexo_nome: string | null;
   exige_confirmacao: boolean | null;
   destinos: DestinoPublicacao[] | null;
+  /** O convite (central-convite.sql). Ausentes antes do script: `undefined`. */
+  opcoes_resposta?: string[] | null;
+  prazo_resposta?: string | null;
+}
+
+export interface LinhaRespostaPublicacao {
+  publicacao_id: string;
+  colaborador_id: string;
+  resposta: string;
+  respondido_em: string;
 }
 
 /**
@@ -521,7 +531,12 @@ export interface LinhaAviso {
  * confirmou (servidor) precisa ler a publicação IGUAL à tela — o alcance
  * dela (`mural.ts`) depende de `destinos` e `lojaDestino` lidos daqui.
  */
-export const paraAvisoRede = (linha: LinhaAviso, lidoPorIds: string[], confirmacoesIds: string[]): AvisoRede => ({
+export const paraAvisoRede = (
+  linha: LinhaAviso,
+  lidoPorIds: string[],
+  confirmacoesIds: string[],
+  respostas: LinhaRespostaPublicacao[] = []
+): AvisoRede => ({
   id: linha.id,
   titulo: linha.titulo,
   conteudo: linha.conteudo,
@@ -555,4 +570,16 @@ export const paraAvisoRede = (linha: LinhaAviso, lidoPorIds: string[], confirmac
   lojaDestino: linha.loja_destino as Loja | 'Todas',
   lidoPorIds,
   confirmacoesIds,
+  // Só os convites levam os campos: a publicação comum fica como sempre foi
+  ...(Array.isArray(linha.opcoes_resposta) && linha.opcoes_resposta.length
+    ? {
+        opcoesResposta: linha.opcoes_resposta,
+        prazoResposta: linha.prazo_resposta || undefined,
+        respostas: respostas.map((r) => ({
+          colaboradorId: r.colaborador_id,
+          resposta: r.resposta,
+          respondidoEm: r.respondido_em,
+        })),
+      }
+    : {}),
 });

@@ -584,6 +584,31 @@ var planejarLembretes = (d, agora) => {
       }));
     }
   }
+  const amanha = hojeEmBrasilia(new Date(agora.getTime() + 86400000));
+  for (const p of d.convites || []) {
+    if (!p.prazoResposta || !p.opcoesResposta?.length)
+      continue;
+    if (hojeEmBrasilia(new Date(p.prazoResposta)) !== amanha)
+      continue;
+    const responderam = new Set((p.respostas || []).map((r) => r.colaboradorId));
+    const hora = new Date(p.prazoResposta).toLocaleTimeString("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+    for (const pessoa of publicoAlvo(p, d.colaboradores)) {
+      if (pessoa.id === p.autorId || !ativos.has(pessoa.id) || responderam.has(pessoa.id))
+        continue;
+      lembretes.push(aviso(pessoa.id, `convite-${p.id}`, {
+        tipo: "publicacao",
+        conversaId: p.id,
+        publicacaoId: p.id,
+        remetente: p.autorNome || "Central",
+        conversa: "Responda o convite",
+        texto: `${p.titulo} · o prazo termina amanhã às ${hora}. Toque para responder.`
+      }));
+    }
+  }
   return lembretes;
 };
 
@@ -1333,7 +1358,7 @@ var paraFeriado = (l) => ({
   criadoEm: String(l.criado_em)
 });
 var horaDe = (iso) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
-var paraAvisoRede = (linha, lidoPorIds, confirmacoesIds) => ({
+var paraAvisoRede = (linha, lidoPorIds, confirmacoesIds, respostas = []) => ({
   id: linha.id,
   titulo: linha.titulo,
   conteudo: linha.conteudo,
@@ -1358,7 +1383,16 @@ var paraAvisoRede = (linha, lidoPorIds, confirmacoesIds) => ({
   destinos: linha.destinos || undefined,
   lojaDestino: linha.loja_destino,
   lidoPorIds,
-  confirmacoesIds
+  confirmacoesIds,
+  ...Array.isArray(linha.opcoes_resposta) && linha.opcoes_resposta.length ? {
+    opcoesResposta: linha.opcoes_resposta,
+    prazoResposta: linha.prazo_resposta || undefined,
+    respostas: respostas.map((r) => ({
+      colaboradorId: r.colaborador_id,
+      resposta: r.resposta,
+      respondidoEm: r.respondido_em
+    }))
+  } : {}
 });
 
 // src/servidor/bancoNoServidor.ts
@@ -1523,6 +1557,15 @@ Deno.serve(async (req) => {
     const confirmaram = new Map;
     for (const c of confirmacoes)
       confirmaram.set(c.aviso_id, [...confirmaram.get(c.aviso_id) || [], c.colaborador_id]);
+    let convites = [];
+    let respostas = [];
+    try {
+      const ate = new Date(agora.getTime() + 2 * 86400000).toISOString();
+      convites = await ler(`avisos_rede?select=*&opcoes_resposta=not.is.null&prazo_resposta=gt.${encodeURIComponent(agora.toISOString())}&prazo_resposta=lte.${encodeURIComponent(ate)}`);
+      respostas = convites.length ? await ler(`respostas_publicacao?select=publicacao_id,colaborador_id,resposta,respondido_em&publicacao_id=in.(${convites.map((p) => `"${p.id}"`).join(",")})`) : [];
+    } catch (erro) {
+      console.warn("Convites fora dos lembretes de hoje:", erro instanceof Error ? erro.message : erro);
+    }
     const semAssinaturas = ausentes.has("recebimentos_holerite");
     const lembretes = planejarLembretes({
       colaboradores: colaboradores.map((c) => paraColaboradorDaLinha(c, "")),
@@ -1540,6 +1583,7 @@ Deno.serve(async (req) => {
         criadoEm: a.criado_em
       })),
       publicacoes: publicacoes.map((p) => paraAvisoRede(p, [], confirmaram.get(p.id) || [])),
+      convites: convites.map((p) => paraAvisoRede(p, [], [], respostas.filter((r) => r.publicacao_id === p.id))),
       espelhos: ausentes.has("espelhos_assinados") ? undefined : {
         assinados: new Set(espelhosAssinados.map((e) => `${e.colaborador_id}|${e.mes}`)),
         batePonto: (c) => podeUsarComMapa("ponto", c, permissoes)
@@ -1551,6 +1595,7 @@ Deno.serve(async (req) => {
       assinados: recebimentos.length,
       advertenciasSemCiencia: advertencias.length,
       publicacoesEmCobranca: publicacoes.length,
+      convitesPertoDoPrazo: convites.length,
       espelhosAssinados: espelhosAssinados.length
     };
     if (simular) {

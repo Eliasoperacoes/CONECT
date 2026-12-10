@@ -148,3 +148,51 @@ test('ESPELHO DE PONTO: do dia 1 em diante, todo dia, a quem bate ponto e não a
   d.colaboradores = [pessoa('ana')];
   expect(planejarLembretes(d, AGORA)).toEqual([]);
 });
+
+// ============================================================
+// CONVITE (central-convite.sql): na véspera do prazo, a quem não respondeu
+// ============================================================
+
+const convite = (id: string, prazo: string, extra: Partial<AvisoRede> = {}): AvisoRede =>
+  publicacao(id, {
+    titulo: 'Confraternização',
+    autorNome: 'Dani',
+    exigeConfirmacao: false,
+    opcoesResposta: ['SIM', 'NÃO'],
+    prazoResposta: prazo,
+    respostas: [],
+    ...extra,
+  });
+
+test('convite com prazo amanhã: lembra quem não respondeu — nem a autora, nem quem saiu', () => {
+  const d = base();
+  // 11/10 às 18:00 em Brasília; hoje é 10/10
+  d.convites = [
+    convite('festa', '2026-10-11T21:00:00.000Z', {
+      respostas: [{ colaboradorId: 'bia', resposta: 'NÃO', respondidoEm: '2026-10-09T12:00:00Z' }],
+    }),
+  ];
+  const lembretes = planejarLembretes(d, AGORA);
+  // Dani publicou; Bia respondeu (mesmo NÃO conta); Zeca saiu
+  expect(quem(lembretes)).toEqual(['ana']);
+  expect(lembretes[0].dados).toMatchObject({ tipo: 'publicacao', publicacaoId: 'festa', remetente: 'Dani' });
+  expect(lembretes[0].dados.texto).toContain('amanhã às 18:00');
+});
+
+test('convite: só na véspera — prazo hoje ou depois de amanhã não lembra', () => {
+  const d = base();
+  d.convites = [
+    convite('hoje', '2026-10-10T21:00:00.000Z'),
+    convite('depois', '2026-10-12T21:00:00.000Z'),
+    // 00:30 do dia 12 em Brasília ainda é 11/10 em UTC: o dia é o de Brasília
+    convite('madrugada', '2026-10-12T03:30:00.000Z'),
+  ];
+  expect(planejarLembretes(d, AGORA)).toEqual([]);
+});
+
+test('convite dirigido a uma loja não lembra quem ele não alcança', () => {
+  const d = base();
+  d.colaboradores.push(pessoa('carlos', { loja: 'Descalvado' }));
+  d.convites = [convite('camisa', '2026-10-11T21:00:00.000Z', { lojaDestino: 'Descalvado' })];
+  expect(quem(planejarLembretes(d, AGORA))).toEqual(['carlos']);
+});

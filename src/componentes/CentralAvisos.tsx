@@ -956,7 +956,9 @@ export const CentralAvisos: React.FC<PropsCentralAvisos> = ({
 
       {aberta && (
         <PainelPublicacao
-          publicacao={aberta}
+          // A versão de agora, e não a da hora em que abriu: a resposta ao
+          // convite que acabou de chegar aparece sem fechar e abrir
+          publicacao={minhas.find((p) => p.id === aberta.id) ?? aberta}
           colaboradorAtual={colaboradorAtual}
           colaboradores={colaboradores}
           podeAdministrar={podeAdministrar}

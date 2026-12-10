@@ -25,6 +25,7 @@ import { planejarLembretesDeEncomendas } from './lembretesEncomendas';
 import { hojeEmBrasilia } from '../servicos/apuracaoDoDia';
 import {
   LinhaAviso,
+  LinhaRespostaPublicacao,
   LinhaColaborador,
   LinhaRegistroPonto,
   paraAvisoRede,
@@ -203,6 +204,29 @@ Deno.serve(async (req) => {
     for (const c of confirmacoes) confirmaram.set(c.aviso_id, [...(confirmaram.get(c.aviso_id) || []), c.colaborador_id]);
 
     /*
+      OS CONVITES QUE VENCEM NAS PRÓXIMAS 48H, com as respostas deles
+      (central-convite.sql). Sem o script, a coluna não existe e a leitura
+      falha: os outros lembretes seguem, sem os de convite.
+    */
+    let convites: LinhaAviso[] = [];
+    let respostas: LinhaRespostaPublicacao[] = [];
+    try {
+      const ate = new Date(agora.getTime() + 2 * 86400_000).toISOString();
+      convites = await ler<LinhaAviso>(
+        `avisos_rede?select=*&opcoes_resposta=not.is.null&prazo_resposta=gt.${encodeURIComponent(agora.toISOString())}&prazo_resposta=lte.${encodeURIComponent(ate)}`
+      );
+      respostas = convites.length
+        ? await ler<LinhaRespostaPublicacao>(
+            `respostas_publicacao?select=publicacao_id,colaborador_id,resposta,respondido_em&publicacao_id=in.(${convites
+              .map((p) => `"${p.id}"`)
+              .join(',')})`
+          )
+        : [];
+    } catch (erro) {
+      console.warn('Convites fora dos lembretes de hoje:', erro instanceof Error ? erro.message : erro);
+    }
+
+    /*
       SEM A TABELA DE ASSINATURAS, NENHUM HOLERITE É COBRADO. Sem ela todo
       holerite pareceria não assinado — e a rede inteira seria lembrada de
       assinar o que talvez já assinou.
@@ -228,6 +252,9 @@ Deno.serve(async (req) => {
           criadoEm: a.criado_em,
         })),
         publicacoes: publicacoes.map((p) => paraAvisoRede(p, [], confirmaram.get(p.id) || [])),
+        convites: convites.map((p) =>
+          paraAvisoRede(p, [], [], respostas.filter((r) => r.publicacao_id === p.id))
+        ),
         // Sem a tabela de assinaturas do espelho, nenhum espelho é cobrado
         espelhos: ausentes.has('espelhos_assinados')
           ? undefined
@@ -245,6 +272,7 @@ Deno.serve(async (req) => {
       assinados: recebimentos.length,
       advertenciasSemCiencia: advertencias.length,
       publicacoesEmCobranca: publicacoes.length,
+      convitesPertoDoPrazo: convites.length,
       espelhosAssinados: espelhosAssinados.length,
     };
 

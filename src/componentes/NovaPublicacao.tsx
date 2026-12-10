@@ -40,6 +40,7 @@ import {
   ShieldCheck,
   Pin,
   Sparkles,
+  ListChecks,
 } from 'lucide-react';
 import { AssistenteDeEscrita } from './AssistenteDeEscrita';
 import {
@@ -61,6 +62,15 @@ import { enviarAnexo } from '../servicos/anexos';
 import { EditorTexto } from './EditorTexto';
 import { SeletorDestinos } from './SeletorDestinos';
 import { useVoltar } from '../servicos/voltar';
+import {
+  OPCOES_PADRAO,
+  MINIMO_DE_OPCOES,
+  MAXIMO_DE_OPCOES,
+  TAMANHO_DA_OPCAO,
+  ehConvite,
+  prazoDoFormulario,
+  prazoPorExtenso,
+} from '../servicos/convite';
 
 interface Props {
   colaboradorAtual: Colaborador;
@@ -124,6 +134,15 @@ export const NovaPublicacao: React.FC<Props> = ({
     !!editando?.exigeConfirmacao
   );
   const [fixar, setFixar] = useState(!!editando?.fixadoNoTopo);
+  /*
+    O CONVITE (convite.ts): as opções que viram botões no chat de cada um e
+    o prazo final. Só na criação: trocar as opções depois deixaria respostas
+    gravadas apontando para um botão que não existe mais.
+  */
+  const [pedeResposta, setPedeResposta] = useState(false);
+  const [opcoes, setOpcoes] = useState<string[]>(OPCOES_PADRAO);
+  const [prazoData, setPrazoData] = useState('');
+  const [prazoHora, setPrazoHora] = useState('18:00');
   const [anexo, setAnexo] = useState<{ dataUrl: string; nome: string } | null>(null);
 
   /**
@@ -251,6 +270,9 @@ export const NovaPublicacao: React.FC<Props> = ({
           anexoNome,
           exigeConfirmacao,
           fixadoNoTopo: fixar,
+          ...(pedeResposta
+            ? { opcoesResposta: opcoes, prazoResposta: prazoDoFormulario(prazoData, prazoHora) ?? undefined }
+            : {}),
           /**
            * `lojaDestino` sai dos destinos, e não de um campo próprio:
            * é o que as telas antigas leem, e dois campos preenchidos
@@ -498,6 +520,91 @@ export const NovaPublicacao: React.FC<Props> = ({
                 Exigir ciência — quem recebe confirma que leu
               </span>
             </label>
+
+            {/* O convite: só ao criar (ver o estado pedeResposta) */}
+            {editando ? (
+              ehConvite(editando) && (
+                <p className="text-[11px] text-[var(--c-texto-3)]">
+                  Convite com resposta {(editando.opcoesResposta || []).join(' / ')} até{' '}
+                  {editando.prazoResposta ? prazoPorExtenso(editando.prazoResposta) : '—'}. As opções e o prazo não mudam depois
+                  de enviado.
+                </p>
+              )
+            ) : (
+              <div className="flex flex-col gap-2">
+                <label className="flex items-start gap-2 text-xs text-[var(--c-texto-2)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pedeResposta}
+                    onChange={(e) => setPedeResposta(e.target.checked)}
+                    className="accent-[var(--c-acento)] mt-0.5"
+                  />
+                  <span className="flex items-center gap-1.5">
+                    <ListChecks className="w-3.5 h-3.5 text-[var(--c-acento)] shrink-0" />
+                    Pedir resposta — chega no chat de cada um, com botões e prazo
+                  </span>
+                </label>
+
+                {pedeResposta && (
+                  <div className="flex flex-col gap-2 rounded-xl border border-[var(--c-borda)] bg-[var(--c-canvas)] p-3">
+                    <span className={rotuloCampo}>Botões de resposta</span>
+                    {opcoes.map((o, i) => (
+                      <span key={i} className="flex items-center gap-1.5">
+                        <input
+                          value={o}
+                          maxLength={TAMANHO_DA_OPCAO}
+                          onChange={(e) => setOpcoes(opcoes.map((x, j) => (j === i ? e.target.value : x)))}
+                          placeholder={`Opção ${i + 1}`}
+                          aria-label={`Opção ${i + 1}`}
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie)] text-xs font-bold text-[var(--c-texto)] outline-none focus:border-[var(--c-acento)]"
+                        />
+                        {opcoes.length > MINIMO_DE_OPCOES && (
+                          <button
+                            type="button"
+                            aria-label={`Tirar a opção ${i + 1}`}
+                            onClick={() => setOpcoes(opcoes.filter((_, j) => j !== i))}
+                            className="p-1.5 text-[var(--c-texto-3)] hover:text-[var(--c-erro)]"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                    {opcoes.length < MAXIMO_DE_OPCOES && (
+                      <button
+                        type="button"
+                        onClick={() => setOpcoes([...opcoes, ''])}
+                        className="self-start text-[11px] font-bold text-[var(--c-acento)]"
+                      >
+                        + Outra opção
+                      </button>
+                    )}
+
+                    <span className={rotuloCampo}>Prazo final</span>
+                    <span className="flex items-center gap-1.5">
+                      <input
+                        type="date"
+                        value={prazoData}
+                        onChange={(e) => setPrazoData(e.target.value)}
+                        aria-label="Data do prazo final"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie)] text-xs text-[var(--c-texto)]"
+                      />
+                      <input
+                        type="time"
+                        value={prazoHora}
+                        onChange={(e) => setPrazoHora(e.target.value)}
+                        aria-label="Hora do prazo final"
+                        className="w-24 px-3 py-2 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie)] text-xs text-[var(--c-texto)]"
+                      />
+                    </span>
+                    <span className="text-[10px] leading-4 text-[var(--c-texto-3)]">
+                      Horário de Brasília. Até lá cada um pode trocar a resposta; na véspera, quem não respondeu recebe um
+                      lembrete. A lista sai em Excel na publicação.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             <label className="flex items-start gap-2 text-xs text-[var(--c-texto-2)] cursor-pointer">
               <input

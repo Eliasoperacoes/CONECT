@@ -44,6 +44,8 @@ export interface DadosDosLembretes {
    * Sem isto (tabela ausente), nenhum espelho é cobrado.
    */
   espelhos?: { assinados: Set<string>; batePonto: (c: Colaborador) => boolean };
+  /** Os convites com prazo nas próximas 48h, cada um com as respostas que já tem. */
+  convites?: AvisoRede[];
 }
 
 /** Um aviso a entregar: para quem, e os dados que o aparelho lê (`enviar-aviso`). */
@@ -173,6 +175,37 @@ export const planejarLembretes = (d: DadosDosLembretes, agora: Date): Lembrete[]
             meses.length === 1
               ? `Seu espelho de ponto de ${rotuloDoMes(meses[0])} está disponível para assinar. Toque para conferir.`
               : `Você tem ${meses.length} espelhos de ponto para assinar. Toque para ver.`,
+        })
+      );
+    }
+  }
+
+  /*
+    CONVITES SEM RESPOSTA, NA VÉSPERA DO PRAZO (Elias, 10/12/2026). Uma vez
+    só: esta função roda às 9h, e "o prazo é amanhã" é verdade em uma manhã.
+    Quem o convite alcança é `publicoAlvo`, como no "N de M responderam";
+    quem publicou não responde o próprio convite.
+  */
+  const amanha = hojeEmBrasilia(new Date(agora.getTime() + 86400_000));
+  for (const p of d.convites || []) {
+    if (!p.prazoResposta || !p.opcoesResposta?.length) continue;
+    if (hojeEmBrasilia(new Date(p.prazoResposta)) !== amanha) continue;
+    const responderam = new Set((p.respostas || []).map((r) => r.colaboradorId));
+    const hora = new Date(p.prazoResposta).toLocaleTimeString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    for (const pessoa of publicoAlvo(p, d.colaboradores)) {
+      if (pessoa.id === p.autorId || !ativos.has(pessoa.id) || responderam.has(pessoa.id)) continue;
+      lembretes.push(
+        aviso(pessoa.id, `convite-${p.id}`, {
+          tipo: 'publicacao',
+          conversaId: p.id,
+          publicacaoId: p.id,
+          remetente: p.autorNome || 'Central',
+          conversa: 'Responda o convite',
+          texto: `${p.titulo} · o prazo termina amanhã às ${hora}. Toque para responder.`,
         })
       );
     }

@@ -44,7 +44,7 @@ import {
   type MapaDePreferencias,
 } from './preferenciasConversa';
 import { aplicarPermissoes, MapaDePermissoes } from './permissoes';
-import { horaDe, LinhaAviso, paraAvisoRede } from './linhasDoBanco';
+import { horaDe, LinhaAviso, LinhaRespostaPublicacao, paraAvisoRede } from './linhasDoBanco';
 
 const CHAVE_CONVERSAS = 'conecta_v4_conversas';
 /*
@@ -624,6 +624,11 @@ const paraLinhaAviso = (a: AvisoRede) => ({
    * `lojaDestino`, que é o que as publicações antigas têm.
    */
   destinos: a.destinos && a.destinos.length > 0 ? a.destinos : null,
+  /*
+    As colunas do convite SÓ quando é convite: a publicação comum não depende
+    de central-convite.sql ter rodado, e editar um convite não apaga a pergunta.
+  */
+  ...(a.opcoesResposta?.length ? { opcoes_resposta: a.opcoesResposta, prazo_resposta: a.prazoResposta ?? null } : {}),
 });
 
 /**
@@ -1463,7 +1468,7 @@ class PonteComunicacao {
     // A leitura de aviso cresce por PESSOA: 89 colaboradores vezes o
     // número de comunicados passa de mil depressa, e aí a confirmação de
     // quem leu começa a sumir sem erro nenhum
-    const [avisos, leituras] = await Promise.all([
+    const [avisos, leituras, respostas] = await Promise.all([
       supabase.from('avisos_rede').select('*').order('criado_em', { ascending: false }),
       buscarTodasAsLinhas<{ aviso_id: string; colaborador_id: string; confirmado: boolean }>(
         () =>
@@ -1473,6 +1478,20 @@ class PonteComunicacao {
             .order('aviso_id')
             .order('colaborador_id'),
         'as leituras de aviso'
+      ),
+      /*
+        AS RESPOSTAS DOS CONVITES (central-convite.sql): a minha, ou todas
+        para quem vê "quem leu" — a política do banco filtra. Falhar aqui
+        (o script ainda não rodou) não derruba a Central: fica sem respostas.
+      */
+      buscarTodasAsLinhas<LinhaRespostaPublicacao>(
+        () =>
+          supabase!
+            .from('respostas_publicacao')
+            .select('publicacao_id, colaborador_id, resposta, respondido_em')
+            .order('publicacao_id')
+            .order('colaborador_id'),
+        'as respostas dos convites'
       ),
     ]);
 
@@ -1495,8 +1514,11 @@ class PonteComunicacao {
       }
     });
 
+    const respondidas = new Map<string, LinhaRespostaPublicacao[]>();
+    for (const r of respostas || []) respondidas.set(r.publicacao_id, [...(respondidas.get(r.publicacao_id) || []), r]);
+
     const lista: AvisoRede[] = ((avisos.data || []) as LinhaAviso[]).map((linha) =>
-      paraAvisoRede(linha, lidos.get(linha.id) || [], confirmados.get(linha.id) || [])
+      paraAvisoRede(linha, lidos.get(linha.id) || [], confirmados.get(linha.id) || [], respondidas.get(linha.id) || [])
     );
 
     localStorage.setItem(CHAVE_AVISOS_REDE, JSON.stringify(lista));
@@ -1575,6 +1597,29 @@ class PonteComunicacao {
     );
 
     return !error;
+  }
+
+  /**
+   * RESPONDE O CONVITE. A conferência — o convite me alcança, a resposta é
+   * uma das opções, o prazo não passou — é do banco (responder_publicacao);
+   * a mensagem dele vem inteira para a tela.
+   */
+  async responderConvite(publicacaoId: string, resposta: string): Promise<{ sucesso: boolean; erro?: string; respondidoEm?: string }> {
+    if (!supabase) return { sucesso: true, respondidoEm: new Date().toISOString() };
+    const { data, error } = await supabase.rpc('responder_publicacao', { publicacao: publicacaoId, resposta });
+    if (error) return { sucesso: false, erro: error.message };
+    return { sucesso: true, respondidoEm: (data as string) || new Date().toISOString() };
+  }
+
+  /**
+   * O CONVITE NO CHAT INDIVIDUAL de cada pessoa, numa chamada só
+   * (entregar_convite). Devolve os ids dos recados gravados.
+   */
+  async entregarConvite(publicacaoId: string, destinatarios: string[], texto: string): Promise<{ sucesso: boolean; erro?: string; recados: string[] }> {
+    if (!supabase) return { sucesso: true, recados: [] };
+    const { data, error } = await supabase.rpc('entregar_convite', { publicacao: publicacaoId, destinatarios, texto });
+    if (error) return { sucesso: false, erro: error.message, recados: [] };
+    return { sucesso: true, recados: (data as string[]) || [] };
   }
 
   // --- CONFIGURAÇÕES ---
@@ -1805,6 +1850,10 @@ class PonteComunicacao {
         this.sincronizarAvisos();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'avisos_leitura' }, () => {
+        this.sincronizarAvisos();
+      })
+      // A resposta ao convite chega a quem publicou sem recarregar
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'respostas_publicacao' }, () => {
         this.sincronizarAvisos();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'configuracoes' }, () => {

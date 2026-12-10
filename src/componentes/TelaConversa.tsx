@@ -58,6 +58,8 @@ import { ModalVisualizadorImagem } from './ModalVisualizadorImagem';
 import { ModalEncaminharMensagem } from './ModalEncaminharMensagem';
 import { montarPreviaDaMensagem } from '../servicos/nuvemComunicacao';
 import { RecebimentoNaMensagem, CabecalhoDaEncomenda } from './cotador/EncomendaNoChat';
+import { CartaoDoConvite } from './CartaoDoConvite';
+import { ehConvite } from '../servicos/convite';
 import { mensagemCasaComBusca } from '../servicos/buscaNasConversas';
 import { diaLocal, separadoresDeDia } from '../servicos/diaNaConversa';
 import { gravadorVoz, gravacaoDisponivel } from '../servicos/gravadorVoz';
@@ -1525,6 +1527,19 @@ export const TelaConversa: React.FC<PropsTelaConversa> = ({
                       O botão leva o ID da publicação, então abre ELA, e
                       não a Central inteira.
                     */}
+                    {/* O convite (convite.ts): os botões de resposta no próprio chat */}
+                    {msg.publicacaoId && (() => {
+                      const convite = bancoDados.obterAvisosRede().find((a) => a.id === msg.publicacaoId);
+                      return convite && ehConvite(convite) ? (
+                        <CartaoDoConvite
+                          publicacao={convite}
+                          colaboradorAtual={colaboradorAtual}
+                          colaboradores={bancoDados.obterColaboradores()}
+                          noMeuBalao={ehMinha}
+                        />
+                      ) : null;
+                    })()}
+
                     {msg.publicacaoId && aoAbrirPublicacao && (
                       <button
                         type="button"

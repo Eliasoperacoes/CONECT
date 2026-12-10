@@ -197,6 +197,7 @@ const CHAVE: Record<string, string[]> = {
   mensagens: ['id'],
   leituras_mensagem: ['mensagem_id', 'colaborador_id'],
   avisos_leitura: ['aviso_id', 'colaborador_id'],
+  respostas_publicacao: ['publicacao_id', 'colaborador_id'],
   registros_ponto: ['id'],
   justificativas_ausencia: ['id'],
   ajustes_jornada: ['id'],
