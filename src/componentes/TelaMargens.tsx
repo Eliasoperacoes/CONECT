@@ -163,26 +163,38 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
   const [ultima, setUltima] = useState<AtualizacaoDeMargens | null>(null);
   const [busca, setBusca] = useState('');
   const [erro, setErro] = useState('');
+  const [erroDaLista, setErroDaLista] = useState('');
   const [nova, setNova] = useState({ marca: '', variante: '', fator: '' });
   // Compras entra para atualizar pela planilha; o fator na mão é do Gerente para cima
   const ajustaNaMao = cuidaDasMargens(colaboradorAtual);
 
   const carregar = useCallback(async () => {
     if (!servico) return;
+    /*
+      "Marcas sem margem" percorre todos os preços já cotados: é a consulta
+      pesada da tela, e a única que é só um aviso. Se ela falhar, o resto
+      abre igual — antes ela derrubava a tela inteira, e com ela a
+      atualização pela planilha (10/12/2026).
+    */
+    const sem = ajustaNaMao
+      ? servico.semMargem().catch((e: Error) => {
+          setErroDaLista(`A lista de marcas sem margem não carregou: ${e.message}`);
+          return null;
+        })
+      : Promise.resolve([] as MarcaSemMargem[]);
     try {
-      const [f, s, a, u] = await Promise.all([
-        servico.listar(),
-        ajustaNaMao ? servico.semMargem() : Promise.resolve([]),
-        servico.apelidos(),
-        servico.ultimaAtualizacao(),
-      ]);
+      const [f, a, u] = await Promise.all([servico.listar(), servico.apelidos(), servico.ultimaAtualizacao()]);
       setFatores(f);
-      setSemMargem(s);
       setApelidos(a);
       setUltima(u);
       setErro('');
     } catch (e) {
       setErro((e as Error).message);
+    }
+    const s = await sem;
+    if (s) {
+      setSemMargem(s);
+      setErroDaLista('');
     }
   }, [servico, ajustaNaMao]);
 
@@ -258,6 +270,8 @@ export const TelaMargens: React.FC<{ colaboradorAtual: Colaborador }> = ({ colab
           </div>
         </CartaoLista>
       )}
+
+      {erroDaLista && <p className="rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-texto-3)]">{erroDaLista}</p>}
 
       {semMargem.length > 0 && (
         <CartaoLista

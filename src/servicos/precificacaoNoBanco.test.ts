@@ -195,3 +195,18 @@ test('a tela grava: o Gerente salva fator e aponta apelido; Compras e Balcão n�
   expect(await como(BIA, "select public.apontar_apelido('Tecfil SA', 'TECFIL')")).toContain('Gerente');
   expect(await fatorDe('TECFIL')).toEqual({ f: 1.83, padrao: false });
 });
+
+test('a lista de marcas sem margem: o delta traz o mesmo texto do cotador-precificacao.sql', () => {
+  /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
+     que monta o banco do zero. Texto diferente e vence o último rodado. */
+  const trecho = (sql: string) =>
+    sql.slice(
+      sql.indexOf('create or replace function public.marcas_sem_margem()'),
+      sql.indexOf('grant execute on function public.marcas_sem_margem() to authenticated;')
+    );
+  const origem = trecho(lerSql('cotador-precificacao.sql'));
+  expect(origem.length).toBeGreaterThan(500);
+  // Junta por marca antes de perguntar o fator: por linha, a tela estourava o tempo (10/12/2026)
+  expect(origem).toMatch(/from \(select min\(p\.marca\)[\s\S]*group by public\.normalizar_marca\(p\.marca\)\) g\s+where \(select bool_and\(fm\.padrao\) from public\.fatores_da_marca\(g\.marca\)/);
+  expect(trecho(lerSql('cotador-marcas-sem-margem-rapida.sql'))).toBe(origem);
+});

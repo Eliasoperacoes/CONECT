@@ -250,13 +250,18 @@ begin
   if public.meu_nivel() < 3 then
     raise exception 'Só Gerente para cima cuida das margens' using errcode = '42501';
   end if;
+  -- Junta por marca PRIMEIRO e só depois pergunta o fator: uma pergunta
+  -- por marca, e não por linha de precos_b2b. Por linha, a tela de Margens
+  -- passou a estourar o tempo do banco quando a tabela cresceu (10/12/2026).
+  -- O fator depende só da marca normalizada, então o resultado é o mesmo.
   return query
-    select min(p.marca), count(*), max(p.consultado_em)
-      from public.precos_b2b p
-     where nullif(btrim(p.marca), '') is not null
-       and (select bool_and(fm.padrao) from public.fatores_da_marca(p.marca) fm)
-     group by public.normalizar_marca(p.marca)
-     order by count(*) desc;
+    select g.marca, g.vezes, g.ultima
+      from (select min(p.marca) as marca, count(*) as vezes, max(p.consultado_em) as ultima
+              from public.precos_b2b p
+             where nullif(btrim(p.marca), '') is not null
+             group by public.normalizar_marca(p.marca)) g
+     where (select bool_and(fm.padrao) from public.fatores_da_marca(g.marca) fm)
+     order by g.vezes desc;
 end;
 $$;
 revoke all on function public.marcas_sem_margem() from public, anon;
