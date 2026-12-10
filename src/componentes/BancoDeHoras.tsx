@@ -34,7 +34,9 @@ import {
   ArrowRight,
   UserCog,
   Loader2,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { exportarSaldos } from '../servicos/planilhaDeSaldos';
 import {
   Colaborador,
   JornadaDia,
@@ -571,6 +573,17 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
     exibirToast('Espelho de ponto exportado.');
   };
 
+  /**
+   * Os saldos de todos em Excel (Elias, 10/12/2026): nome completo, filial e
+   * o saldo total. Sempre a rede inteira — o saldo não depende do período nem
+   * da loja aberta.
+   */
+  const baixarSaldos = () => {
+    exportarSaldos(resumos, dataDeHoje())
+      .then(() => exibirToast('Saldos de horas exportados.'))
+      .catch(() => exibirToast('Não foi possível gerar a planilha de saldos.', true));
+  };
+
   /** CSV de uma pessoa só, usado no espelho individual. */
   const baixarCsvDe = (colaboradorId: string, nome: string) => {
     const csv = servicoPonto.gerarCsvDoPeriodo(dataInicio, dataFim, [colaboradorId]);
@@ -828,6 +841,20 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
                   : buscando
                   ? 'Exportar resultado da busca em CSV'
                   : `Exportar espelho de ${lojaSelecionada} em CSV`}
+              </button>
+
+              <button
+                type="button"
+                id="botao-exportar-saldos"
+                onClick={baixarSaldos}
+                className={
+                  embutida
+                    ? classeDoBotao.secundario
+                    : 'w-full py-2.5 rounded-xl bg-[var(--c-superficie-2)] border border-[var(--c-borda)] text-xs font-bold text-[var(--c-texto)] hover:border-[var(--c-acento)] flex items-center justify-center gap-1.5 transition-all'
+                }
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Saldos de todos em Excel
               </button>
 
               <button
