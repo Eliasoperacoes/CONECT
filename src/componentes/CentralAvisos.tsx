@@ -26,7 +26,7 @@
  */
 import { TituloDaPagina } from './TituloDaPagina';
 import { useTelaEmbutida, margemDaTela } from './TelaEmbutida';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Megaphone,
   Plus,
@@ -73,6 +73,8 @@ import {
   podeEditarPublicacao,
   resumoDeLeitura,
   quandoFoiPublicada,
+  publicacaoPedida,
+  ESPERA_PELA_PUBLICACAO_MS,
 } from '../servicos/mural';
 import { enviarAnexo } from '../servicos/anexos';
 import { resumoCurto } from '../servicos/textoRico';
@@ -282,21 +284,36 @@ export const CentralAvisos: React.FC<PropsCentralAvisos> = ({
    * a mesma publicação a cada desenho e prende a pessoa nela — foi o
    * que já aconteceu com o alvo do sino.
    *
-   * Se não achar — publicação apagada, ou destino que deixou de
-   * alcançar a pessoa — a tela abre normalmente, e o alvo é limpo do
-   * mesmo jeito.
+   * Se ainda não está na lista, ESPERA a sincronização trazer: quem toca
+   * no aviso do celular abre o app com a lista guardada, sem a
+   * publicação nova (`publicacaoPedida`, mural.ts). Se não chegar no
+   * limite — apagada, ou deixou de alcançar a pessoa — a tela segue
+   * normal, e o alvo é limpo do mesmo jeito.
    */
+  const pedido = useRef<{ id: string; em: number } | null>(null);
+  const [, conferirDeNovo] = useState(0);
   useEffect(() => {
-    if (!publicacaoAAbrir || minhas.length === 0) return;
-
-    const alvo = minhas.find((p) => p.id === publicacaoAAbrir);
-    if (alvo) {
-      setTipoAtivo(alvo.tipo);
-      bancoDados.confirmarLeituraAviso(alvo.id);
-      setAberta(alvo);
+    if (!publicacaoAAbrir) {
+      pedido.current = null;
+      return;
     }
+    if (pedido.current?.id !== publicacaoAAbrir) pedido.current = { id: publicacaoAAbrir, em: Date.now() };
+
+    const resultado = publicacaoPedida(publicacaoAAbrir, minhas, pedido.current.em, Date.now());
+    if (resultado === 'esperar') {
+      // Sem novidade na lista até o limite, confere uma última vez para desistir
+      const falta = pedido.current.em + ESPERA_PELA_PUBLICACAO_MS - Date.now();
+      const relogio = setTimeout(() => conferirDeNovo((n) => n + 1), Math.max(0, falta) + 50);
+      return () => clearTimeout(relogio);
+    }
+    if (resultado !== 'desistir') {
+      setTipoAtivo(resultado.tipo);
+      bancoDados.confirmarLeituraAviso(resultado.id);
+      setAberta(resultado);
+    }
+    pedido.current = null;
     aoConsumirPublicacao?.();
-  }, [publicacaoAAbrir, minhas, aoConsumirPublicacao]);
+  });
 
   /**
    * Os contadores da coluna da esquerda contam DENTRO DO TIPO ABERTO.

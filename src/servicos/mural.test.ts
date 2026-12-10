@@ -24,6 +24,8 @@ import {
   casaComBusca,
   contarPorTipo,
   podeEditarPublicacao,
+  publicacaoPedida,
+  ESPERA_PELA_PUBLICACAO_MS,
 } from './mural';
 import { imagensCitadas, marcacaoDeCitacao } from './textoRico';
 
@@ -548,4 +550,27 @@ test('texto sem citação não mexe nos destinos', () => {
   });
 
   expect(destinosDe(p)).toEqual([{ alcance: 'loja', valor: 'Descalvado' }]);
+});
+
+// ============================================================
+// O TOQUE NO AVISO ABRE A PUBLICAÇÃO, MESMO ANTES DE ELA SINCRONIZAR
+// ============================================================
+
+test('publicação pedida ainda fora da lista: espera a sincronização, e abre quando chega', () => {
+  // O app acordou pelo aviso com a lista guardada: só a publicação antiga
+  const antiga = publicacao({ id: 'antiga' });
+  const convite = publicacao({ id: 'convite' });
+  const pedidaEm = 1_000_000;
+
+  expect(publicacaoPedida('convite', [antiga], pedidaEm, pedidaEm + 3_000)).toBe('esperar');
+  expect(publicacaoPedida('convite', [], pedidaEm, pedidaEm)).toBe('esperar');
+  // A sincronização trouxe: abre essa, e não outra
+  expect(publicacaoPedida('convite', [antiga, convite], pedidaEm, pedidaEm + 3_000)).toBe(convite);
+});
+
+test('publicação que não chega (apagada, ou não alcança mais): desiste no limite', () => {
+  const pedidaEm = 1_000_000;
+  const lista = [publicacao({ id: 'antiga' })];
+  expect(publicacaoPedida('sumiu', lista, pedidaEm, pedidaEm + ESPERA_PELA_PUBLICACAO_MS - 1)).toBe('esperar');
+  expect(publicacaoPedida('sumiu', lista, pedidaEm, pedidaEm + ESPERA_PELA_PUBLICACAO_MS)).toBe('desistir');
 });

@@ -336,3 +336,31 @@ export const quandoFoiPublicada = (p: { criadoEm: string }, agora: Date = new Da
   if (dia(quando) === dia(ontem)) return 'Ontem';
   return `${String(quando.getDate()).padStart(2, '0')}/${String(quando.getMonth() + 1).padStart(2, '0')}`;
 };
+
+/**
+ * Quanto a Central espera a publicação pedida chegar antes de desistir.
+ * Cobre a sincronização de quem abriu o app pelo aviso do celular.
+ */
+export const ESPERA_PELA_PUBLICACAO_MS = 20_000;
+
+/**
+ * A PUBLICAÇÃO QUE O AVISO OU O CHAT PEDIU: abrir, esperar ou desistir.
+ *
+ * O toque no aviso do celular abre o app já pedindo a publicação, mas o
+ * app acabou de acordar com a lista guardada, que ainda não tem a
+ * publicação nova. Antes a Central desistia na hora: o convite chegava,
+ * a pessoa tocava, e caía na lista em vez de no convite (Elias,
+ * 10/12/2026). Agora ela espera a sincronização trazer a publicação, até
+ * o limite. Publicação apagada, ou que deixou de alcançar a pessoa, não
+ * chega nunca: no limite a tela segue normal.
+ */
+export const publicacaoPedida = (
+  id: string,
+  lista: AvisoRede[],
+  pedidaEm: number,
+  agora: number
+): AvisoRede | 'esperar' | 'desistir' => {
+  const achada = lista.find((p) => p.id === id);
+  if (achada) return achada;
+  return agora - pedidaEm < ESPERA_PELA_PUBLICACAO_MS ? 'esperar' : 'desistir';
+};
