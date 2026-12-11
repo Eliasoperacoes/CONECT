@@ -69,7 +69,9 @@ beforeAll(async () => {
   (globalThis as any).fetch = async (url: string, init: RequestInit = {}) => {
     const corpo = JSON.parse(String(init.body));
     pedidos.push({ url, headers: init.headers as Record<string, string>, corpo });
-    if (falharGravacao) return new Response('{"message":"falhou"}', { status: 500 });
+    // A recusa do Postgres traz a linha inteira na mensagem
+    if (falharGravacao)
+      return new Response(JSON.stringify({ code: '23514', message: 'violates check', details: 'Failing row contains (1-900001, Leme, 123456)' }), { status: 400 });
     return new Response(JSON.stringify([{ gravadas: corpo.p_parcelas.length, removidas: corpo.p_removidas.length }]), { status: 200 });
   };
   await import(`../../${DESTINO_CARTOES}`);
@@ -133,10 +135,20 @@ describe('o recebimento', () => {
     expect(JSON.stringify(pedidos[0].corpo)).not.toContain('Fulano');
   });
 
-  test('o banco falhou: 500, sem eco do que foi enviado', async () => {
+  test('o banco falhou: 500, sem eco do que foi enviado — nem na resposta, nem no registro do Supabase', async () => {
     falharGravacao = true;
-    const r = await enviar({ parcelas: [parcela()] });
-    expect(r.status).toBe(500);
-    expect(JSON.stringify(r.corpo)).not.toContain('900001');
+    const registro: string[] = [];
+    const original = console.error;
+    console.error = (...a: unknown[]) => void registro.push(a.map(String).join(' '));
+    try {
+      const r = await enviar({ parcelas: [parcela()] });
+      expect(r.status).toBe(500);
+      expect(JSON.stringify(r.corpo)).not.toContain('900001');
+    } finally {
+      console.error = original;
+    }
+    expect(registro.join('\n')).toContain('23514');
+    expect(registro.join('\n')).not.toContain('Failing row');
+    expect(registro.join('\n')).not.toContain('123456');
   });
 });

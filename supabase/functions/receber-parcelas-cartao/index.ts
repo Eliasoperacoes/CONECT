@@ -297,8 +297,10 @@ Deno.serve(async (req) => {
       headers: { apikey: servico, Authorization: `Bearer ${servico}`, "Content-Type": "application/json" },
       body: JSON.stringify({ p_parcelas: parcelas, p_removidas: removidas })
     });
-    if (!r.ok)
-      throw new Error(`Gravação das parcelas: ${r.status} ${await r.text()}`);
+    if (!r.ok) {
+      const erro = await r.json().catch(() => ({}));
+      throw new Error(`Gravação das parcelas: ${r.status} ${erro.code ?? "sem código"}`);
+    }
     const [gravado] = await r.json();
     const resultado = { gravadas: gravado?.gravadas ?? 0, removidas: gravado?.removidas ?? 0, recusadas };
     console.log("Parcelas recebidas:", JSON.stringify({ ...resultado, recusadas: recusadas.length }));

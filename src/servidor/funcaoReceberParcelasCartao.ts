@@ -63,7 +63,13 @@ Deno.serve(async (req) => {
       headers: { apikey: servico, Authorization: `Bearer ${servico}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ p_parcelas: parcelas, p_removidas: removidas }),
     });
-    if (!r.ok) throw new Error(`Gravação das parcelas: ${r.status} ${await r.text()}`);
+    if (!r.ok) {
+      // Só o status e o código do banco: a mensagem do Postgres pode trazer a
+      // linha recusada inteira ("Failing row contains…"), com valor e
+      // autorização, e o registro do Supabase não é lugar de dado financeiro
+      const erro = (await r.json().catch(() => ({}))) as { code?: string };
+      throw new Error(`Gravação das parcelas: ${r.status} ${erro.code ?? 'sem código'}`);
+    }
     const [gravado] = (await r.json()) as { gravadas: number; removidas: number }[];
     const resultado = { gravadas: gravado?.gravadas ?? 0, removidas: gravado?.removidas ?? 0, recusadas };
     // Só as contagens no registro do Supabase: as parcelas são dado financeiro
