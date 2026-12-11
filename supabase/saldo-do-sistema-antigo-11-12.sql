@@ -10,8 +10,9 @@
 --
 -- Cada nome tem de achar UMA pessoa ativa. Se achar nenhuma ou mais de
 -- uma, aquela linha não grava — a conferência mostra quantas achou.
--- Graciele e Fernanda vão por parte do nome (há outra Fernanda): só
--- gravam se houver uma só pessoa ativa com aquele nome.
+-- A Fernanda vai por parte do nome (há outra Fernanda): só grava se
+-- houver uma só pessoa ativa com aquele nome. A Graciele é a Graciele
+-- Rosa Bueno Privati (confirmado pelo Elias, 11/12/2026).
 --
 -- Rodar de novo não duplica: o id é fixo por pessoa.
 -- ============================================================
@@ -23,7 +24,7 @@ with lista(pedido, padrao, minutos) as (
     ('LEIGISLAINE ALVES BARBOSA',         'leigislaine alves barbosa',         1190),  -- 19h50
     ('MIKAEL GONÇALVES',                  'mikael gonçalves',                  733),   -- 12h13
     ('FERNANDA METZNER CECCARELLI',       'fernanda %metzner%ceccarelli',      419),   --  6h59
-    ('GRACIELE',                          'graciele %',                        435),   --  7h15
+    ('GRACIELE ROSA BUENO PRIVATI',       'graciele rosa bueno privati',       435),   --  7h15
     ('ELIAS CAMILA FERREIRA',             'elias camila ferreira',             1345)   -- 22h25
 ),
 achados as (
@@ -61,7 +62,7 @@ with lista(pedido, padrao, minutos) as (
     ('LEIGISLAINE ALVES BARBOSA',         'leigislaine alves barbosa',         1190),
     ('MIKAEL GONÇALVES',                  'mikael gonçalves',                  733),
     ('FERNANDA METZNER CECCARELLI',       'fernanda %metzner%ceccarelli',      419),
-    ('GRACIELE',                          'graciele %',                        435),
+    ('GRACIELE ROSA BUENO PRIVATI',       'graciele rosa bueno privati',       435),
     ('ELIAS CAMILA FERREIRA',             'elias camila ferreira',             1345)
 )
 select
