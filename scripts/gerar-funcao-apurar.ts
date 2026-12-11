@@ -4,6 +4,7 @@
  *   supabase/functions/apurar-ponto/index.ts        de src/servidor/funcaoApurarPonto.ts
  *   supabase/functions/lembrar-pendencias/index.ts  de src/servidor/funcaoLembrarPendencias.ts
  *   supabase/functions/escrever-com-ia/index.ts     de src/servidor/funcaoEscreverComIa.ts
+ *   supabase/functions/receber-parcelas-cartao/index.ts  de src/servidor/funcaoReceberParcelasCartao.ts
  *
  * O Supabase recebe a função colada no painel, num arquivo só — e as
  * regras moram em `src/servicos/` (`apuracaoDoDia.ts`, `mural.ts`), que o
@@ -48,11 +49,17 @@ export const DESTINO_ESCRITA = 'supabase/functions/escrever-com-ia/index.ts';
 export const gerarFuncaoEscrita = (): Promise<string> =>
   gerar('src/servidor/funcaoEscreverComIa.ts', 'escrever-com-ia');
 
+export const DESTINO_CARTOES = 'supabase/functions/receber-parcelas-cartao/index.ts';
+
+export const gerarFuncaoCartoes = (): Promise<string> =>
+  gerar('src/servidor/funcaoReceberParcelasCartao.ts', 'receber-parcelas-cartao');
+
 if (import.meta.main) {
   for (const [destino, gerador] of [
     [DESTINO, gerarFuncaoApurar],
     [DESTINO_LEMBRETES, gerarFuncaoLembretes],
     [DESTINO_ESCRITA, gerarFuncaoEscrita],
+    [DESTINO_CARTOES, gerarFuncaoCartoes],
   ] as const) {
     mkdirSync(dirname(destino), { recursive: true });
     writeFileSync(destino, await gerador());

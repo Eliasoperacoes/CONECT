@@ -99,6 +99,7 @@ esquema.
 | `conferir-saldos-de-horas.sql` | **Não altera nada.** Nome completo, filial e saldo total do banco de horas de todos os ativos (só o aprovado, a conta da tela). A tela tem o mesmo pronto: Ponto → Espelhos de ponto → "Saldos de todos em Excel" |
 | `conferir-marcas-fora-da-planilha.sql` | **Não altera nada.** Depois de gravar a Tabela de Markups: as linhas de margens que a planilha não tocou (lubrificantes, marca por tipo sem regra, marca que não veio no arquivo), uma por marca, com fator, origem e apelidos. Resultado longo: Export → Download CSV |
 | `cartoes-responsaveis.sql` | **Conferência de cartões, etapa 1 (11/12/2026). Uma vez, antes de publicar a aba Responsáveis.** Quem confere cada loja: a lista `cartoes_responsaveis` é o acesso da ferramenta inteira (quem está numa loja vê só ela; "Todas as lojas" vê as cinco; fora da lista, nada) e `cartoes_lojas_que_confiro()` é a regra que as próximas etapas usam na RLS. Editam Diretoria, TI e RH, pelo setor, só pelas funções `cartoes_incluir_responsavel` / `cartoes_retirar_responsavel`, que registram cada mudança em `cartoes_responsaveis_historico`. Ficha inativa fica na lista mas não confere. Pode rodar de novo. Conferência: tudo true e `responsaveis` = 0 até alguém incluir |
+| `cartoes-parcelas.sql` | **Conferência de cartões, etapa 2 (11/12/2026). Uma vez, antes de publicar `receber-parcelas-cartao`** — ver "As parcelas de cartão do RSYS" abaixo. A tabela `cartoes_parcelas` (as parcelas do RSYS, sem dado de cliente), lida só por quem confere a loja da parcela, e `cartoes_receber_parcelas()`, que grava o lote do Painel pelo `id`, apaga as removidas e só anda o `alterada_em` da parcela que mudou; só a chave de serviço a chama. Depende de `cartoes-responsaveis.sql`. Pode rodar de novo. Conferência: tudo true e `parcelas` = 0 até o Painel mandar |
 | `cotador-margens-pela-planilha.sql` | **Uma vez, antes de publicar a tela nova de Margens.** A Tabela de Markups da semana entra pela tela, sem SQL: Compras (ou o Gerente) escolhe o .xlsx em Ferramentas → Cotação de peças → Margens, confere a prévia marca por marca e grava; tudo ou nada. Cria `posso_atualizar_margens()` (Compras e Gerente+), `atualizar_margens_pela_planilha()`, a coluna `margens_por_marca.origem` (tela ou planilha: a planilha vence o ajuste da tela, e a prévia avisa) e `atualizacoes_de_margens` (quem atualizou, quando, com qual planilha). Depende de `cotador-precificacao.sql`. Pode rodar de novo. Conferência: as quatro peças criadas |
 | `cotador-fornecedores-carga.sql` | **Rodado na produção em 27/10/2026** (cotador). Os B2Bs novos da tabela do Elias (Barros, Disape, Furacão, Haifer, Lucios, Rolemar, Sky Peças) e a CHG Automotiva, com frete por peça e pedido mínimo, **todos desligados**: cada um é ligado quando o leitor dele for validado. Pode rodar de novo (não mexe no que já existe). Depende de `cotador-banco.sql` e `cotador-encomendas.sql`. Conferência: os fornecedores e quem está ligado |
 | `cotador-vespor.sql` | **Uma vez (11/11/2026), ANTES de atualizar a extensão para a 1.1.1 no PC de Compras.** Cadastra a Vespor Pro ligada: frete grátis, pedido mínimo R$ 2.000, entrega só em Pirassununga. Sem ela, a estação com a extensão nova manda um fornecedor que o banco não conhece e o `gravar_cotacao` recusa a cotação inteira. Conferência: a linha da Vespor |
@@ -492,6 +493,39 @@ só a chamada que cai nela avisa. Mudou o intervalo do agendamento? Mude
 2. **`alerta-sem-bater-1-simular.sql`** e, ~10 s depois,
    **`alerta-sem-bater-2-agendar.sql`**: mostra a resposta da simulação
    e liga o agendamento.
+
+### As parcelas de cartão do RSYS (`receber-parcelas-cartao`, 11/12/2026)
+
+O Painel de compras lê o RSYS na rede interna e manda as parcelas de
+cartão para cá, de 5 em 5 minutos (Conferência de cartões, etapa 2). O
+CONECTA não acessa o RSYS: só recebe. **Não ligar antes da revisão de
+segurança e do ok da dupla** (especificação, seção 11): é dado financeiro
+saindo da rede interna.
+
+| Peça | Onde |
+|---|---|
+| A fonte | `src/servidor/funcaoReceberParcelasCartao.ts` (+ `parcelasDoRsys.ts`, que confere cada parcela) |
+| O arquivo colado no Supabase | `supabase/functions/receber-parcelas-cartao/index.ts` — **gerado**, não edite |
+| O banco | `cartoes-parcelas.sql`: a tabela, a leitura pela lista de responsáveis e `cartoes_receber_parcelas` (só a chave de serviço chama) |
+
+O contrato: `POST` com `x-chave: <CARTOES_API_CHAVE>` e
+`{ "parcelas": [...até 500], "removidas": ["id", ...] }`; responde
+`{ "gravadas", "removidas", "recusadas": [{ id, motivo }] }`. Grava ou
+atualiza pelo `id` (o mesmo lote duas vezes não duplica); o lote vai ao
+banco inteiro ou nada; a parcela torta volta em `recusadas` sem derrubar
+as outras; o que vier a mais no envio (dado de cliente) é descartado.
+
+1. **`cartoes-parcelas.sql`** (depois de `cartoes-responsaveis.sql`).
+2. **Segredo.** Edge Functions → *Secrets* → `CARTOES_API_CHAVE` = um
+   valor aleatório longo. O mesmo valor vai no `.env.local` do Painel, e
+   em nenhum outro lugar. Sem ele configurado, a função recusa todos (401).
+3. **Publicar.** *Deploy a new function* → *Via Editor*, nome
+   **`receber-parcelas-cartao`**, colar o `index.ts` gerado. **Desligar
+   "Verify JWT"**: quem chama é o Painel, pela chave, não por sessão.
+4. **Primeiro envio**: o Painel manda tudo desde 01/11 e confere
+   `gravadas` = parcelas lidas. Depois, só o que mudou: mandar tudo a
+   cada 5 minutos seriam ~57 chamadas por vez, e as chamadas de função
+   contam no plano.
 
 ### A marcação original (`marcacao-original.sql`, 07/10/2026)
 
