@@ -68,6 +68,8 @@ export interface ContextoDoAcesso {
   temEquipe: boolean;
   /** Bate ponto? (`batePonto`) — quem não bate não tem espelho nem folga. */
   batePonto: boolean;
+  /** Está na lista de quem confere cartões? (`useConfereCartoes`, resposta do banco) */
+  confereCartoes?: boolean;
 }
 
 /**
@@ -124,7 +126,7 @@ export const acessoDe = (c: Colaborador, ctx: ContextoDoAcesso) => {
     unidades: gerencia && !ehDoRh(c) && pode('visao_lojas'),
     organograma: gerencia && !ehDoRh(c) && pode('organograma'),
     /** A seção Ferramentas: aparece quando a pessoa tem ao menos um bloco. */
-    ferramentas: ferramentasDe(c, pode).length > 0,
+    ferramentas: ferramentasDe({ ...c, confereCartoes: ctx.confereCartoes }, pode).length > 0,
     /** O botão "Painel ADM" (App: `ehAdmin`). */
     administracao: c.nivel >= NIVEL_TI,
   };

@@ -205,6 +205,7 @@ const ARQUIVOS_QUE_ESCREVEM = [
   'src/servicos/encomendas.ts',
   /* Lê a lista de responsáveis da conferência de cartões e o registro dela (cartoes-responsaveis.sql) */
   'src/servicos/conferenciaCartoes.ts',
+  'src/servicos/extratosCartao.ts',
 ];
 
 /**

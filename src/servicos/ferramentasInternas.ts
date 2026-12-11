@@ -32,6 +32,7 @@ export type IdParteDaFerramenta =
   | 'historico'
   | 'fretes'
   | 'margens'
+  | 'extratos'
   | 'responsaveis';
 
 /**
@@ -41,7 +42,15 @@ export type IdParteDaFerramenta =
  */
 export const EVENTO_ABRIR_FERRAMENTA = 'conecta:abrir-ferramenta';
 
-type Pessoa = { nivel: number; setor: string };
+type Pessoa = {
+  nivel: number;
+  setor: string;
+  /**
+   * Está na lista de quem confere cartões (`useConfereCartoes`)? Vem do
+   * banco depois do login, e não da ficha; sem a resposta, não confere.
+   */
+  confereCartoes?: boolean;
+};
 
 export interface ParteDaFerramenta {
   id: IdParteDaFerramenta;
@@ -86,11 +95,14 @@ export const FERRAMENTAS_INTERNAS: FerramentaInterna[] = [
   },
   {
     // A conferência de cartões (especificação do Painel de compras, 11/12/2026).
-    // As partes chegam por etapa; a primeira é a lista de quem confere cada loja.
+    // As partes chegam por etapa. Quem está na lista de responsáveis confere;
+    // a lista, quem edita é Diretoria, TI e RH.
     id: 'cartoes',
     nome: 'Conferência de cartões',
     descricao: 'As parcelas de cartão do RSYS contra o extrato da maquininha; aponta as divergências.',
     partes: [
+      // Quem confere alguma loja sobe os extratos dela: o par de cartoes_gravar_extrato
+      { id: 'extratos', chave: 'conferencia_cartoes', nome: 'Extratos', usa: (c) => !!c.confereCartoes },
       // Diretoria, TI e RH: o par de cartoes_edito_responsaveis no banco
       { id: 'responsaveis', chave: 'conferencia_cartoes', nome: 'Responsáveis', usa: editaResponsaveisDosCartoes },
     ],

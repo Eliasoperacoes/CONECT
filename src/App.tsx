@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ABAS_PRINCIPAIS, AbaPrincipal, Colaborador, Conversa, Mensagem } from './tipos';
 import { ferramentasDe, escreverLugar, CHAVE_DO_LUGAR, EVENTO_ABRIR_FERRAMENTA, type IdParteDaFerramenta } from './servicos/ferramentasInternas';
+import { useConfereCartoes } from './servicos/acessoAosCartoes';
 import { pedirAbertura } from './servicos/aberturaDaCotacao';
 import { TelaFerramentas } from './componentes/TelaFerramentas';
 
@@ -1250,8 +1251,12 @@ export default function App() {
   // Ferramentas (20/10/2026): é a soma dos aplicativos internos, como o painel
   const ABAS_SEM_FERRAMENTA: AbaPrincipal[] = ['painel', 'central', 'ferramentas'];
 
+  /** Está na lista de quem confere cartões? A resposta vem do banco, depois do login. */
+  const confereCartoes = useConfereCartoes(autenticado ? colaboradorAtual.id : null);
+
   /** A seção Ferramentas existe para esta pessoa? (a mesma lista do computador) */
-  const temFerramentas = ferramentasDe(colaboradorAtual, (chave) => podeUsar(chave, colaboradorAtual)).length > 0;
+  const temFerramentas =
+    ferramentasDe({ ...colaboradorAtual, confereCartoes }, (chave) => podeUsar(chave, colaboradorAtual)).length > 0;
 
   const abaAtiva: AbaPrincipal = (() => {
     if (abaAtivaEscolhida === 'painel' && !podeVerRede) return 'eu';
@@ -1303,13 +1308,14 @@ export default function App() {
       pode: (chave: string) => podeUsar(chave, colaboradorAtual),
       temEquipe: autenticado && servicoPonto.obterColaboradoresVisiveis().length > 1,
       batePonto: batePonto(colaboradorAtual),
+      confereCartoes,
     };
     return {
       temEquipe: contexto.temEquipe,
       visiveis: telasQueVejo(colaboradorAtual, contexto),
       assuntos: assuntosDe(colaboradorAtual, contexto),
     };
-  }, [colaboradorAtual, autenticado]);
+  }, [colaboradorAtual, autenticado, confereCartoes]);
 
   /* Voltou ao app depois do intervalo: pede a digital de novo */
   useEffect(

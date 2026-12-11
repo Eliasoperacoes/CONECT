@@ -43,6 +43,27 @@ test('a conferência de cartões: a lista de responsáveis só para Diretoria, T
   expect(vê('RH', 2, (c) => c !== 'conferencia_cartoes').some((b) => b.startsWith('cartoes'))).toBe(false);
 });
 
+test('a conferência de cartões: quem está na lista de responsáveis sobe os extratos, seja de que setor for', () => {
+  const comLista = (setor: string, nivel: number, confereCartoes: boolean, pode: (c: string) => boolean = tudoLigado) =>
+    ferramentasDe({ ...pessoa(setor, nivel), confereCartoes }, pode)
+      .filter((f) => f.id === 'cartoes')
+      .map((f) => f.partes.map((p) => p.id).join(', '));
+  // A Caixa da loja não edita a lista, mas confere: vê os extratos, e só eles
+  expect(comLista('Caixas', 1, true)).toEqual(['extratos']);
+  expect(comLista('Caixas', 1, false)).toEqual([]);
+  // O RH edita a lista; extratos, só se também estiver nela
+  expect(comLista('RH', 2, false)).toEqual(['responsaveis']);
+  expect(comLista('RH', 2, true)).toEqual(['extratos, responsaveis']);
+  // O nível não abre nada: o Gerente fora da lista não vê a ferramenta
+  expect(comLista('Gerência', 3, false)).toEqual([]);
+  // E a porta do catálogo fecha também para quem confere
+  expect(comLista('Caixas', 1, true, (c) => c !== 'conferencia_cartoes')).toEqual([]);
+  // No computador, conferir cartões basta para a seção Ferramentas existir
+  const ctx: ContextoDoAcesso = { pode: tudoLigado, temEquipe: false, batePonto: true };
+  expect(telasQueVejo(pessoa('Estoque', 1), { ...ctx, confereCartoes: true }).has('ferramentas')).toBe(true);
+  expect(telasQueVejo(pessoa('Estoque', 1), ctx).has('ferramentas')).toBe(false);
+});
+
 test('desligar a permissão no catálogo tira a parte, mesmo do gerente', () => {
   expect(vê('Gerência', 3, (c) => c !== 'margens_cotador')).toEqual(['cotador: cotar, encomendas, historico, relatorios']);
   expect(vê('Gerência', 3, (c) => c !== 'cotar_b2b')).toEqual(['cotador: encomendas, historico, relatorios, margens']);

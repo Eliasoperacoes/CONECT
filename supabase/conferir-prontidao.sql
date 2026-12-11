@@ -181,6 +181,8 @@ operacoes (tabela, comando) as (values
   -- Conferência de cartões: a lista de responsáveis e o registro (conferenciaCartoes.ts; mexer é por função)
   ('cartoes_responsaveis', 'SELECT'),
   ('cartoes_responsaveis_historico', 'SELECT'),
+  -- Os extratos que a loja sobe (extratosCartao.ts; gravar e apagar é por função)
+  ('cartoes_extratos', 'SELECT'),
   -- Cotador B2B: o Painel de Compras lê a estação e conta a fila (estacaoCotacao.ts)
   ('estacoes_cotacao', 'SELECT'),
   -- Cotador B2B: o número da aba Pedidos conta as encomendas (encomendas.ts)
