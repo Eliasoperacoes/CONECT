@@ -923,6 +923,14 @@ var FERRAMENTAS = [
     cuidado: "O fator junto com a venda revela o custo do fornecedor."
   },
   {
+    chave: "conferencia_cartoes",
+    nome: "Conferência de cartões",
+    descricao: "Cruza as parcelas de cartão do RSYS com o extrato do banco ou da maquininha e aponta as divergências, na seção Ferramentas.",
+    area: "gestao",
+    nivelPadrao: NIVEL_COLABORADOR,
+    cuidado: "Mostra valores de venda no cartão e os números de registro do RSYS."
+  },
+  {
     chave: "rh_pessoal",
     nome: "RH · Pessoas e documentos",
     descricao: "Indicadores, holerite, atestado, advertência, escala e espelho.",

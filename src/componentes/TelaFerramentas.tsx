@@ -10,7 +10,7 @@
  * computador não aparece aqui (ConteudoWeb), para nada se repetir.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ShoppingCart, LayoutGrid, Search, Inbox, History, Truck, Percent, PackageCheck, ClipboardList, LayoutDashboard, BarChart3, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ShoppingCart, LayoutGrid, Search, Inbox, History, Truck, Percent, PackageCheck, ClipboardList, LayoutDashboard, BarChart3, CreditCard, UserCheck, type LucideIcon } from 'lucide-react';
 import type { Colaborador } from '../tipos';
 import { podeAtenderFila, NIVEL_GERENTE } from '../tipos';
 import { podeUsar } from '../servicos/permissoes';
@@ -44,8 +44,9 @@ import { TelaEncomendas } from './TelaEncomendas';
 import { TelaPedidos, type ParteDosPedidos } from './TelaPedidos';
 import { TelaPainelCompras } from './TelaPainelCompras';
 import { TelaRelatorios, type DestinoDoRelatorio } from './TelaRelatorios';
+import { TelaResponsaveisCartoes } from './TelaResponsaveisCartoes';
 
-const ICONE: Record<IdFerramentaInterna, LucideIcon> = { cotador: ShoppingCart };
+const ICONE: Record<IdFerramentaInterna, LucideIcon> = { cotador: ShoppingCart, cartoes: CreditCard };
 const ICONE_DA_PARTE: Record<IdParteDaFerramenta, LucideIcon> = {
   cotar: Search,
   painel: LayoutDashboard,
@@ -56,6 +57,7 @@ const ICONE_DA_PARTE: Record<IdParteDaFerramenta, LucideIcon> = {
   historico: History,
   fretes: Truck,
   margens: Percent,
+  responsaveis: UserCheck,
 };
 
 /**
@@ -168,6 +170,7 @@ const FerramentaAberta: React.FC<{
           )}
           {atual.id === 'fretes' && <TelaFretes />}
           {atual.id === 'margens' && <TelaMargens colaboradorAtual={colaboradorAtual} />}
+          {atual.id === 'responsaveis' && <TelaResponsaveisCartoes />}
         </ProtecaoDaTela>
       </div>
     </div>

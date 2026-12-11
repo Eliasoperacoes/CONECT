@@ -16,7 +16,7 @@ const vê = (setor: string, nivel: number, pode: (c: string) => boolean = tudoLi
   ferramentasDe(pessoa(setor, nivel), pode).map((f) => `${f.id}: ${f.partes.map((p) => p.id).join(', ')}`);
 
 test('o cotador é UM bloco só, com as partes de cada pessoa dentro', () => {
-  expect(FERRAMENTAS_INTERNAS.map((f) => f.id)).toEqual(['cotador']);
+  expect(FERRAMENTAS_INTERNAS.map((f) => f.id)).toEqual(['cotador', 'cartoes']);
   expect(vê('Balcão', 1)).toEqual(['cotador: cotar, encomendas, historico']);
   expect(vê('Callcenter', 1)).toEqual(['cotador: cotar, encomendas, historico']);
   expect(vê('Gerência', 3)).toEqual(['cotador: cotar, encomendas, historico, relatorios, margens']);
@@ -25,9 +25,22 @@ test('o cotador é UM bloco só, com as partes de cada pessoa dentro', () => {
   expect(vê('Compras', 2)).toEqual(['cotador: painel, solicitacoes, pedidos, historico, relatorios, fretes, margens']);
   // O Callcenter vê custo, mas não mexe nas margens
   expect(vê('Callcenter', 2)).toEqual(['cotador: cotar, encomendas, historico']);
-  expect(vê('TI', 5)).toEqual(['cotador: painel, cotar, encomendas, solicitacoes, pedidos, historico, relatorios, fretes, margens']);
+  expect(vê('TI', 5)).toEqual([
+    'cotador: painel, cotar, encomendas, solicitacoes, pedidos, historico, relatorios, fretes, margens',
+    'cartoes: responsaveis',
+  ]);
   // Sem parte nenhuma, o bloco nem aparece
   expect(vê('Estoque', 1)).toEqual([]);
+});
+
+test('a conferência de cartões: a lista de responsáveis só para Diretoria, TI e RH, pelo setor', () => {
+  // Quem edita a lista é o setor (a dupla, 11/12/2026), não o nível
+  expect(vê('RH', 2)).toContain('cartoes: responsaveis');
+  expect(vê('Diretoria', 4)).toContain('cartoes: responsaveis');
+  expect(vê('Gerência', 3).some((b) => b.startsWith('cartoes'))).toBe(false);
+  expect(vê('Tesouraria', 1)).toEqual([]);
+  // A porta do catálogo fecha a ferramenta inteira
+  expect(vê('RH', 2, (c) => c !== 'conferencia_cartoes').some((b) => b.startsWith('cartoes'))).toBe(false);
 });
 
 test('desligar a permissão no catálogo tira a parte, mesmo do gerente', () => {

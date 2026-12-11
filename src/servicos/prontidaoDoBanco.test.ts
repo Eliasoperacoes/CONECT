@@ -203,6 +203,8 @@ const ARQUIVOS_QUE_ESCREVEM = [
   'src/servicos/recados.ts',
   /* Conta as encomendas esperando pedido, para o número da aba (cotador-encomendas.sql) */
   'src/servicos/encomendas.ts',
+  /* Lê a lista de responsáveis da conferência de cartões e o registro dela (cartoes-responsaveis.sql) */
+  'src/servicos/conferenciaCartoes.ts',
 ];
 
 /**

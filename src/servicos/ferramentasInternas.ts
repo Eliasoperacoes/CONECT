@@ -19,9 +19,20 @@
  */
 import { podeCotar, podeAtenderFila, podeVerHistoricoDeTodos } from '../tipos';
 import { atualizaPelaPlanilha } from './margens';
+import { editaResponsaveisDosCartoes } from './conferenciaCartoes';
 
-export type IdFerramentaInterna = 'cotador';
-export type IdParteDaFerramenta = 'painel' | 'relatorios' | 'cotar' | 'encomendas' | 'solicitacoes' | 'pedidos' | 'historico' | 'fretes' | 'margens';
+export type IdFerramentaInterna = 'cotador' | 'cartoes';
+export type IdParteDaFerramenta =
+  | 'painel'
+  | 'relatorios'
+  | 'cotar'
+  | 'encomendas'
+  | 'solicitacoes'
+  | 'pedidos'
+  | 'historico'
+  | 'fretes'
+  | 'margens'
+  | 'responsaveis';
 
 /**
  * "Abra as Ferramentas no lugar guardado": o App (o cartão do chat) pede, a
@@ -71,6 +82,17 @@ export const FERRAMENTAS_INTERNAS: FerramentaInterna[] = [
       { id: 'fretes', chave: 'fretes_cotador', nome: 'Fretes', usa: podeAtenderFila },
       // Compras atualiza pela Tabela de Markups (Elias, 09/12/2026); o Gerente também ajusta na mão
       { id: 'margens', chave: 'margens_cotador', nome: 'Margens', usa: atualizaPelaPlanilha },
+    ],
+  },
+  {
+    // A conferência de cartões (especificação do Painel de compras, 11/12/2026).
+    // As partes chegam por etapa; a primeira é a lista de quem confere cada loja.
+    id: 'cartoes',
+    nome: 'Conferência de cartões',
+    descricao: 'As parcelas de cartão do RSYS contra o extrato da maquininha; aponta as divergências.',
+    partes: [
+      // Diretoria, TI e RH: o par de cartoes_edito_responsaveis no banco
+      { id: 'responsaveis', chave: 'conferencia_cartoes', nome: 'Responsáveis', usa: editaResponsaveisDosCartoes },
     ],
   },
 ];

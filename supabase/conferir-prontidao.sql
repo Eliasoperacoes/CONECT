@@ -178,6 +178,9 @@ operacoes (tabela, comando) as (values
   ('atualizacoes_de_margens', 'SELECT'),
   -- Central: as respostas do convite (nuvemComunicacao.ts; responder é por função)
   ('respostas_publicacao', 'SELECT'),
+  -- Conferência de cartões: a lista de responsáveis e o registro (conferenciaCartoes.ts; mexer é por função)
+  ('cartoes_responsaveis', 'SELECT'),
+  ('cartoes_responsaveis_historico', 'SELECT'),
   -- Cotador B2B: o Painel de Compras lê a estação e conta a fila (estacaoCotacao.ts)
   ('estacoes_cotacao', 'SELECT'),
   -- Cotador B2B: o número da aba Pedidos conta as encomendas (encomendas.ts)

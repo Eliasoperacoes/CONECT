@@ -75,6 +75,8 @@ test('RH: o trabalho do RH, sem a tela de equipe nem as lojas', () => {
       'escala_folgas',
       'ferias_planejamento',
       'ponto_rede',
+      // Edita quem confere cada loja na Conferência de cartões (a dupla, 11/12/2026)
+      'ferramentas',
     ])
   );
 });
