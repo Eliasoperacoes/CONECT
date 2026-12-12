@@ -196,11 +196,11 @@ beforeAll(async () => {
     // 1006 e 1007: iguais — o extrato não diz qual das duas
     ...venda(1006, { valor: 60, vencimento: '2026-12-22', data_venda: '2026-11-25' }),
     ...venda(1007, { valor: 60, vencimento: '2026-12-23', data_venda: '2026-11-25' }),
-    // 1008: vence no meio do período do extrato e não está nele
-    ...venda(1008, { valor: 70, vencimento: '2026-12-14', autorizacao: '555009' }),
+    // 1008: vence no meio do período do extrato e não está nele — e o RSYS marcou um aviso
+    ...venda(1008, { valor: 70, vencimento: '2026-12-14', autorizacao: '555009', aviso_rsys: 'Fora do departamento da loja' }),
     // 1009: vence perto do fim do período — pode ser paga depois dele
     ...venda(1009, { valor: 90, vencimento: '2026-12-29', autorizacao: '555010' }),
-    // 1010: aviso do próprio RSYS, em duas parcelas
+    // 1010: aviso do próprio RSYS, em duas parcelas, sem extrato que a cubra: não é divergência
     ...venda(1010, { parcelas: 2, valor: 50, vencimento: '2027-01-05', maquininha_rsys: 'CIELO 1006601942', aviso_rsys: 'Sem departamento' }),
     // 1011: Credmoura, a venda inteira numa linha
     ...venda(1011, { parcelas: 4, valor: 100, vencimento: '2027-01-03', autorizacao: 'CM0001', maquininha_rsys: 'PROPIG', data_venda: '2026-12-03' }),
@@ -244,7 +244,6 @@ beforeAll(async () => {
 describe('o cruzamento, ao chegar o extrato', () => {
   test('aponta exatamente estas divergências', async () => {
     expect(await resumo()).toEqual([
-      'aviso_rsys · 1010 · -',
       'confirmar_par · - · 1/1=60',
       'maquininha_trocada · 1003 · 1/1=143',
       'parcelas_diferentes · 1004 · 5/8=78.75 6/8=78.75',
@@ -252,6 +251,13 @@ describe('o cruzamento, ao chegar o extrato', () => {
       'so_rsys · 1008 · -',
       'valor_diferente · 1002 · 1/2=85',
     ]);
+  });
+
+  test('o aviso do RSYS vem dentro da divergência da mesma venda; sozinho, não é divergência', async () => {
+    const [soRsys] = await divergencias(`tipo = 'so_rsys'`);
+    expect(soRsys.rsys.map((p) => [p.lancamento_caixa, p.aviso_rsys])).toEqual([[1008, 'Fora do departamento da loja']]);
+    // 1010 tem aviso e nenhum extrato que a cubra
+    expect((await divergencias('true')).some((d) => d.rsys.some((p) => p.lancamento_caixa === 1010))).toBe(false);
   });
 
   test('casa pela autorização sem os zeros à esquerda, e sem ela pelo vencimento (a venda a 9 dias)', async () => {
@@ -350,7 +356,9 @@ describe('fechar', () => {
 
 describe('quem vê', () => {
   test('cada um lê só as divergências das lojas que confere', async () => {
-    await receber(venda(2001, { loja: 'Palmeiras', empresa: 15, maquininha_rsys: 'CIELO X', vencimento: '2026-12-10', aviso_rsys: 'Sem departamento' }));
+    // Palmeiras: a venda que o extrato do período não trouxe
+    await receber(venda(2001, { loja: 'Palmeiras', empresa: 15, maquininha_rsys: '796358055 PAGBANK PA', vencimento: '2026-12-10' }));
+    await gravar('pal', 'Palmeiras', extrato([linha({ estabelecimento: 'PAGSEGURO 796358055', valorBruto: 999, dataPagamento: '2026-12-20' })]));
     const lojas = (quem: Quem) => como(quem, () => consulta<{ loja: string }>(`select distinct loja from public.cartoes_divergencias order by 1`));
     expect(await lojas('pal')).toEqual([{ loja: 'Palmeiras' }]);
     expect(await lojas('fin')).toEqual([{ loja: 'Palmeiras' }, { loja: 'Pirassununga' }]);
@@ -429,6 +437,34 @@ test('duas linhas com a mesma autorização disputando uma parcela: não escolhe
   );
   expect((await resumo()).filter((r) => r.endsWith('=20'))).toEqual(['confirmar_par · - · 1/1=20', 'confirmar_par · - · 1/1=20']);
   expect((await pares()).some((p) => p.parcela_id === '1-10151')).toBe(false);
+});
+
+test('o delta dos avisos traz o mesmo cruzamento do cartoes-cruzamento.sql e apaga as divergências "aviso do RSYS" de antes', async () => {
+  /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
+     que monta o banco do zero. Texto diferente e vence o último rodado. */
+  const trecho = (sql: string) => {
+    const i = sql.indexOf('create or replace function public.cartoes_cruzar(p_loja text)');
+    return sql.slice(i, sql.indexOf('\n$$;', i) + 4);
+  };
+  const origem = trecho(lerSql('cartoes-cruzamento.sql'));
+  expect(origem.length).toBeGreaterThan(5000);
+  expect(origem).not.toContain("'aviso_rsys'");
+  expect(trecho(lerSql('cartoes-avisos-so-na-divergencia.sql'))).toBe(origem);
+
+  // O banco como a produção estava: a lista aceitava o tipo, com avisos abertos e fechados
+  await banco.db.exec(`
+    alter table public.cartoes_divergencias drop constraint cartoes_divergencias_tipo_check;
+    insert into public.cartoes_divergencias (loja, tipo, chave) values ('Palmeiras', 'aviso_rsys', 'aviso_rsys:15-1:Sem departamento');
+    insert into public.cartoes_divergencias (loja, tipo, chave, fechada_em, fechada_como)
+      values ('Pirassununga', 'aviso_rsys', 'aviso_rsys:1-1:Sem departamento', now(), 'a_mao');
+  `);
+  const antes = (await resumo()).filter((r) => !r.startsWith('aviso_rsys'));
+  await banco.db.exec(lerSql('cartoes-avisos-so-na-divergencia.sql'));
+  expect(await consulta(`select count(*)::int as n from public.cartoes_divergencias where tipo = 'aviso_rsys'`)).toEqual([{ n: 0 }]);
+  expect(await resumo()).toEqual(antes);
+  await expect(
+    banco.db.exec(`insert into public.cartoes_divergencias (loja, tipo, chave) values ('Palmeiras', 'aviso_rsys', 'x')`)
+  ).rejects.toThrow(/check/);
 });
 
 test('um erro no cruzamento não derruba o recebimento: fica anotado', async () => {

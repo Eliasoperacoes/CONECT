@@ -144,7 +144,7 @@ create table if not exists public.cartoes_divergencias (
   id               bigint generated always as identity primary key,
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
   tipo             text not null check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
-                                                 'so_extrato', 'so_rsys', 'confirmar_par', 'aviso_rsys')),
+                                                 'so_extrato', 'so_rsys', 'confirmar_par')),
   -- O que ela é, pelo conteúdo: o cruzamento refeito acha a mesma
   chave            text not null,
   maquininha       text,
@@ -555,16 +555,10 @@ begin
    group by p.venda
   on conflict (chave) do nothing;
 
-  -- Aviso do RSYS (seção 3.5) — um por venda, com ou sem extrato
-  insert into cz_div
-  select 'aviso_rsys:' || a.venda || ':' || a.aviso, 'aviso_rsys', min(a.maquininha_rsys), min(a.data_venda),
-         jsonb_agg(public.cartoes_parcela_em_json(a.q) order by a.vencimento, a.id), '[]'::jsonb, '[]'::jsonb
-    from (select q, q.id, q.maquininha_rsys, q.data_venda, q.vencimento, q.aviso_rsys as aviso,
-                 q.empresa::text || '-' || coalesce(q.lancamento_caixa::text, q.id) as venda
-            from public.cartoes_parcelas q
-           where q.loja = p_loja and q.aviso_rsys is not null) a
-   group by a.venda, a.aviso
-  on conflict (chave) do nothing;
+  -- O aviso do RSYS (sem departamento, fora do departamento da loja...) NÃO
+  -- é divergência: ela sai só da comparação extrato × RSYS. O aviso vai no
+  -- retrato da parcela (cartoes_parcela_em_json) e aparece dentro da
+  -- divergência real da mesma venda; sozinho, não aparece (Elias, 12/12/2026).
 
   -- ─── Junta com o que já estava apontado ───
   -- A aberta que continua: atualiza o retrato (o RSYS pode ter mudado outra coisa)

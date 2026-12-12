@@ -62,9 +62,9 @@ describe('o que a loja lê', () => {
   });
 
   test('a contagem dos filtros: todo tipo aparece, mesmo com zero', () => {
-    const conta = contarPorTipo([{ tipo: 'so_rsys' }, { tipo: 'so_rsys' }, { tipo: 'aviso_rsys' }]);
+    const conta = contarPorTipo([{ tipo: 'so_rsys' }, { tipo: 'so_rsys' }, { tipo: 'confirmar_par' }]);
     expect(conta.so_rsys).toBe(2);
-    expect(conta.aviso_rsys).toBe(1);
+    expect(conta.confirmar_par).toBe(1);
     expect(conta.valor_diferente).toBe(0);
     expect(Object.keys(conta)).toEqual(TIPOS_DE_DIVERGENCIA);
   });

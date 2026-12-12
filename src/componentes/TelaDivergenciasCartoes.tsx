@@ -36,7 +36,7 @@ const dia = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7
 const reais = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-/** A cor de cada tipo: vermelho é erro de lançamento; âmbar, falta conferir; neutro, aviso do RSYS. */
+/** A cor de cada tipo: vermelho é erro de lançamento; âmbar, falta conferir; azul, escolher o par. */
 const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
   parcelas_diferentes: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
   valor_diferente: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
@@ -44,7 +44,6 @@ const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
   so_extrato: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   so_rsys: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   confirmar_par: 'text-[var(--c-info)] bg-[color-mix(in_srgb,var(--c-info)_14%,transparent)]',
-  aviso_rsys: 'text-[var(--c-texto-2)] bg-[var(--c-superficie-2)]',
 };
 
 const POR_PAGINA = 60;
@@ -75,7 +74,7 @@ const VendaDoRsys: React.FC<{ parcelas: ParcelaNaDivergencia[]; acao?: React.Rea
             <span className={destacarMaquininha ? 'font-extrabold text-[var(--c-erro)]' : ''}>{p.maquininha ?? 'sem maquininha'}</span>
           </span>
           {p.autorizacao && <span className="block text-[11px] text-[var(--c-texto-3)]">Autorização {p.autorizacao}</span>}
-          {p.aviso_rsys && <span className="block text-[11px] font-bold text-[var(--c-atencao)]">{p.aviso_rsys}</span>}
+          {p.aviso_rsys && <span className="block text-[11px] font-bold text-[var(--c-atencao)]">Aviso do RSYS: {p.aviso_rsys}</span>}
         </span>
         {acao}
       </div>
