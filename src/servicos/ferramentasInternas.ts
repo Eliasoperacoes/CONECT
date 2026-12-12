@@ -32,7 +32,9 @@ export type IdParteDaFerramenta =
   | 'historico'
   | 'fretes'
   | 'margens'
+  | 'divergencias'
   | 'extratos'
+  | 'maquininhas'
   | 'responsaveis';
 
 /**
@@ -50,6 +52,8 @@ type Pessoa = {
    * banco depois do login, e não da ficha; sem a resposta, não confere.
    */
   confereCartoes?: boolean;
+  /** Confere "Todas as lojas" (`useAcessoAosCartoes`)? Mantém as maquininhas. */
+  confereTodasAsLojas?: boolean;
 };
 
 export interface ParteDaFerramenta {
@@ -101,8 +105,12 @@ export const FERRAMENTAS_INTERNAS: FerramentaInterna[] = [
     nome: 'Conferência de cartões',
     descricao: 'As parcelas de cartão do RSYS contra o extrato da maquininha; aponta as divergências.',
     partes: [
+      // O apontamento, primeiro: quem confere a loja vê as dela (a RLS de cartoes_divergencias)
+      { id: 'divergencias', chave: 'conferencia_cartoes', nome: 'Divergências', usa: (c) => !!c.confereCartoes },
       // Quem confere alguma loja sobe os extratos dela: o par de cartoes_gravar_extrato
       { id: 'extratos', chave: 'conferencia_cartoes', nome: 'Extratos', usa: (c) => !!c.confereCartoes },
+      // Só "Todas as lojas": o par de cartoes_confiro_todas no banco
+      { id: 'maquininhas', chave: 'conferencia_cartoes', nome: 'Maquininhas', usa: (c) => !!c.confereTodasAsLojas },
       // Diretoria, TI e RH: o par de cartoes_edito_responsaveis no banco
       { id: 'responsaveis', chave: 'conferencia_cartoes', nome: 'Responsáveis', usa: editaResponsaveisDosCartoes },
     ],

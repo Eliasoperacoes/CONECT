@@ -183,6 +183,10 @@ operacoes (tabela, comando) as (values
   ('cartoes_responsaveis_historico', 'SELECT'),
   -- Os extratos que a loja sobe (extratosCartao.ts; gravar e apagar é por função)
   ('cartoes_extratos', 'SELECT'),
+  -- O cruzamento: divergências, quando cruzou e as maquininhas (divergenciasCartao.ts; mudar é por função)
+  ('cartoes_divergencias', 'SELECT'),
+  ('cartoes_cruzamentos', 'SELECT'),
+  ('cartoes_maquininhas', 'SELECT'),
   -- Cotador B2B: o Painel de Compras lê a estação e conta a fila (estacaoCotacao.ts)
   ('estacoes_cotacao', 'SELECT'),
   -- Cotador B2B: o número da aba Pedidos conta as encomendas (encomendas.ts)

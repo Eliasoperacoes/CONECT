@@ -30,7 +30,7 @@ const reais = (n: number | null) => (n === null ? '—' : n.toLocaleString('pt-B
 const periodo = (e: { inicio: string; fim: string }) => (e.inicio === e.fim ? dia(e.inicio) : `${dia(e.inicio)} a ${dia(e.fim)}`);
 
 /** Apagar pede um segundo toque: o primeiro só arma, e desarma sozinho. */
-const BotaoApagar: React.FC<{ aoApagar: () => Promise<void> }> = ({ aoApagar }) => {
+export const BotaoApagar: React.FC<{ aoApagar: () => Promise<void> }> = ({ aoApagar }) => {
   const [armado, setArmado] = useState(false);
   const [apagando, setApagando] = useState(false);
   useEffect(() => {

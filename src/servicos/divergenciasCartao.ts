@@ -1,0 +1,306 @@
+/**
+ * CONFERÊNCIA DE CARTÕES · DIVERGÊNCIAS E MAQUININHAS — o que a tela mostra
+ * do cruzamento (cartoes-cruzamento.sql) e como ela pede para mudar.
+ *
+ * O cruzamento é do banco: roda sozinho quando chega parcela do RSYS ou
+ * extrato, abre a divergência e a fecha quando a causa some. A tela só lê
+ * as divergências das lojas que a pessoa confere (a RLS filtra), fecha à
+ * mão com o motivo, escolhe o par quando há mais de um candidato e — quem
+ * confere "Todas as lojas" — mantém os apelidos das maquininhas.
+ */
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+export type TipoDeDivergencia =
+  | 'parcelas_diferentes'
+  | 'valor_diferente'
+  | 'maquininha_trocada'
+  | 'so_extrato'
+  | 'so_rsys'
+  | 'confirmar_par'
+  | 'aviso_rsys';
+
+/** Os tipos na ordem da seção 6 da especificação: é a ordem dos filtros. */
+export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
+  'parcelas_diferentes',
+  'valor_diferente',
+  'maquininha_trocada',
+  'so_extrato',
+  'so_rsys',
+  'confirmar_par',
+  'aviso_rsys',
+];
+
+export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
+  parcelas_diferentes: 'Parcelas diferentes',
+  valor_diferente: 'Valor diferente',
+  maquininha_trocada: 'Maquininha trocada',
+  so_extrato: 'Só no extrato',
+  so_rsys: 'Só no RSYS',
+  confirmar_par: 'Confirmar par',
+  aviso_rsys: 'Aviso do RSYS',
+};
+
+/** O que a divergência quer dizer, e o que a loja faz com ela. */
+export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
+  parcelas_diferentes: 'A mesma venda tem um número de parcelas no RSYS e outro no extrato. Corrija as parcelas no RSYS.',
+  valor_diferente: 'A mesma venda tem um valor no RSYS e outro no extrato. Corrija no RSYS — ou feche explicando, se o erro é do extrato.',
+  maquininha_trocada: 'A venda passou nesta maquininha, mas está no RSYS em outra. Corrija a forma de pagamento no RSYS.',
+  so_extrato: 'A maquininha registrou e o RSYS não tem a parcela. Procure a venda no caixa do dia.',
+  so_rsys: 'O RSYS espera esta parcela nesta maquininha, e o extrato do período não trouxe. Confira em que maquininha a venda passou.',
+  confirmar_par: 'Mais de uma venda do RSYS combina com esta linha do extrato. Escolha qual é.',
+  aviso_rsys: 'O próprio RSYS marcou esta venda. Corrija no RSYS.',
+};
+
+/** A parcela do RSYS como a divergência guardou (com os números de registro). */
+export interface ParcelaNaDivergencia {
+  id: string;
+  maquininha: string | null;
+  forma_pagamento: string | null;
+  autorizacao: string | null;
+  data_venda: string | null;
+  valor_venda: number | null;
+  parcelas: number | null;
+  parcela: number | null;
+  valor_parcela: number | null;
+  vencimento: string | null;
+  lancamento_caixa: number | null;
+  duplicata: string | null;
+  nf: number | null;
+  serie: string | null;
+  pedido: number | null;
+  usuario_rsys: number | null;
+  aviso_rsys: string | null;
+}
+
+/** A linha do extrato como a divergência guardou. */
+export interface LinhaNaDivergencia {
+  arquivo: string | null;
+  estabelecimento: string | null;
+  data_venda: string | null;
+  data_pagamento: string | null;
+  autorizacao: string | null;
+  nsu: string | null;
+  parcela: number | null;
+  parcelas: number | null;
+  valor_bruto: number | null;
+  valor_liquido: number | null;
+}
+
+export type ComoFechou = 'corrigida' | 'a_mao' | 'par_confirmado';
+
+export interface Divergencia {
+  id: number;
+  loja: string;
+  tipo: TipoDeDivergencia;
+  maquininha: string | null;
+  dia: string | null;
+  rsys: ParcelaNaDivergencia[];
+  extrato: LinhaNaDivergencia[];
+  candidatos: ParcelaNaDivergencia[];
+  abertaEm: string;
+  fechadaEm: string | null;
+  fechadaComo: ComoFechou | null;
+  fechadaPorNome: string | null;
+  justificativa: string | null;
+}
+
+/**
+ * Os números de registro do RSYS, para a loja achar o lançamento (seção 6):
+ * "Lançamento 663541 · Duplicata 092381/1 · NF 92381/3 · Pedido 1901886 · Usuário 149".
+ * O que o RSYS não trouxe fica de fora.
+ */
+export const registroDaParcela = (p: ParcelaNaDivergencia): string =>
+  [
+    p.lancamento_caixa !== null && `Lançamento ${p.lancamento_caixa}`,
+    p.duplicata && `Duplicata ${p.duplicata}`,
+    p.nf !== null && `NF ${p.nf}${p.serie ? `/${p.serie}` : ''}`,
+    p.pedido !== null && `Pedido ${p.pedido}`,
+    p.usuario_rsys !== null && `Usuário ${p.usuario_rsys}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+/** As parcelas de uma venda, uma vez por lançamento: o registro se repete em todas. */
+export const vendasDasParcelas = (ps: ParcelaNaDivergencia[]): ParcelaNaDivergencia[][] => {
+  const grupos = new Map<string, ParcelaNaDivergencia[]>();
+  for (const p of ps) {
+    const chave = p.lancamento_caixa !== null ? String(p.lancamento_caixa) : p.id;
+    grupos.set(chave, [...(grupos.get(chave) ?? []), p]);
+  }
+  return [...grupos.values()];
+};
+
+/** Quantas abertas de cada tipo — os números dos filtros. */
+export const contarPorTipo = (ds: Pick<Divergencia, 'tipo'>[]): Record<TipoDeDivergencia, number> => {
+  const conta = Object.fromEntries(TIPOS_DE_DIVERGENCIA.map((t) => [t, 0])) as Record<TipoDeDivergencia, number>;
+  for (const d of ds) conta[d.tipo] += 1;
+  return conta;
+};
+
+const quando = (iso: string) =>
+  new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+
+/** "Corrigida em 12/12/2026, 14:30" · "Fechada por Ana em …: motivo" · "Par confirmado por Ana em …". */
+export const comoFechou = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo' | 'fechadaPorNome' | 'justificativa'>): string => {
+  if (!d.fechadaEm || !d.fechadaComo) return '';
+  const por = d.fechadaPorNome ? ` por ${d.fechadaPorNome}` : '';
+  if (d.fechadaComo === 'corrigida') return `Corrigida em ${quando(d.fechadaEm)}`;
+  if (d.fechadaComo === 'par_confirmado') return `Par confirmado${por} em ${quando(d.fechadaEm)}`;
+  return `Fechada à mão${por} em ${quando(d.fechadaEm)}${d.justificativa ? `: ${d.justificativa}` : ''}`;
+};
+
+/** O motivo de fechar à mão: o banco recusa menos de 5 letras (cartoes_fechar_divergencia). */
+export const MOTIVO_MINIMO = 5;
+export const motivoServe = (motivo: string): boolean => motivo.trim().length >= MOTIVO_MINIMO;
+
+const lista = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+export const paraDivergencia = (r: Record<string, unknown>): Divergencia => ({
+  id: Number(r.id),
+  loja: String(r.loja),
+  tipo: r.tipo as TipoDeDivergencia,
+  maquininha: (r.maquininha as string | null) ?? null,
+  dia: (r.dia as string | null) ?? null,
+  rsys: lista<ParcelaNaDivergencia>(r.rsys),
+  extrato: lista<LinhaNaDivergencia>(r.extrato),
+  candidatos: lista<ParcelaNaDivergencia>(r.candidatos),
+  abertaEm: String(r.aberta_em),
+  fechadaEm: (r.fechada_em as string | null) ?? null,
+  fechadaComo: (r.fechada_como as ComoFechou | null) ?? null,
+  fechadaPorNome: (r.fechada_por_nome as string | null) ?? null,
+  justificativa: (r.justificativa as string | null) ?? null,
+});
+
+/** Quando o cruzamento de cada loja rodou, e se deu erro. */
+export interface Cruzamento {
+  loja: string;
+  rodouEm: string | null;
+  abertas: number | null;
+  erro: string | null;
+  erroEm: string | null;
+}
+
+const COLUNAS_DA_DIVERGENCIA =
+  'id, loja, tipo, maquininha, dia, rsys, extrato, candidatos, aberta_em, fechada_em, fechada_como, fechada_por_nome, justificativa';
+
+export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
+  /** As abertas das lojas que confiro (a RLS filtra), da venda mais nova à mais antiga. */
+  async abertas(limite = 2000): Promise<Divergencia[]> {
+    const { data, error } = await supabase
+      .from('cartoes_divergencias')
+      .select(COLUNAS_DA_DIVERGENCIA)
+      .is('fechada_em', null)
+      .order('dia', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: true })
+      .limit(limite);
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map(paraDivergencia);
+  },
+  /** As últimas fechadas, da mais recente para trás. */
+  async fechadas(limite = 200): Promise<Divergencia[]> {
+    const { data, error } = await supabase
+      .from('cartoes_divergencias')
+      .select(COLUNAS_DA_DIVERGENCIA)
+      .not('fechada_em', 'is', null)
+      .order('fechada_em', { ascending: false })
+      .limit(limite);
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map(paraDivergencia);
+  },
+  async cruzamentos(): Promise<Cruzamento[]> {
+    const { data, error } = await supabase.from('cartoes_cruzamentos').select('loja, rodou_em, abertas, erro, erro_em').order('loja');
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      loja: String(r.loja),
+      rodouEm: (r.rodou_em as string | null) ?? null,
+      abertas: r.abertas === null || r.abertas === undefined ? null : Number(r.abertas),
+      erro: (r.erro as string | null) ?? null,
+      erroEm: (r.erro_em as string | null) ?? null,
+    }));
+  },
+  async fechar(id: number, motivo: string): Promise<void> {
+    const { error } = await supabase.rpc('cartoes_fechar_divergencia', { p_divergencia: id, p_justificativa: motivo.trim() });
+    if (error) throw error;
+  },
+  async confirmarPar(id: number, parcela: string): Promise<void> {
+    const { error } = await supabase.rpc('cartoes_confirmar_par', { p_divergencia: id, p_parcela: parcela });
+    if (error) throw error;
+  },
+});
+
+// ─── Maquininhas ─────────────────────────────────────────────────────────
+
+export interface Maquininha {
+  id: number;
+  loja: string;
+  nome: string;
+  noExtrato: string[];
+  noRsys: string[];
+  atualizadoPorNome: string | null;
+  atualizadoEm: string;
+}
+
+/** Um nome que aparece no extrato ou no RSYS e não é de nenhuma maquininha. */
+export interface NomeSemMaquininha {
+  loja: string;
+  lado: 'extrato' | 'rsys';
+  nome: string;
+  quantas: number;
+  ultima: string | null;
+}
+
+/** Os nomes digitados, um por linha: sem linha vazia nem repetido. O banco ainda passa para maiúsculas. */
+export const nomesDoTexto = (texto: string): string[] => [
+  ...new Set(
+    texto
+      .split('\n')
+      .map((n) => n.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+  ),
+];
+
+export const maquininhasPeloSupabase = (supabase: SupabaseClient) => ({
+  async listar(): Promise<Maquininha[]> {
+    const { data, error } = await supabase
+      .from('cartoes_maquininhas')
+      .select('id, loja, nome, no_extrato, no_rsys, atualizado_por_nome, atualizado_em')
+      .order('loja')
+      .order('nome');
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      id: Number(r.id),
+      loja: String(r.loja),
+      nome: String(r.nome),
+      noExtrato: lista<string>(r.no_extrato),
+      noRsys: lista<string>(r.no_rsys),
+      atualizadoPorNome: (r.atualizado_por_nome as string | null) ?? null,
+      atualizadoEm: String(r.atualizado_em),
+    }));
+  },
+  async salvar(m: { id: number | null; loja: string; nome: string; noExtrato: string[]; noRsys: string[] }): Promise<number> {
+    const { data, error } = await supabase.rpc('cartoes_salvar_maquininha', {
+      p_id: m.id,
+      p_loja: m.loja,
+      p_nome: m.nome.trim(),
+      p_no_extrato: m.noExtrato,
+      p_no_rsys: m.noRsys,
+    });
+    if (error) throw error;
+    return Number(data);
+  },
+  async apagar(id: number): Promise<void> {
+    const { error } = await supabase.rpc('cartoes_apagar_maquininha', { p_id: id });
+    if (error) throw error;
+  },
+  async nomesSemMaquininha(): Promise<NomeSemMaquininha[]> {
+    const { data, error } = await supabase.rpc('cartoes_nomes_sem_maquininha');
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      loja: String(r.loja),
+      lado: r.lado as 'extrato' | 'rsys',
+      nome: String(r.nome),
+      quantas: Number(r.quantas),
+      ultima: (r.ultima as string | null) ?? null,
+    }));
+  },
+});

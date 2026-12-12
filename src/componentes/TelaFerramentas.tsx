@@ -10,7 +10,7 @@
  * computador não aparece aqui (ConteudoWeb), para nada se repetir.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ShoppingCart, LayoutGrid, Search, Inbox, History, Truck, Percent, PackageCheck, ClipboardList, LayoutDashboard, BarChart3, CreditCard, UserCheck, FileSpreadsheet, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ShoppingCart, LayoutGrid, Search, Inbox, History, Truck, Percent, PackageCheck, ClipboardList, LayoutDashboard, BarChart3, CreditCard, UserCheck, FileSpreadsheet, AlertTriangle, Link2, type LucideIcon } from 'lucide-react';
 import type { Colaborador } from '../tipos';
 import { podeAtenderFila, NIVEL_GERENTE } from '../tipos';
 import { podeUsar } from '../servicos/permissoes';
@@ -46,7 +46,9 @@ import { TelaPainelCompras } from './TelaPainelCompras';
 import { TelaRelatorios, type DestinoDoRelatorio } from './TelaRelatorios';
 import { TelaResponsaveisCartoes } from './TelaResponsaveisCartoes';
 import { TelaExtratosCartoes } from './TelaExtratosCartoes';
-import { useConfereCartoes } from '../servicos/acessoAosCartoes';
+import { TelaDivergenciasCartoes } from './TelaDivergenciasCartoes';
+import { TelaMaquininhasCartoes } from './TelaMaquininhasCartoes';
+import { useAcessoAosCartoes } from '../servicos/acessoAosCartoes';
 
 const ICONE: Record<IdFerramentaInterna, LucideIcon> = { cotador: ShoppingCart, cartoes: CreditCard };
 const ICONE_DA_PARTE: Record<IdParteDaFerramenta, LucideIcon> = {
@@ -59,7 +61,9 @@ const ICONE_DA_PARTE: Record<IdParteDaFerramenta, LucideIcon> = {
   historico: History,
   fretes: Truck,
   margens: Percent,
+  divergencias: AlertTriangle,
   extratos: FileSpreadsheet,
+  maquininhas: Link2,
   responsaveis: UserCheck,
 };
 
@@ -173,7 +177,9 @@ const FerramentaAberta: React.FC<{
           )}
           {atual.id === 'fretes' && <TelaFretes />}
           {atual.id === 'margens' && <TelaMargens colaboradorAtual={colaboradorAtual} />}
+          {atual.id === 'divergencias' && <TelaDivergenciasCartoes />}
           {atual.id === 'extratos' && <TelaExtratosCartoes />}
+          {atual.id === 'maquininhas' && <TelaMaquininhasCartoes />}
           {atual.id === 'responsaveis' && <TelaResponsaveisCartoes />}
         </ProtecaoDaTela>
       </div>
@@ -191,10 +197,11 @@ const lugarGuardado = (colaboradorId: string, blocos: FerramentaInterna[]): stri
 
 export const TelaFerramentas: React.FC<{ colaboradorAtual: Colaborador }> = ({ colaboradorAtual }) => {
   // A tela só abre para quem está logado: a pergunta já foi feita pelo App, e a resposta é a mesma
-  const confereCartoes = useConfereCartoes(colaboradorAtual.id);
+  const { confere: confereCartoes, todas: confereTodasAsLojas } = useAcessoAosCartoes(colaboradorAtual.id);
   const blocos = useMemo(
-    () => ferramentasDe({ ...colaboradorAtual, confereCartoes }, (chave) => podeUsar(chave, colaboradorAtual)),
-    [colaboradorAtual, confereCartoes]
+    () =>
+      ferramentasDe({ ...colaboradorAtual, confereCartoes, confereTodasAsLojas }, (chave) => podeUsar(chave, colaboradorAtual)),
+    [colaboradorAtual, confereCartoes, confereTodasAsLojas]
   );
   const temCotador = blocos.some((b) => b.id === 'cotador');
   const pendencias = usePendencias(colaboradorAtual, temCotador);
@@ -212,7 +219,7 @@ export const TelaFerramentas: React.FC<{ colaboradorAtual: Colaborador }> = ({ c
   useEffect(() => {
     if (confereCartoes) setLugar(lugarParaAbrir(blocos, lugarGuardado(colaboradorAtual.id, blocos)));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- só quando a resposta chega
-  }, [confereCartoes]);
+  }, [confereCartoes, confereTodasAsLojas]);
 
   /** Troca de lugar e grava: no endereço (computador, com o voltar do navegador) e no aparelho. */
   const irPara = useCallback(

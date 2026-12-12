@@ -206,6 +206,8 @@ const ARQUIVOS_QUE_ESCREVEM = [
   /* Lê a lista de responsáveis da conferência de cartões e o registro dela (cartoes-responsaveis.sql) */
   'src/servicos/conferenciaCartoes.ts',
   'src/servicos/extratosCartao.ts',
+  /* Lê as divergências, o estado do cruzamento e as maquininhas (cartoes-cruzamento.sql; mudar é por função) */
+  'src/servicos/divergenciasCartao.ts',
 ];
 
 /**

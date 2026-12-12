@@ -43,17 +43,25 @@ test('a conferência de cartões: a lista de responsáveis só para Diretoria, T
   expect(vê('RH', 2, (c) => c !== 'conferencia_cartoes').some((b) => b.startsWith('cartoes'))).toBe(false);
 });
 
-test('a conferência de cartões: quem está na lista de responsáveis sobe os extratos, seja de que setor for', () => {
-  const comLista = (setor: string, nivel: number, confereCartoes: boolean, pode: (c: string) => boolean = tudoLigado) =>
-    ferramentasDe({ ...pessoa(setor, nivel), confereCartoes }, pode)
+test('a conferência de cartões: quem está na lista de responsáveis vê as divergências e sobe os extratos, seja de que setor for', () => {
+  const comLista = (
+    setor: string,
+    nivel: number,
+    confereCartoes: boolean,
+    pode: (c: string) => boolean = tudoLigado,
+    confereTodasAsLojas = false
+  ) =>
+    ferramentasDe({ ...pessoa(setor, nivel), confereCartoes, confereTodasAsLojas }, pode)
       .filter((f) => f.id === 'cartoes')
       .map((f) => f.partes.map((p) => p.id).join(', '));
-  // A Caixa da loja não edita a lista, mas confere: vê os extratos, e só eles
-  expect(comLista('Caixas', 1, true)).toEqual(['extratos']);
+  // A Caixa da loja não edita a lista, mas confere: divergências e extratos, e só eles
+  expect(comLista('Caixas', 1, true)).toEqual(['divergencias, extratos']);
   expect(comLista('Caixas', 1, false)).toEqual([]);
-  // O RH edita a lista; extratos, só se também estiver nela
+  // O RH edita a lista; o resto, só se também estiver nela
   expect(comLista('RH', 2, false)).toEqual(['responsaveis']);
-  expect(comLista('RH', 2, true)).toEqual(['extratos, responsaveis']);
+  expect(comLista('RH', 2, true)).toEqual(['divergencias, extratos, responsaveis']);
+  // As maquininhas, só quem confere "Todas as lojas" (o financeiro)
+  expect(comLista('Tesouraria', 1, true, tudoLigado, true)).toEqual(['divergencias, extratos, maquininhas']);
   // O nível não abre nada: o Gerente fora da lista não vê a ferramenta
   expect(comLista('Gerência', 3, false)).toEqual([]);
   // E a porta do catálogo fecha também para quem confere

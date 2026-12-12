@@ -15,37 +15,48 @@ import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import { cartoesPeloSupabase } from './conferenciaCartoes';
 
-const perguntas = new Map<string, Promise<boolean>>();
-const respostas = new Map<string, boolean>();
+/** O que a tela precisa saber: confere alguma loja? Confere "Todas as lojas" (a aba Maquininhas)? */
+export interface AcessoDeQuemConfere {
+  confere: boolean;
+  todas: boolean;
+}
 
-const perguntar = (colaboradorId: string): Promise<boolean> => {
+const NENHUM: AcessoDeQuemConfere = { confere: false, todas: false };
+const perguntas = new Map<string, Promise<AcessoDeQuemConfere>>();
+const respostas = new Map<string, AcessoDeQuemConfere>();
+
+const perguntar = (colaboradorId: string): Promise<AcessoDeQuemConfere> => {
   let p = perguntas.get(colaboradorId);
   if (!p) {
     p = supabase
       ? cartoesPeloSupabase(supabase)
           .meuAcesso()
-          .then((a) => a.lojas.length > 0)
-          .catch(() => false)
-      : Promise.resolve(false);
+          .then((a) => ({ confere: a.lojas.length > 0, todas: a.lojas.length > 0 && a.todas }))
+          .catch(() => NENHUM)
+      : Promise.resolve(NENHUM);
     p.then((r) => respostas.set(colaboradorId, r));
     perguntas.set(colaboradorId, p);
   }
   return p;
 };
 
-/** Esta pessoa confere os cartões de alguma loja? `null`/vazio: ninguém logado. */
-export const useConfereCartoes = (colaboradorId: string | null | undefined): boolean => {
-  const [confere, setConfere] = useState(() => (colaboradorId ? respostas.get(colaboradorId) ?? false : false));
+/** O acesso desta pessoa à conferência de cartões. `null`/vazio: ninguém logado. */
+export const useAcessoAosCartoes = (colaboradorId: string | null | undefined): AcessoDeQuemConfere => {
+  const [acesso, setAcesso] = useState(() => (colaboradorId ? respostas.get(colaboradorId) ?? NENHUM : NENHUM));
   useEffect(() => {
     if (!colaboradorId) {
-      setConfere(false);
+      setAcesso(NENHUM);
       return;
     }
     let vivo = true;
-    perguntar(colaboradorId).then((r) => vivo && setConfere(r));
+    perguntar(colaboradorId).then((r) => vivo && setAcesso(r));
     return () => {
       vivo = false;
     };
   }, [colaboradorId]);
-  return confere;
+  return acesso;
 };
+
+/** Esta pessoa confere os cartões de alguma loja? */
+export const useConfereCartoes = (colaboradorId: string | null | undefined): boolean =>
+  useAcessoAosCartoes(colaboradorId).confere;

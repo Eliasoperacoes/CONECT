@@ -1,0 +1,440 @@
+/**
+ * O CRUZAMENTO NO BANCO (cartoes-cruzamento.sql), no Postgres local com a
+ * RLS valendo: as regras da seção 5 da especificação (pela autorização,
+ * sem ela, "Confirmar par") e cada tipo de divergência da seção 6, que
+ * abre sozinho quando a parcela ou o extrato chega e fecha sozinho quando
+ * a causa some. Dados INVENTADOS — os nomes das maquininhas são os do
+ * cadastro inicial (seção 4.1), que é configuração, não dado de venda.
+ */
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { montarBancoLocal, lerSql, type BancoLocal } from '../../scripts/bancoLocal';
+import { paraExtratoDoBanco, paraLinhaDoBanco, type ExtratoLido, type LinhaDoExtrato } from './extratosCartao';
+import type { LinhaParcelaRsys } from './parcelasDoRsys';
+
+let banco: BancoLocal;
+const UID = {
+  pal: '00000000-0000-0000-0000-0000000000d1',
+  fin: '00000000-0000-0000-0000-0000000000d2',
+  ger: '00000000-0000-0000-0000-0000000000d3',
+};
+type Quem = keyof typeof UID;
+
+const consulta = async <T = Record<string, unknown>>(sql: string): Promise<T[]> => (await banco.db.query<T>(sql)).rows;
+const como = async <T>(quem: Quem, fazer: () => Promise<T>): Promise<T> => {
+  await banco.como(UID[quem]);
+  try {
+    return await fazer();
+  } finally {
+    await banco.como(null);
+  }
+};
+const json = (v: unknown) => `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
+const maisDias = (iso: string, dias: number) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+};
+
+// ─── O RSYS ──────────────────────────────────────────────────────────────
+
+/**
+ * Uma venda inteira do RSYS: `parcelas` parcelas, a primeira vencendo em
+ * `vencimento` e as outras a cada 30 dias. O id da parcela é
+ * empresa-(lançamento × 10 + número), como o NumMovimento do RSYS.
+ */
+const venda = (
+  lancamento: number,
+  o: { parcelas?: number; valor?: number; vencimento: string; primeira?: number } & Partial<LinhaParcelaRsys>
+): LinhaParcelaRsys[] => {
+  const { parcelas = 1, valor = 100, vencimento, primeira = 1, ...resto } = o;
+  return Array.from({ length: parcelas - primeira + 1 }, (_, k) => {
+    const n = primeira + k;
+    return {
+      id: `1-${lancamento * 10 + n}`,
+      loja: 'Pirassununga',
+      empresa: 1,
+      departamento: '01',
+      maquininha_rsys: '793499785 PAG B PAVA',
+      forma_pagamento: 'PAGBANK VISA CREDITO',
+      bandeira: 'Visa',
+      tipo: 'credito',
+      autorizacao: null,
+      data_venda: '2026-11-10',
+      lancado_em: '2026-11-10T10:00:00',
+      valor_venda: valor * parcelas,
+      parcelas,
+      parcela: n,
+      valor_parcela: valor,
+      vencimento: maisDias(vencimento, 30 * k),
+      taxa: 0,
+      lancamento_caixa: lancamento,
+      duplicata: `${lancamento}/1`,
+      nf: lancamento,
+      serie: '3',
+      pedido: lancamento + 5000,
+      usuario_rsys: 21,
+      aviso_rsys: null,
+      ...resto,
+    };
+  });
+};
+
+/** O que a função de servidor faz: grava com a chave de serviço. */
+const receber = async (parcelas: LinhaParcelaRsys[], removidas: string[] = []) => {
+  await banco.db.exec('reset role; set role service_role;');
+  try {
+    await consulta(
+      `select * from public.cartoes_receber_parcelas(${json(parcelas)}, array[${removidas.map((id) => `'${id}'`).join(',')}]::text[])`
+    );
+  } finally {
+    await banco.db.exec('reset role;');
+  }
+};
+
+// ─── Os extratos ─────────────────────────────────────────────────────────
+
+const PAGSEGURO = 'PAGSEGURO 793499785';
+const linha = (mudar: Partial<LinhaDoExtrato>): LinhaDoExtrato => ({
+  dataVenda: '2026-11-10',
+  dataPagamento: null,
+  estabelecimento: PAGSEGURO,
+  terminal: null,
+  bandeira: 'VISA',
+  tipo: 'credito',
+  nsu: null,
+  autorizacao: null,
+  parcela: 1,
+  parcelas: 1,
+  valorBruto: null,
+  taxa: null,
+  valorLiquido: null,
+  evento: null,
+  ...mudar,
+});
+const extrato = (linhas: LinhaDoExtrato[], mudar: Partial<ExtratoLido> = {}): ExtratoLido => ({
+  formato: 'concil',
+  cobre: 'pagamentos',
+  porVenda: false,
+  adquirente: 'PAGSEGURO',
+  inicio: '2026-12-01',
+  fim: '2026-12-31',
+  estabelecimentos: [...new Set(linhas.map((l) => l.estabelecimento))].sort(),
+  linhas,
+  ...mudar,
+});
+const gravar = (quem: Quem, loja: string, e: ExtratoLido) =>
+  como(quem, () =>
+    consulta(`select * from public.cartoes_gravar_extrato(${json(paraExtratoDoBanco(loja, 'teste.xlsx', e))}, ${json(e.linhas.map(paraLinhaDoBanco))})`)
+  );
+
+// ─── O que ficou apontado ────────────────────────────────────────────────
+
+interface Divergencia {
+  id: string;
+  loja: string;
+  tipo: string;
+  chave: string;
+  maquininha: string | null;
+  rsys: Record<string, unknown>[];
+  extrato: Record<string, unknown>[];
+  candidatos: Record<string, unknown>[];
+  fechada_como: string | null;
+}
+const divergencias = (onde = 'fechada_em is null') =>
+  consulta<Divergencia>(
+    `select id::text, loja, tipo, chave, maquininha, rsys, extrato, candidatos, fechada_como
+       from public.cartoes_divergencias where ${onde} order by tipo, chave`
+  );
+/** As abertas, em "tipo · lançamentos do RSYS · valores do extrato" — fácil de ler no erro. */
+const resumo = async () =>
+  (await divergencias()).map((d) =>
+    [
+      d.tipo,
+      [...new Set(d.rsys.map((p) => p.lancamento_caixa))].join('+') || '-',
+      d.extrato.map((l) => `${l.parcela}/${l.parcelas}=${l.valor_bruto ?? l.valor_liquido}`).join(' ') || '-',
+    ].join(' · ')
+  );
+const pares = () =>
+  consulta<{ valor: string; parcela_id: string; como: string }>(
+    `select coalesce(l.valor_bruto, l.valor_liquido)::text as valor, p.parcela_id, p.como
+       from public.cartoes_pares p join public.cartoes_extrato_linhas l using (extrato_id, ordem)
+      order by p.parcela_id`
+  );
+
+beforeAll(async () => {
+  banco = await montarBancoLocal();
+  await banco.db.exec(`
+    alter default privileges in schema public grant all on tables to authenticated;
+    alter default privileges in schema public grant execute on functions to authenticated;
+    grant usage on schema public to service_role;
+  `);
+  for (const f of ['cartoes-responsaveis.sql', 'cartoes-parcelas.sql', 'cartoes-extratos.sql', 'cartoes-cruzamento.sql']) {
+    await banco.db.exec(lerSql(f));
+  }
+  await banco.db.exec(`
+    alter table auth.users disable trigger all;
+    insert into auth.users (id) values ${Object.values(UID).map((u) => `('${u}')`).join(', ')};
+    insert into public.colaboradores (id, auth_user_id, nome, login, setor, loja, nivel, ativo) values
+      ('pal', '${UID.pal}', 'Paula Palmeiras',  'pal', 'Caixas',     'Palmeiras',    1, true),
+      ('fin', '${UID.fin}', 'Fabio Financeiro', 'fin', 'Tesouraria', 'Pirassununga', 1, true),
+      ('ger', '${UID.ger}', 'Gil Gerente',      'ger', 'Gerência',   'Palmeiras',    3, true);
+    insert into public.cartoes_responsaveis (colaborador_id, loja) values ('pal', 'Palmeiras'), ('fin', 'Todas as lojas');
+  `);
+
+  // O RSYS de Pirassununga
+  await receber([
+    // 1001: casa pela autorização sem os zeros à esquerda (0044476 = 44476)
+    ...venda(1001, { parcelas: 3, valor: 100, vencimento: '2026-12-05', autorizacao: '44476' }),
+    // 1002: a mesma venda, valor diferente no extrato
+    ...venda(1002, { parcelas: 2, valor: 80, vencimento: '2026-12-12', autorizacao: '555001' }),
+    // 1003: lançada na Cielo, passada no PagSeguro
+    ...venda(1003, { valor: 143, vencimento: '2026-12-15', autorizacao: 'ETQ001', maquininha_rsys: 'CIELO 1006601942' }),
+    // 1004: 6x no RSYS, 8 parcelas no extrato
+    ...venda(1004, { parcelas: 6, valor: 105, vencimento: '2026-08-20', autorizacao: '555003', data_venda: '2026-07-20' }),
+    // 1005: sem autorização; a venda 9 dias longe, o vencimento a 1 dia do pagamento
+    ...venda(1005, { valor: 250, vencimento: '2026-12-18', data_venda: '2026-11-20' }),
+    // 1006 e 1007: iguais — o extrato não diz qual das duas
+    ...venda(1006, { valor: 60, vencimento: '2026-12-22', data_venda: '2026-11-25' }),
+    ...venda(1007, { valor: 60, vencimento: '2026-12-23', data_venda: '2026-11-25' }),
+    // 1008: vence no meio do período do extrato e não está nele
+    ...venda(1008, { valor: 70, vencimento: '2026-12-14', autorizacao: '555009' }),
+    // 1009: vence perto do fim do período — pode ser paga depois dele
+    ...venda(1009, { valor: 90, vencimento: '2026-12-29', autorizacao: '555010' }),
+    // 1010: aviso do próprio RSYS, em duas parcelas
+    ...venda(1010, { parcelas: 2, valor: 50, vencimento: '2027-01-05', maquininha_rsys: 'CIELO 1006601942', aviso_rsys: 'Sem departamento' }),
+    // 1011: Credmoura, a venda inteira numa linha
+    ...venda(1011, { parcelas: 4, valor: 100, vencimento: '2027-01-03', autorizacao: 'CM0001', maquininha_rsys: 'PROPIG', data_venda: '2026-12-03' }),
+    // 1012: Pronto, que só traz o líquido, e a autorização pelos últimos 6 (910670288 → 670288); no RSYS com dois espaços no nome
+    ...venda(1012, { parcelas: 3, valor: 100, vencimento: '2026-12-10', autorizacao: '670288', maquininha_rsys: '8  PRONTO PAVAN' }),
+  ]);
+
+  // Os extratos
+  await gravar(
+    'fin',
+    'Pirassununga',
+    extrato([
+      linha({ autorizacao: '0044476', parcela: 1, parcelas: 3, valorBruto: 100, dataPagamento: '2026-12-05' }),
+      linha({ autorizacao: '555001', parcela: 1, parcelas: 2, valorBruto: 85, dataPagamento: '2026-12-12' }),
+      linha({ autorizacao: 'ETQ001', valorBruto: 143, dataPagamento: '2026-12-15' }),
+      linha({ autorizacao: '555003', dataVenda: '2026-07-20', parcela: 5, parcelas: 8, valorBruto: 78.75, dataPagamento: '2026-12-20' }),
+      linha({ autorizacao: '555003', dataVenda: '2026-07-20', parcela: 6, parcelas: 8, valorBruto: 78.75, dataPagamento: '2027-01-19' }),
+      linha({ dataVenda: '2026-11-29', valorBruto: 250, dataPagamento: '2026-12-19' }),
+      linha({ dataVenda: '2026-11-25', valorBruto: 60, dataPagamento: '2026-12-22' }),
+      linha({ dataVenda: '2026-12-04', valorBruto: 400, dataPagamento: '2026-12-05' }),
+    ])
+  );
+  await gravar(
+    'fin',
+    'Pirassununga',
+    extrato(
+      [linha({ estabelecimento: 'CREDMOURA 44006113', autorizacao: 'CM0001', dataVenda: '2026-12-03', parcela: null, parcelas: 4, valorBruto: 400 })],
+      { formato: 'credmoura', cobre: 'vendas', porVenda: true, adquirente: 'CREDMOURA' }
+    )
+  );
+  await gravar(
+    'fin',
+    'Pirassununga',
+    extrato(
+      [linha({ estabelecimento: 'PRONTO 8 - MALACHIAS E PAVA', autorizacao: '910670288', parcela: 2, parcelas: 3, valorLiquido: 97.5, dataPagamento: '2027-01-09' })],
+      { formato: 'pronto', cobre: 'a_receber', adquirente: 'PRONTO', inicio: '2027-01-09', fim: '2027-01-09' }
+    )
+  );
+}, 120_000);
+
+describe('o cruzamento, ao chegar o extrato', () => {
+  test('aponta exatamente estas divergências', async () => {
+    expect(await resumo()).toEqual([
+      'aviso_rsys · 1010 · -',
+      'confirmar_par · - · 1/1=60',
+      'maquininha_trocada · 1003 · 1/1=143',
+      'parcelas_diferentes · 1004 · 5/8=78.75 6/8=78.75',
+      'so_extrato · - · 1/1=400',
+      'so_rsys · 1008 · -',
+      'valor_diferente · 1002 · 1/2=85',
+    ]);
+  });
+
+  test('casa pela autorização sem os zeros à esquerda, e sem ela pelo vencimento (a venda a 9 dias)', async () => {
+    expect(await pares()).toEqual([
+      { valor: '100.00', parcela_id: '1-10011', como: 'autorizacao' },
+      { valor: '250.00', parcela_id: '1-10051', como: 'valor' },
+      { valor: '400.00', parcela_id: '1-10111', como: 'autorizacao' },
+      { valor: '400.00', parcela_id: '1-10112', como: 'autorizacao' },
+      { valor: '400.00', parcela_id: '1-10113', como: 'autorizacao' },
+      { valor: '400.00', parcela_id: '1-10114', como: 'autorizacao' },
+      { valor: '97.50', parcela_id: '1-10122', como: 'autorizacao' },
+    ]);
+  });
+
+  test('parcelas diferentes: uma divergência para a venda, as duas linhas e os números de registro do RSYS', async () => {
+    const [d] = await divergencias(`tipo = 'parcelas_diferentes'`);
+    expect(d.extrato).toHaveLength(2);
+    expect(d.rsys).toHaveLength(6);
+    expect(d.rsys[0]).toMatchObject({ lancamento_caixa: 1004, duplicata: '1004/1', nf: 1004, serie: '3', pedido: 6004, usuario_rsys: 21 });
+    expect(d.maquininha).toBe('PagSeguro 793499785');
+  });
+
+  test('"Confirmar par" lista as duas vendas possíveis, e nenhuma delas vira "só no RSYS"', async () => {
+    const [d] = await divergencias(`tipo = 'confirmar_par'`);
+    expect(d.candidatos.map((p) => p.lancamento_caixa)).toEqual([1006, 1007]);
+  });
+
+  test('cruzar de novo não duplica nem reabre nada', async () => {
+    const antes = await divergencias(`true`);
+    await consulta(`select public.cartoes_cruzar('Pirassununga')`);
+    expect(await divergencias(`true`)).toEqual(antes);
+  });
+
+  test('a mesma linha em dois extratos que se cruzam conta uma vez — não disputa a parcela consigo mesma', async () => {
+    const antes = { resumo: await resumo(), pares: await pares() };
+    await gravar(
+      'fin',
+      'Pirassununga',
+      extrato(
+        [
+          linha({ autorizacao: '0044476', parcela: 1, parcelas: 3, valorBruto: 100, dataPagamento: '2026-12-05' }),
+          linha({ dataVenda: '2026-12-04', valorBruto: 400, dataPagamento: '2026-12-05' }),
+        ],
+        { inicio: '2026-12-03', fim: '2027-01-02' }
+      )
+    );
+    expect(await consulta(`select count(*)::int as n from public.cartoes_extratos`)).toEqual([{ n: 4 }]);
+    expect({ resumo: await resumo(), pares: await pares() }).toEqual(antes);
+  });
+});
+
+describe('fechar', () => {
+  test('fecha sozinha: a loja corrige o valor no RSYS e a parcela chega atualizada', async () => {
+    await receber(venda(1002, { parcelas: 2, valor: 85, vencimento: '2026-12-12', autorizacao: '555001' }));
+    const [d] = await divergencias(`tipo = 'valor_diferente'`);
+    expect(d.fechada_como).toBe('corrigida');
+    expect((await pares()).some((p) => p.parcela_id === '1-10021')).toBe(true);
+  });
+
+  test('confirmar o par fecha a divergência; a venda que sobrou passa a ser "só no RSYS"', async () => {
+    const [d] = await divergencias(`tipo = 'confirmar_par'`);
+    await como('fin', () => consulta(`select public.cartoes_confirmar_par(${d.id}, '1-10061')`));
+    expect((await divergencias(`id = ${d.id}`))[0].fechada_como).toBe('par_confirmado');
+    expect((await pares()).find((p) => p.parcela_id === '1-10061')?.como).toBe('confirmado');
+    expect(await resumo()).toContain('so_rsys · 1007 · -');
+    expect((await resumo()).some((r) => r.startsWith('confirmar_par'))).toBe(false);
+  });
+
+  test('só um dos candidatos pode ser escolhido', async () => {
+    await receber(venda(1013, { valor: 61, vencimento: '2026-12-22', data_venda: '2026-11-25' }));
+    await receber(venda(1014, { valor: 61, vencimento: '2026-12-23', data_venda: '2026-11-25' }));
+    await gravar('fin', 'Pirassununga', extrato([linha({ dataVenda: '2026-11-25', valorBruto: 61, dataPagamento: '2026-12-22' })], { inicio: '2026-12-22', fim: '2026-12-22' }));
+    const [d] = await divergencias(`tipo = 'confirmar_par' and fechada_em is null`);
+    await expect(como('fin', () => consulta(`select public.cartoes_confirmar_par(${d.id}, '1-10051')`))).rejects.toThrow(/não é um dos candidatos/);
+  });
+
+  test('à mão, só com o motivo — e o cruzamento seguinte não reabre', async () => {
+    const [d] = await divergencias(`tipo = 'so_extrato'`);
+    await expect(como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, '  ')`))).rejects.toThrow(/motivo/);
+    await como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, 'Estorno do extrato, venda cancelada')`));
+    await consulta(`select public.cartoes_cruzar('Pirassununga')`);
+    expect((await resumo()).some((r) => r.startsWith('so_extrato'))).toBe(false);
+    const [fechada] = await divergencias(`id = ${d.id}`);
+    expect(fechada.fechada_como).toBe('a_mao');
+    expect(await consulta(`select fechada_por, fechada_por_nome, justificativa from public.cartoes_divergencias where id = ${d.id}`)).toEqual([
+      { fechada_por: 'fin', fechada_por_nome: 'Fabio Financeiro', justificativa: 'Estorno do extrato, venda cancelada' },
+    ]);
+  });
+
+  test('quem não confere a loja não fecha nem confirma', async () => {
+    const [d] = await divergencias(`tipo = 'so_rsys'`);
+    await expect(como('pal', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, 'Não é da minha loja')`))).rejects.toThrow(/não confere/);
+    await expect(como('ger', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, 'Não é da minha loja')`))).rejects.toThrow(/não confere/);
+  });
+});
+
+describe('quem vê', () => {
+  test('cada um lê só as divergências das lojas que confere', async () => {
+    await receber(venda(2001, { loja: 'Palmeiras', empresa: 15, maquininha_rsys: 'CIELO X', vencimento: '2026-12-10', aviso_rsys: 'Sem departamento' }));
+    const lojas = (quem: Quem) => como(quem, () => consulta<{ loja: string }>(`select distinct loja from public.cartoes_divergencias order by 1`));
+    expect(await lojas('pal')).toEqual([{ loja: 'Palmeiras' }]);
+    expect(await lojas('fin')).toEqual([{ loja: 'Palmeiras' }, { loja: 'Pirassununga' }]);
+    expect(await lojas('ger')).toEqual([]);
+  });
+
+  test('ninguém grava direto nas tabelas do cruzamento', async () => {
+    await como('fin', async () => {
+      await expect(consulta(`update public.cartoes_divergencias set fechada_em = now(), fechada_como = 'a_mao'`)).resolves.toEqual([]);
+      await consulta(`delete from public.cartoes_pares`);
+      await expect(consulta(`insert into public.cartoes_maquininhas (loja, nome) values ('Palmeiras', 'X')`)).rejects.toThrow(/row-level security/);
+    });
+    expect((await divergencias()).length).toBeGreaterThan(0);
+    expect((await pares()).length).toBeGreaterThan(0);
+  });
+
+  test('o cruzamento não é chamado de fora', async () => {
+    await expect(como('fin', () => consulta(`select public.cartoes_cruzar('Pirassununga')`))).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('as maquininhas', () => {
+  test('o cadastro inicial é o da seção 4.1', async () => {
+    expect(await consulta(`select loja, nome from public.cartoes_maquininhas order by loja, nome`)).toEqual([
+      { loja: 'Palmeiras', nome: 'PagSeguro 796358055' },
+      { loja: 'Pirassununga', nome: 'Credmoura' },
+      { loja: 'Pirassununga', nome: 'PagSeguro 793499785' },
+      { loja: 'Pirassununga', nome: 'Pronto 8' },
+    ]);
+  });
+
+  test('"Todas as lojas" é a mesma pergunta em cartoes_confiro_todas e em cartoes_meu_acesso', async () => {
+    for (const quem of ['pal', 'fin', 'ger'] as Quem[]) {
+      const [r] = await como(quem, () =>
+        consulta<{ a: boolean; b: boolean }>(`select public.cartoes_confiro_todas() as a, (select todas from public.cartoes_meu_acesso()) as b`)
+      );
+      expect(r.a).toBe(r.b);
+    }
+  });
+
+  test('só quem confere todas as lojas mantém; o nome repetido na loja é recusado', async () => {
+    const salvar = (quem: Quem, nome: string, extrato: string[], rsys: string[]) =>
+      como(quem, () => consulta(`select public.cartoes_salvar_maquininha(null, 'Pirassununga', '${nome}', array[${extrato.map((n) => `'${n}'`)}]::text[], array[${rsys.map((n) => `'${n}'`)}]::text[])`));
+    await expect(salvar('pal', 'Cielo', ['CIELO 1'], ['CIELO 1006601942'])).rejects.toThrow(/todas as lojas/);
+    await expect(salvar('fin', 'Outra', ['pagseguro  793499785'], ['X'])).rejects.toThrow(/PagSeguro 793499785/);
+  });
+
+  test('o nome que falta aparece na lista; cadastrado, a linha entra no cruzamento', async () => {
+    await gravar('fin', 'Pirassununga', extrato([linha({ estabelecimento: 'PAGSEGURO 111', dataVenda: '2026-12-08', valorBruto: 33, dataPagamento: '2026-12-09' })], { inicio: '2026-12-09', fim: '2026-12-09' }));
+    expect((await resumo()).some((r) => r.includes('33.00'))).toBe(false);
+    const faltam = await como('fin', () => consulta<{ lado: string; nome: string }>(`select lado, nome from public.cartoes_nomes_sem_maquininha() where loja = 'Pirassununga'`));
+    expect(faltam).toContainEqual({ lado: 'extrato', nome: 'PAGSEGURO 111' });
+    expect(await como('pal', () => consulta(`select * from public.cartoes_nomes_sem_maquininha()`))).toEqual([]);
+
+    const [m] = await consulta<{ id: string }>(`select id::text from public.cartoes_maquininhas where nome = 'PagSeguro 793499785'`);
+    await como('fin', () =>
+      consulta(`select public.cartoes_salvar_maquininha(${m.id}, 'Pirassununga', 'PagSeguro 793499785',
+                  array['PAGSEGURO 793499785', 'PAGSEGURO 111'], array['793499785 PAG B PAVA', 'PAGBANK'])`)
+    );
+    expect(await resumo()).toContain('so_extrato · - · 1/1=33');
+  });
+});
+
+test('duas linhas com a mesma autorização disputando uma parcela: não escolhe — as duas vão para "Confirmar par"', async () => {
+  await receber(venda(1015, { valor: 20, vencimento: '2026-12-16', autorizacao: '555011' }));
+  await gravar(
+    'fin',
+    'Pirassununga',
+    extrato(
+      [
+        linha({ autorizacao: '555011', nsu: '1', valorBruto: 20, dataPagamento: '2026-12-16' }),
+        linha({ autorizacao: '555011', nsu: '2', valorBruto: 20, dataPagamento: '2026-12-16' }),
+      ],
+      { inicio: '2026-12-16', fim: '2026-12-16' }
+    )
+  );
+  expect((await resumo()).filter((r) => r.endsWith('=20'))).toEqual(['confirmar_par · - · 1/1=20', 'confirmar_par · - · 1/1=20']);
+  expect((await pares()).some((p) => p.parcela_id === '1-10151')).toBe(false);
+});
+
+test('um erro no cruzamento não derruba o recebimento: fica anotado', async () => {
+  await banco.db.exec(`create or replace function public.cartoes_cruzar(p_loja text) returns void language plpgsql as $$
+    begin raise exception 'quebrado de propósito'; end $$`);
+  await receber(venda(3001, { valor: 10, vencimento: '2026-12-10' }));
+  expect(await consulta(`select count(*)::int as n from public.cartoes_parcelas where lancamento_caixa = 3001`)).toEqual([{ n: 1 }]);
+  expect(await consulta(`select erro from public.cartoes_cruzamentos where loja = 'Pirassununga'`)).toEqual([{ erro: 'quebrado de propósito' }]);
+});
