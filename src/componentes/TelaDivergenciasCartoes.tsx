@@ -15,6 +15,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Cred
 import { supabase } from '../servicos/supabase';
 import {
   divergenciasPeloSupabase,
+  maquininhasPeloSupabase,
   combinaComBusca,
   contarPorTipo,
   comoFechou,
@@ -31,6 +32,7 @@ import {
   type Divergencia,
   type LadoNoResumo,
   type LinhaNaDivergencia,
+  type NomeSemMaquininha,
   type ParcelaNaDivergencia,
   type ServicoDeDivergencias,
   type TipoDeDivergencia,
@@ -401,6 +403,8 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   const [abertas, setAbertas] = useState<Divergencia[]>([]);
   const [fechadas, setFechadas] = useState<Divergencia[] | null>(null);
   const [cruzamentos, setCruzamentos] = useState<Cruzamento[]>([]);
+  // Linhas de extrato que não entram no cruzamento: a maquininha não está cadastrada na loja
+  const [foraDaConferencia, setForaDaConferencia] = useState<NomeSemMaquininha[]>([]);
   const [tipo, setTipo] = useState<TipoDeDivergencia | ''>('');
   const [loja, setLoja] = useState('');
   const [maquininha, setMaquininha] = useState('');
@@ -421,12 +425,18 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
       setAbertas(a);
       setCruzamentos(c);
       setFechadas(null);
+      // Só quem confere todas as lojas recebe a lista (e é quem cadastra); para os demais vem vazia
+      if (supabase && !deFora) {
+        maquininhasPeloSupabase(supabase)
+          .nomesSemMaquininha()
+          .then((ns) => setForaDaConferencia(ns.filter((n) => n.lado === 'extrato')), () => setForaDaConferencia([]));
+      }
     } catch (e) {
       setErro(`As divergências não carregaram: ${(e as Error).message}`);
     } finally {
       setCarregando(false);
     }
-  }, [servico]);
+  }, [servico, deFora]);
 
   useEffect(() => void carregar(), [carregar]);
 
@@ -531,6 +541,20 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
           desatualizadas — avise o TI.
         </p>
       ))}
+
+      {foraDaConferencia.length > 0 && (
+        <div className="flex items-start gap-2 rounded-xl border border-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_10%,transparent)] p-3 text-xs text-[var(--c-texto)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--c-atencao)]" />
+          <span>
+            <b>
+              {foraDaConferencia.reduce((t, n) => t + n.quantas, 0)} linhas de extrato estão fora da conferência
+            </b>
+            : a maquininha não está cadastrada na loja em que o extrato foi subido —{' '}
+            {foraDaConferencia.map((n) => `${n.nome} em ${n.loja} (${n.quantas})`).join(' · ')}. Cadastre na aba Maquininhas, ou
+            apague o extrato e suba de novo na loja certa.
+          </span>
+        </div>
+      )}
 
       {/* A barra: situação, busca, loja, maquininha; embaixo, os tipos com a contagem */}
       <div className="flex flex-col gap-2.5">

@@ -8,6 +8,8 @@ import { lerSql } from '../../scripts/bancoLocal';
 import {
   combinaComBusca,
   comoFechou,
+  conferirMaquininhasDoExtrato,
+  nomeDeComparar,
   contarPorTipo,
   maquininhasDaLista,
   resumoDaDivergencia,
@@ -126,6 +128,31 @@ describe('a linha da tabela', () => {
       'Credmoura',
       'Pronto 8',
     ]);
+  });
+});
+
+describe('a maquininha do extrato, antes de gravar', () => {
+  const cadastro = [
+    { loja: 'Palmeiras', nome: 'PagSeguro 796358055', noExtrato: ['PAGSEGURO 796358055'] },
+    { loja: 'Pirassununga', nome: 'PagSeguro 793499785', noExtrato: ['PAGSEGURO  793499785'] },
+  ];
+
+  test('o extrato de Palmeiras subido em Pirassununga: avisa de quem ela é', () => {
+    expect(conferirMaquininhasDoExtrato('Pirassununga', ['PAGSEGURO 796358055'], cadastro)).toEqual([
+      { estabelecimento: 'PAGSEGURO 796358055', situacao: 'outra_loja', maquininha: 'PagSeguro 796358055', lojas: ['Palmeiras'] },
+    ]);
+  });
+
+  test('a da loja entra, mesmo com espaço e maiúscula diferentes; a sem cadastro é dita', () => {
+    expect(conferirMaquininhasDoExtrato('Pirassununga', ['pagseguro 793499785 ', 'STONE 1'], cadastro)).toEqual([
+      { estabelecimento: 'pagseguro 793499785 ', situacao: 'desta_loja', maquininha: 'PagSeguro 793499785', lojas: [] },
+      { estabelecimento: 'STONE 1', situacao: 'sem_cadastro', maquininha: null, lojas: [] },
+    ]);
+  });
+
+  test('o nome de comparar é o mesmo de cartoes_nome() no banco', () => {
+    expect(nomeDeComparar('  Pronto  8 -\tMalachias ')).toBe('PRONTO 8 - MALACHIAS');
+    expect(lerSql('cartoes-cruzamento.sql')).toContain(`upper(btrim(regexp_replace(coalesce(p, ''), '\\s+', ' ', 'g')))`);
   });
 });
 

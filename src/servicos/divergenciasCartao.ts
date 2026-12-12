@@ -349,6 +349,41 @@ export const nomesDoTexto = (texto: string): string[] => [
   ),
 ];
 
+/** O nome no formato de comparar — o mesmo de `cartoes_nome()` no banco: espaços juntos, maiúsculas. */
+export const nomeDeComparar = (nome: string): string => nome.replace(/\s+/g, ' ').trim().toUpperCase();
+
+/** De quem é cada maquininha que o extrato traz, para a loja escolhida ao subir. */
+export interface MaquininhaDoExtrato {
+  estabelecimento: string;
+  /** desta_loja: entra no cruzamento · outra_loja: cadastrada só em outra loja · sem_cadastro: em nenhuma que a pessoa vê */
+  situacao: 'desta_loja' | 'outra_loja' | 'sem_cadastro';
+  /** O nome cadastrado ("PagSeguro 796358055") */
+  maquininha: string | null;
+  /** Onde ela está cadastrada, quando não é nesta loja */
+  lojas: string[];
+}
+
+/**
+ * Antes de gravar: a linha do extrato só entra no cruzamento se a maquininha
+ * dela estiver cadastrada NA LOJA escolhida. Sem isto, o extrato de Palmeiras
+ * subido em Pirassununga grava 50 linhas que nada conferem — calado (12/12/2026).
+ */
+export const conferirMaquininhasDoExtrato = (
+  loja: string,
+  estabelecimentos: string[],
+  maquininhas: Pick<Maquininha, 'loja' | 'nome' | 'noExtrato'>[]
+): MaquininhaDoExtrato[] =>
+  estabelecimentos.map((estabelecimento) => {
+    const nome = nomeDeComparar(estabelecimento);
+    const donas = maquininhas.filter((m) => m.noExtrato.some((n) => nomeDeComparar(n) === nome));
+    const daLoja = donas.find((m) => m.loja === loja);
+    if (daLoja) return { estabelecimento, situacao: 'desta_loja', maquininha: daLoja.nome, lojas: [] };
+    if (donas.length) {
+      return { estabelecimento, situacao: 'outra_loja', maquininha: donas[0].nome, lojas: [...new Set(donas.map((m) => m.loja))].sort() };
+    }
+    return { estabelecimento, situacao: 'sem_cadastro', maquininha: null, lojas: [] };
+  });
+
 export const maquininhasPeloSupabase = (supabase: SupabaseClient) => ({
   async listar(): Promise<Maquininha[]> {
     const { data, error } = await supabase

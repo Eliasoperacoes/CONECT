@@ -21,6 +21,12 @@ import {
   type ExtratoEnviado,
   type ExtratoLido,
 } from '../servicos/extratosCartao';
+import {
+  conferirMaquininhasDoExtrato,
+  maquininhasPeloSupabase,
+  type Maquininha,
+  type MaquininhaDoExtrato,
+} from '../servicos/divergenciasCartao';
 import { CartaoLista, CartaoNumero, EstadoVazio, classeDoBotao } from './PadraoWeb';
 
 const quando = (iso: string) =>
@@ -69,11 +75,21 @@ const Previa: React.FC<{
   extrato: ExtratoLido;
   loja: string;
   substitui: ExtratoEnviado[];
+  maquininhas: MaquininhaDoExtrato[];
+  /** As lojas que a pessoa confere: o aviso de "outra loja" oferece trocar para ela */
+  lojasQueConfiro: string[];
   gravando: boolean;
   aoGravar: () => void;
+  aoTrocarLoja: (loja: string) => void;
   aoCancelar: () => void;
-}> = ({ arquivo, extrato, loja, substitui, gravando, aoGravar, aoCancelar }) => {
+}> = ({ arquivo, extrato, loja, substitui, maquininhas, lojasQueConfiro, gravando, aoGravar, aoTrocarLoja, aoCancelar }) => {
   const mostradas = extrato.linhas.slice(0, 8);
+  const deOutraLoja = maquininhas.filter((m) => m.situacao === 'outra_loja');
+  const semCadastro = maquininhas.filter((m) => m.situacao === 'sem_cadastro');
+  const nadaConfere = maquininhas.length > 0 && maquininhas.every((m) => m.situacao !== 'desta_loja');
+  // A loja certa, quando o arquivo inteiro é de uma só e a pessoa confere ela
+  const lojaCerta =
+    nadaConfere && semCadastro.length === 0 && new Set(deOutraLoja.flatMap((m) => m.lojas)).size === 1 ? deOutraLoja[0].lojas[0] : null;
   const bruto = somaDe(extrato.linhas, 'valorBruto');
   const liquido = somaDe(extrato.linhas, 'valorLiquido');
   return (
@@ -94,6 +110,41 @@ const Previa: React.FC<{
           <span>
             <b>Substitui {substitui.length === 1 ? 'o extrato já enviado' : `${substitui.length} extratos já enviados`}</b> desta
             maquininha: {substitui.map((s) => `${periodo(s)} (${s.linhas} linhas${s.enviadoPorNome ? `, ${s.enviadoPorNome}` : ''})`).join('; ')}.
+          </span>
+        </p>
+      )}
+
+      {deOutraLoja.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_10%,transparent)] p-3 text-xs text-[var(--c-texto)]">
+          <p className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--c-erro)]" />
+            <span>
+              {deOutraLoja.map((m) => (
+                <span key={m.estabelecimento} className="block">
+                  <b>{m.maquininha}</b> é de <b>{m.lojas.join(' e ')}</b>, não de {loja}.
+                </span>
+              ))}
+              <span className="mt-1 block text-[var(--c-texto-2)]">
+                Gravado em {loja}, {nadaConfere ? 'este extrato não confere nada' : 'as linhas dela não conferem nada'}: o cruzamento só
+                junta a maquininha com o RSYS da loja em que ela está cadastrada.
+              </span>
+            </span>
+          </p>
+          {lojaCerta && lojasQueConfiro.includes(lojaCerta) && (
+            <button type="button" onClick={() => aoTrocarLoja(lojaCerta)} className={`${classeDoBotao.principal} self-end`}>
+              Trocar para {lojaCerta}
+            </button>
+          )}
+        </div>
+      )}
+
+      {semCadastro.length > 0 && (
+        <p className="flex items-start gap-2 rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-atencao)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            <b>{semCadastro.map((m) => m.estabelecimento).join(', ')}</b>{' '}
+            {semCadastro.length === 1 ? 'não está cadastrada' : 'não estão cadastradas'} como maquininha de {loja}. As linhas ficam
+            gravadas, mas só entram na conferência depois do cadastro na aba Maquininhas — quem confere todas as lojas cadastra.
           </span>
         </p>
       )}
@@ -163,19 +214,30 @@ const Previa: React.FC<{
         <button type="button" onClick={aoCancelar} disabled={gravando} className={classeDoBotao.secundario}>
           Cancelar
         </button>
-        <button type="button" onClick={aoGravar} disabled={gravando} className={classeDoBotao.principal}>
-          {gravando ? 'Gravando…' : `Gravar ${extrato.linhas.length} ${extrato.porVenda ? 'vendas' : 'parcelas'} em ${loja}`}
+        <button
+          type="button"
+          onClick={aoGravar}
+          disabled={gravando}
+          className={deOutraLoja.length || nadaConfere ? classeDoBotao.secundario : classeDoBotao.principal}
+        >
+          {gravando
+            ? 'Gravando…'
+            : `Gravar ${deOutraLoja.length || nadaConfere ? 'mesmo assim ' : ''}${extrato.linhas.length} ${extrato.porVenda ? 'vendas' : 'parcelas'} em ${loja}`}
         </button>
       </div>
     </div>
   );
 };
 
-export const TelaExtratosCartoes: React.FC = () => {
-  const servicos = useMemo(
-    () => (supabase ? { acesso: cartoesPeloSupabase(supabase), extratos: extratosPeloSupabase(supabase) } : null),
-    []
-  );
+const servicosDoSupabase = (s: NonNullable<typeof supabase>) => ({
+  acesso: cartoesPeloSupabase(s),
+  extratos: extratosPeloSupabase(s),
+  maquininhas: maquininhasPeloSupabase(s),
+});
+
+/** `servicos` só para ver a tela com dados inventados; no app, os do Supabase. */
+export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servicosDoSupabase> }> = ({ servicos: deFora }) => {
+  const servicos = useMemo(() => deFora ?? (supabase ? servicosDoSupabase(supabase) : null), [deFora]);
   const entrada = useRef<HTMLInputElement>(null);
   const [lojas, setLojas] = useState<string[]>([]);
   const [loja, setLoja] = useState('');
@@ -185,6 +247,8 @@ export const TelaExtratosCartoes: React.FC = () => {
   const [erro, setErro] = useState('');
   const [feito, setFeito] = useState('');
   const [carregou, setCarregou] = useState(false);
+  // As maquininhas das lojas que a pessoa confere (a RLS filtra): a prévia diz de quem é a do arquivo
+  const [maquininhas, setMaquininhas] = useState<Maquininha[]>([]);
 
   const carregar = useCallback(async () => {
     if (!servicos) return;
@@ -193,6 +257,8 @@ export const TelaExtratosCartoes: React.FC = () => {
       setLojas(acesso.lojas);
       setLoja((atual) => (acesso.lojas.includes(atual as never) ? atual : acesso.lojas.length === 1 ? acesso.lojas[0] : ''));
       setEnviados(lista);
+      // Sem a lista, a prévia só deixa de avisar — não impede subir
+      servicos.maquininhas.listar().then(setMaquininhas, () => setMaquininhas([]));
     } catch (e) {
       setErro(`Os extratos não carregaram: ${(e as Error).message}`);
     } finally {
@@ -201,6 +267,11 @@ export const TelaExtratosCartoes: React.FC = () => {
   }, [servicos]);
 
   useEffect(() => void carregar(), [carregar]);
+
+  const maquininhasDoArquivo = useMemo(
+    () => (previa && loja ? conferirMaquininhasDoExtrato(loja, previa.extrato.estabelecimentos, maquininhas) : []),
+    [previa, loja, maquininhas]
+  );
 
   const substitui = useMemo(
     () => (previa && loja ? extratosSubstituidos(loja, previa.extrato, enviados) : []),
@@ -309,8 +380,11 @@ export const TelaExtratosCartoes: React.FC = () => {
             extrato={previa.extrato}
             loja={loja}
             substitui={substitui}
+            maquininhas={maquininhasDoArquivo}
+            lojasQueConfiro={lojas}
             gravando={estado === 'gravando'}
             aoGravar={gravar}
+            aoTrocarLoja={setLoja}
             aoCancelar={() => setPrevia(null)}
           />
         ) : (
