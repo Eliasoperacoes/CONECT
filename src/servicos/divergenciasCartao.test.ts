@@ -6,8 +6,11 @@
 import { describe, expect, test } from 'bun:test';
 import { lerSql } from '../../scripts/bancoLocal';
 import {
+  combinaComBusca,
   comoFechou,
   contarPorTipo,
+  maquininhasDaLista,
+  resumoDaDivergencia,
   motivoServe,
   nomesDoTexto,
   paraDivergencia,
@@ -17,6 +20,8 @@ import {
   NOME_DO_TIPO,
   O_QUE_FAZER,
   TIPOS_DE_DIVERGENCIA,
+  type Divergencia,
+  type LinhaNaDivergencia,
   type ParcelaNaDivergencia,
 } from './divergenciasCartao';
 
@@ -39,6 +44,89 @@ const parcela = (mudar: Partial<ParcelaNaDivergencia> = {}): ParcelaNaDivergenci
   usuario_rsys: 44,
   aviso_rsys: null,
   ...mudar,
+});
+
+const linha = (mudar: Partial<LinhaNaDivergencia> = {}): LinhaNaDivergencia => ({
+  arquivo: 'extrato.xlsx',
+  estabelecimento: 'PAGSEGURO 1',
+  data_venda: '2026-07-30',
+  data_pagamento: '2026-12-28',
+  autorizacao: 'AB12C',
+  nsu: '998877',
+  parcela: 5,
+  parcelas: 8,
+  valor_bruto: 75,
+  valor_liquido: null,
+  ...mudar,
+});
+
+const divergencia = (mudar: Partial<Divergencia> = {}): Divergencia => ({
+  id: 1,
+  loja: 'Pirassununga',
+  tipo: 'parcelas_diferentes',
+  maquininha: 'Pronto 8',
+  dia: '2026-07-30',
+  rsys: [],
+  extrato: [],
+  candidatos: [],
+  abertaEm: '2026-12-12T12:00:00Z',
+  fechadaEm: null,
+  fechadaComo: null,
+  fechadaPorNome: null,
+  justificativa: null,
+  ...mudar,
+});
+
+describe('a linha da tabela', () => {
+  test('o extrato ao lado da parcela do RSYS de mesmo número, não da primeira', () => {
+    const r = resumoDaDivergencia(
+      divergencia({
+        extrato: [linha(), linha({ parcela: 6, autorizacao: null })],
+        rsys: [parcela({ id: 'a', parcela: 4, valor_parcela: 99 }), parcela({ id: 'b', parcela: 5 }), parcela({ id: 'c', parcela: 6 })],
+      })
+    );
+    expect(r.extrato).toEqual({ valor: 75, liquido: false, parcela: '5/8', mais: 1, maquininha: null });
+    expect(r.rsys).toEqual({ valor: 100, liquido: false, parcela: '5/6', mais: 0, maquininha: 'PRONTO' });
+    expect(r.referencia).toBe('Aut. AB12C');
+  });
+
+  test('a venda inteira (Credmoura) compara o total; a Pronto mostra o líquido', () => {
+    const credmoura = resumoDaDivergencia(divergencia({ extrato: [linha({ parcela: null, parcelas: 6, valor_bruto: 610 })], rsys: [parcela()] }));
+    expect(credmoura.extrato).toMatchObject({ valor: 610, parcela: '6x' });
+    expect(credmoura.rsys).toMatchObject({ valor: 600, parcela: '6x' });
+    expect(resumoDaDivergencia(divergencia({ extrato: [linha({ valor_bruto: null, valor_liquido: 97.5 })] })).extrato).toMatchObject({
+      valor: 97.5,
+      liquido: true,
+    });
+  });
+
+  test('"só no RSYS" não tem extrato; "confirmar par" conta as vendas candidatas; sem autorização, o NSU ou o lançamento', () => {
+    const soRsys = resumoDaDivergencia(divergencia({ rsys: [parcela({ autorizacao: null })] }));
+    expect(soRsys.extrato).toBeNull();
+    expect(soRsys.referencia).toBe('Lanç. 111111');
+    const par = resumoDaDivergencia(
+      divergencia({
+        extrato: [linha({ autorizacao: null })],
+        candidatos: [parcela({ id: 'x' }), parcela({ id: 'y', parcela: 6 }), parcela({ id: 'z', lancamento_caixa: 2 })],
+      })
+    );
+    expect(par.candidatas).toBe(2);
+    expect(par.rsys).toBeNull();
+    expect(par.referencia).toBe('NSU 998877');
+  });
+
+  test('a busca acha pela autorização, NSU, lançamento, NF, valor com vírgula ou ponto — e não acha o que não está', () => {
+    const d = divergencia({ extrato: [linha({ valor_bruto: 44.83 })], candidatos: [parcela({ lancamento_caixa: 30564, nf: 6710 })] });
+    for (const termo of ['ab12c', '998877', '30564', '6710', '44,83', '44.83', 'pirassun', '  ']) expect(combinaComBusca(d, termo)).toBe(true);
+    for (const termo of ['30565', '44,84', 'palmeiras']) expect(combinaComBusca(d, termo)).toBe(false);
+  });
+
+  test('as maquininhas do filtro: uma vez cada, em ordem, sem vazio', () => {
+    expect(maquininhasDaLista([{ maquininha: 'Pronto 8' }, { maquininha: null }, { maquininha: 'Credmoura' }, { maquininha: 'Pronto 8' }])).toEqual([
+      'Credmoura',
+      'Pronto 8',
+    ]);
+  });
 });
 
 describe('o que a loja lê', () => {

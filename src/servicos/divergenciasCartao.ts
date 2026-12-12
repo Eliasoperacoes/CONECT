@@ -126,6 +126,98 @@ export const vendasDasParcelas = (ps: ParcelaNaDivergencia[]): ParcelaNaDivergen
   return [...grupos.values()];
 };
 
+/** Um lado numa linha da tabela: o valor e qual parcela é. */
+export interface LadoNoResumo {
+  valor: number | null;
+  /** O extrato da Pronto só traz o líquido */
+  liquido: boolean;
+  /** "3/6", ou "6x" quando a linha é a venda inteira (Credmoura) */
+  parcela: string;
+  /** Linhas do extrato além da primeira (parcelas diferentes traz duas) */
+  mais: number;
+  /** Do RSYS: a maquininha em que a venda foi lançada ("maquininha trocada" mostra) */
+  maquininha: string | null;
+}
+
+/** O que basta para reconhecer a divergência na tabela, sem abri-la. */
+export interface ResumoDaDivergencia {
+  extrato: LadoNoResumo | null;
+  rsys: LadoNoResumo | null;
+  /** "Confirmar par": quantas vendas do RSYS podem ser */
+  candidatas: number;
+  /** "Aut. J303M", "NSU 6213…" ou "Lanç. 30564": por onde achar no RSYS ou na maquininha */
+  referencia: string;
+}
+
+/**
+ * Lado a lado, a linha do extrato e a parcela do RSYS que corresponde a ela
+ * (a de mesmo número, quando há): "3/8 R$ 78,75" contra "3/6 R$ 105,00".
+ */
+export const resumoDaDivergencia = (d: Pick<Divergencia, 'extrato' | 'rsys' | 'candidatos'>): ResumoDaDivergencia => {
+  const l = d.extrato[0];
+  const porVenda = !!l && l.parcela === null;
+  const p = (l && l.parcela !== null && d.rsys.find((q) => q.parcela === l.parcela)) || d.rsys[0];
+  return {
+    extrato: l
+      ? {
+          valor: l.valor_bruto ?? l.valor_liquido,
+          liquido: l.valor_bruto === null && l.valor_liquido !== null,
+          parcela: porVenda ? `${l.parcelas ?? 1}x` : `${l.parcela}/${l.parcelas ?? 1}`,
+          mais: d.extrato.length - 1,
+          maquininha: null,
+        }
+      : null,
+    rsys: p
+      ? {
+          valor: porVenda ? p.valor_venda : p.valor_parcela,
+          liquido: false,
+          parcela: porVenda ? `${p.parcelas ?? 1}x` : `${p.parcela}/${p.parcelas ?? 1}`,
+          mais: 0,
+          maquininha: p.maquininha,
+        }
+      : null,
+    candidatas: vendasDasParcelas(d.candidatos).length,
+    referencia:
+      (l?.autorizacao && `Aut. ${l.autorizacao}`) ||
+      (p?.autorizacao && `Aut. ${p.autorizacao}`) ||
+      (l?.nsu && `NSU ${l.nsu}`) ||
+      (p?.lancamento_caixa != null && `Lanç. ${p.lancamento_caixa}`) ||
+      '—',
+  };
+};
+
+const valorEmTexto = (n: number | null) => (n === null ? [] : [Number(n).toFixed(2), Number(n).toFixed(2).replace('.', ',')]);
+
+/**
+ * A busca da tela: autorização, NSU, lançamento, duplicata, NF, pedido,
+ * maquininha ou valor ("44,83" ou "44.83"). Sem diferença de maiúscula.
+ */
+export const combinaComBusca = (d: Divergencia, busca: string): boolean => {
+  const termo = busca.trim().toLowerCase();
+  if (!termo) return true;
+  const parcelas = [...d.rsys, ...d.candidatos];
+  const campos = [
+    d.loja,
+    d.maquininha,
+    ...d.extrato.flatMap((l) => [l.autorizacao, l.nsu, l.estabelecimento, ...valorEmTexto(l.valor_bruto), ...valorEmTexto(l.valor_liquido)]),
+    ...parcelas.flatMap((p) => [
+      p.autorizacao,
+      p.maquininha,
+      p.lancamento_caixa,
+      p.duplicata,
+      p.nf,
+      p.pedido,
+      ...valorEmTexto(p.valor_parcela),
+      ...valorEmTexto(p.valor_venda),
+    ]),
+  ];
+  return campos.some((c) => c !== null && c !== undefined && String(c).toLowerCase().includes(termo));
+};
+
+/** As maquininhas que aparecem na lista, para o filtro — em ordem alfabética. */
+export const maquininhasDaLista = (ds: Pick<Divergencia, 'maquininha'>[]): string[] =>
+  [...new Set(ds.map((d) => d.maquininha).filter((m): m is string => !!m))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
 /** Quantas abertas de cada tipo — os números dos filtros. */
 export const contarPorTipo = (ds: Pick<Divergencia, 'tipo'>[]): Record<TipoDeDivergencia, number> => {
   const conta = Object.fromEntries(TIPOS_DE_DIVERGENCIA.map((t) => [t, 0])) as Record<TipoDeDivergencia, number>;
@@ -223,6 +315,8 @@ export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
     if (error) throw error;
   },
 });
+
+export type ServicoDeDivergencias = ReturnType<typeof divergenciasPeloSupabase>;
 
 // ─── Maquininhas ─────────────────────────────────────────────────────────
 
