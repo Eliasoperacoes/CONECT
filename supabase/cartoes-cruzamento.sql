@@ -30,9 +30,11 @@
 --      venda em QUALQUER maquininha da loja: se ela está em outra, é
 --      "maquininha trocada";
 --   2. sem autorização: mesma maquininha, mesmo número de parcelas, valor
---      igual (R$ 0,02) e a venda a até 3 dias OU o pagamento a até 5 dias
---      do vencimento (o PagSeguro de Pirassununga tinha pares certos com 9
---      dias de diferença na venda, confirmados pelo vencimento);
+--      igual (R$ 0,02) e, quando o extrato traz o pagamento, ele a até 5
+--      dias do vencimento — e aí a data da venda não conta (o PagSeguro de
+--      Pirassununga tinha pares certos com 9 dias de diferença na venda).
+--      Sem o pagamento, a venda a até 3 dias. Contar a venda junto fazia as
+--      outras parcelas da mesma venda virarem "candidatas" (12/12/2026);
 --   3. mais de um candidato: não escolhe — "Confirmar par".
 --   O extrato que só traz o líquido (Pronto) confere se o líquido cabe numa
 --   taxa de 0 a 12% da parcela: diferença de taxa não é divergência de
@@ -42,6 +44,9 @@
 -- "Só no RSYS" só dentro do que o extrato cobre: a mesma maquininha e o
 -- período do arquivo, com folga de 5 dias nas pontas (3 para extrato de
 -- vendas) — a parcela que vence no último dia pode ser paga depois dele.
+-- "Só no extrato", do mesmo jeito, só dentro do que o RSYS mandou: o Painel
+-- manda as parcelas que vencem a partir de uma data (01/11/2026 na primeira
+-- carga), e o pagamento de antes dela não tem parcela para casar.
 --
 -- Depende de cartoes-responsaveis.sql, cartoes-parcelas.sql e
 -- cartoes-extratos.sql. Pode ser executado mais de uma vez.
@@ -237,6 +242,7 @@ declare
   v_comeco timestamptz := clock_timestamp();
   v_novos  integer;
   v_volta  integer := 0;
+  v_rsys_desde date;
 begin
   -- Dois cruzamentos da mesma loja ao mesmo tempo: o segundo espera
   perform pg_advisory_xact_lock(hashtext('cartoes_cruzar'), hashtext(p_loja));
@@ -435,8 +441,8 @@ begin
                           and p.valor_parcela between lower(l.faixa) and upper(l.faixa)
        where l.situacao is null and not l.por_venda and not p.usada
          and (l.aut is null or p.aut is null)
-         and (abs(p.data_venda - l.data_venda) <= 3
-              or (l.data_pagamento is not null and abs(l.data_pagamento - p.vencimento) <= 5))
+         and case when l.data_pagamento is not null then abs(l.data_pagamento - p.vencimento) <= 5
+                  else abs(p.data_venda - l.data_venda) <= 3 end
       union all
       -- A linha é a venda inteira (Credmoura): a venda de mesmo total
       select distinct l.extrato_id, l.ordem, p.venda, null, true
@@ -521,13 +527,16 @@ begin
    where l.situacao = 'confirmar'
   on conflict (chave) do nothing;
 
-  -- Só no extrato — a linha de maquininha conhecida que não achou par
+  -- Só no extrato — a linha de maquininha conhecida que não achou par,
+  -- paga (ou vendida) depois do começo do que o RSYS mandou, com 5 dias de folga
+  select min(p.vencimento) into v_rsys_desde from cz_parcelas p;
   insert into cz_div
   select 'so_extrato:' || l.chave, 'so_extrato', l.maquininha_nome, l.data_venda,
          '[]'::jsonb, jsonb_build_array(public.cartoes_linha_em_json(m, l.arquivo)), '[]'::jsonb
     from cz_linhas l
     join public.cartoes_extrato_linhas m on m.extrato_id = l.extrato_id and m.ordem = l.ordem
    where l.situacao is null and l.maquininha is not null
+     and coalesce(l.data_pagamento, l.data_venda) >= v_rsys_desde + 5
   on conflict (chave) do nothing;
 
   -- Só no RSYS — dentro do que algum extrato cobre: a parcela (pagamentos,

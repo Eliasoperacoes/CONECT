@@ -380,6 +380,50 @@ describe('quem vê', () => {
   });
 });
 
+describe('o pagamento casa pelo vencimento (a venda 30564 de Palmeiras, 12/12/2026)', () => {
+  test('a parcela paga antes do que o RSYS mandou não vira "Confirmar par" com as outras parcelas da venda, nem "só no extrato"', async () => {
+    // 6x vendida em 01/08; o RSYS só mandou da 4/6 em diante (vencem a partir de 29/11)
+    await receber(
+      venda(2002, { loja: 'Palmeiras', empresa: 15, parcelas: 6, valor: 44.83, data_venda: '2026-08-01', vencimento: '2026-08-31', maquininha_rsys: '796358055 PAGBANK PA' }).slice(3)
+    );
+    await gravar(
+      'pal',
+      'Palmeiras',
+      extrato([linha({ estabelecimento: 'PAGSEGURO 796358055', dataVenda: '2026-08-01', parcela: 3, parcelas: 6, valorBruto: 44.83, dataPagamento: '2026-10-30' })], {
+        inicio: '2026-10-30',
+        fim: '2026-10-30',
+      })
+    );
+    const palmeiras = await divergencias(`loja = 'Palmeiras' and fechada_em is null`);
+    expect(palmeiras.filter((d) => d.tipo === 'confirmar_par')).toEqual([]);
+    expect(palmeiras.some((d) => d.extrato.some((l) => l.valor_bruto === 44.83))).toBe(false);
+    // O que o RSYS cobre continua conferido: a linha de R$ 999 paga em 20/12 segue "só no extrato"
+    expect(palmeiras.map((d) => d.tipo).sort()).toEqual(['so_extrato', 'so_rsys']);
+  });
+
+  test('com o pagamento perto do vencimento, casa mesmo com a venda longe', async () => {
+    await gravar(
+      'pal',
+      'Palmeiras',
+      extrato([linha({ estabelecimento: 'PAGSEGURO 796358055', dataVenda: '2026-08-20', parcela: 4, parcelas: 6, valorBruto: 44.83, dataPagamento: '2026-12-01' })], {
+        inicio: '2026-12-01',
+        fim: '2026-12-01',
+      })
+    );
+    expect((await pares()).filter((p) => p.parcela_id.startsWith('1-2002'))).toEqual([{ valor: '44.83', parcela_id: '1-20024', como: 'valor' }]);
+  });
+
+  test('o extrato de vendas, sem data de pagamento, casa pela venda a até 3 dias', async () => {
+    await receber(venda(2003, { loja: 'Palmeiras', empresa: 15, valor: 77, data_venda: '2026-12-02', vencimento: '2027-01-01', maquininha_rsys: '796358055 PAGBANK PA' }));
+    await gravar(
+      'pal',
+      'Palmeiras',
+      extrato([linha({ estabelecimento: 'PAGSEGURO 796358055', dataVenda: '2026-12-04', valorBruto: 77 })], { cobre: 'vendas', inicio: '2026-12-04', fim: '2026-12-04' })
+    );
+    expect((await pares()).filter((p) => p.parcela_id.startsWith('1-2003'))).toEqual([{ valor: '77.00', parcela_id: '1-20031', como: 'valor' }]);
+  });
+});
+
 describe('as maquininhas', () => {
   test('o cadastro inicial é o da seção 4.1', async () => {
     expect(await consulta(`select loja, nome from public.cartoes_maquininhas order by loja, nome`)).toEqual([
@@ -439,7 +483,7 @@ test('duas linhas com a mesma autorização disputando uma parcela: não escolhe
   expect((await pares()).some((p) => p.parcela_id === '1-10151')).toBe(false);
 });
 
-test('o delta dos avisos traz o mesmo cruzamento do cartoes-cruzamento.sql e apaga as divergências "aviso do RSYS" de antes', async () => {
+test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; o dos avisos, já rodado, não traz cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
   const trecho = (sql: string) => {
@@ -449,7 +493,12 @@ test('o delta dos avisos traz o mesmo cruzamento do cartoes-cruzamento.sql e apa
   const origem = trecho(lerSql('cartoes-cruzamento.sql'));
   expect(origem.length).toBeGreaterThan(5000);
   expect(origem).not.toContain("'aviso_rsys'");
-  expect(trecho(lerSql('cartoes-avisos-so-na-divergencia.sql'))).toBe(origem);
+  expect(trecho(lerSql('cartoes-pagamento-pelo-vencimento.sql'))).toBe(origem);
+  // Rodar o dos avisos de novo não pode voltar a regra velha
+  expect(lerSql('cartoes-avisos-so-na-divergencia.sql')).not.toContain('create or replace function public.cartoes_cruzar');
+});
+
+test('o delta dos avisos apaga as divergências "aviso do RSYS" de antes e tira o tipo da lista', async () => {
 
   // O banco como a produção estava: a lista aceitava o tipo, com avisos abertos e fechados
   await banco.db.exec(`

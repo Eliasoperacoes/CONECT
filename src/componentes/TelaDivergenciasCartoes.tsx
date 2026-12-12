@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Search, X } from 'lucide-react';
 import { supabase } from '../servicos/supabase';
+import { useVoltar } from '../servicos/voltar';
 import {
   divergenciasPeloSupabase,
   maquininhasPeloSupabase,
@@ -415,6 +416,8 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
   const lista = useRef<HTMLUListElement>(null);
+  // No celular, o voltar do aparelho fecha o detalhe aberto por cima, e não a tela
+  useVoltar(folhaAberta, () => setFolhaAberta(false));
 
   const carregar = useCallback(async () => {
     if (!servico) return;
