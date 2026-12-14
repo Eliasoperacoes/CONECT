@@ -294,7 +294,7 @@ test('O PREVISTO DA SEMANA É A CARGA CONTRATADA, para os cinco contratos', () =
       0
     );
 
-    expect(somaPrevisto).toBe(cargaSemanalDe(pessoa));
+    expect(somaPrevisto).toBe(cargaSemanalDe(pessoa, inicio));
   }
 });
 
@@ -350,7 +350,7 @@ test('O CABEÇALHO, A FICHA E O ESPELHO DIZEM A MESMA JORNADA DIÁRIA', () => {
     const previstoDoDiaUtil = servicoPonto.obterJornadaDoDia(pessoa.id, UTEIS[0])
       .minutosPrevistos;
 
-    expect(minutosDeDiaUtilDe(pessoa)).toBe(previstoDoDiaUtil);
+    expect(minutosDeDiaUtilDe(pessoa, UTEIS[0])).toBe(previstoDoDiaUtil);
   }
 
   // E a ficha imprime esse mesmo número, e não o do turno

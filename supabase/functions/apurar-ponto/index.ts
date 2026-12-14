@@ -16,7 +16,7 @@ var TURNOS = [
     nome: "Turno A · 07:30 às 17:00",
     entrada: "07:30",
     saida: "17:00",
-    intervalo: { saida: "12:30", retorno: "14:00", desconta: true },
+    intervalo: { saida: "12:30", retorno: "14:06", desconta: true },
     perfil: "integral",
     sabado: true,
     unidades: "matriz"
@@ -26,7 +26,7 @@ var TURNOS = [
     nome: "Turno B · 08:30 às 18:00",
     entrada: "08:30",
     saida: "18:00",
-    intervalo: { saida: "11:00", retorno: "12:30", desconta: true },
+    intervalo: { saida: "11:00", retorno: "12:36", desconta: true },
     perfil: "integral",
     sabado: true,
     unidades: "matriz"
@@ -36,7 +36,7 @@ var TURNOS = [
     nome: "Turno C · 08:00 às 17:30 · filiais",
     entrada: "08:00",
     saida: "17:30",
-    intervalo: { saida: "11:00", retorno: "12:30", desconta: true, livre: true },
+    intervalo: { saida: "11:00", retorno: "12:36", desconta: true, livre: true },
     perfil: "integral",
     sabado: true,
     unidades: "filiais"
@@ -46,7 +46,7 @@ var TURNOS = [
     nome: "Turno D · 08:30 às 18:00 · filiais",
     entrada: "08:30",
     saida: "18:00",
-    intervalo: { saida: "12:30", retorno: "14:00", desconta: true, livre: true },
+    intervalo: { saida: "12:30", retorno: "14:06", desconta: true, livre: true },
     perfil: "integral",
     sabado: true,
     unidades: "filiais"
@@ -94,6 +94,14 @@ var HORARIOS_COM_OS_10_MINUTOS = {
   D: { nome: "Turno D · 08:20 às 18:00 · filiais", entrada: "08:20", saida: "18:00" }
 };
 var TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MINUTOS);
+var ALMOCO_DE_1H36 = "2026-12-15";
+var ALMOCO_DE_1H30 = {
+  A: { saida: "12:30", retorno: "14:00", desconta: true },
+  B: { saida: "11:00", retorno: "12:30", desconta: true },
+  C: { saida: "11:00", retorno: "12:30", desconta: true, livre: true },
+  D: { saida: "12:30", retorno: "14:00", desconta: true, livre: true }
+};
+var temOAlmocoDe1h30 = (data) => !!data && data < ALMOCO_DE_1H36;
 var temOs10Minutos = (data) => !!data && data < FIM_DOS_10_MINUTOS;
 var TURNO_SABADO = { entrada: "08:00", saida: "12:00" };
 var INICIO_DA_COBRANCA_DE_FALTAS = "2026-10-01";
@@ -128,7 +136,8 @@ var turnoDe = (colaborador, data) => {
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
   const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
   const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
-  return antigo ? { ...turno, ...antigo } : turno;
+  const almoco = temOAlmocoDe1h30(data) ? ALMOCO_DE_1H30[turno.chave] : undefined;
+  return antigo || almoco ? { ...turno, ...antigo, ...almoco ? { intervalo: almoco } : {} } : turno;
 };
 var relogioDoHorario = (h) => ({
   entrada: h.entrada,
@@ -198,11 +207,11 @@ var MINUTOS_SEMANA_ESTAGIO = 30 * 60;
 var MINUTOS_DIA_ESTAGIO = 6 * 60;
 var ehDeEstagio = (colaborador) => (colaborador?.setor || "").toLowerCase().includes("está") || (colaborador?.setor || "").toLowerCase().includes("esta") || (colaborador?.cargo || "").toLowerCase().includes("estagi");
 var minutosDeDiaUtilDe = (colaborador, data) => colaborador?.cargaHorariaDiariaMinutos != null ? colaborador.cargaHorariaDiariaMinutos : minutosDoTurno(turnoDe(colaborador, data)) - compensacaoDoSabadoDe(colaborador, data);
-var cargaSemanalDe = (colaborador) => {
+var cargaSemanalDe = (colaborador, data) => {
   if (colaborador?.cargaSemanalMinutos != null) {
     return colaborador.cargaSemanalMinutos;
   }
-  const uteis = minutosDeDiaUtilDe(colaborador) * 5;
+  const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
   return uteis + (trabalhaNoSabado(colaborador) ? MINUTOS_SABADO : 0);
 };
 var trabalhaNoSabado = (colaborador) => colaborador?.trabalhaSabado ?? turnoDe(colaborador).sabado;

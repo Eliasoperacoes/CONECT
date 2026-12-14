@@ -1480,7 +1480,7 @@ class ServicoPonto {
           colaborador,
           minutosTrabalhados: semana.minutosTrabalhados,
           minutosPrevistos: semana.minutosPrevistos,
-          cargaContratada: cargaSemanalDe(colaborador),
+          cargaContratada: cargaSemanalDe(colaborador, inicio),
           saldoMinutos: semana.saldoMinutos,
           diasComPendencia: semana.diasComPendencia,
           folgouNoCiclo,
@@ -1510,8 +1510,8 @@ class ServicoPonto {
    * ausência aprovada, este é o contrato limpo. Serve para a tela dizer
    * "30h na semana" sem ter de explicar por que naquela semana foram 25.
    */
-  cargaSemanalDoColaborador(colaboradorId: string): number {
-    return cargaSemanalDe(bancoDados.obterColaboradorPorId(colaboradorId));
+  cargaSemanalDoColaborador(colaboradorId: string, data?: string): number {
+    return cargaSemanalDe(bancoDados.obterColaboradorPorId(colaboradorId), data);
   }
 
   /** Consolida um dia: horas trabalhadas, intervalo e saldo contra a jornada (`apuracaoDoDia`). */
@@ -2175,7 +2175,7 @@ class ServicoPonto {
        * silenciava uma hora e quinze de intervalo a mais todo dia, porque
        * cabia dentro do "contratado" que não era o dele.
        */
-      const contratado = minutosDeIntervaloDe(colaborador);
+      const contratado = minutosDeIntervaloDe(colaborador, data);
       if (contratado === 0) return semMotivo;
 
       const excedente = intervalo - contratado;

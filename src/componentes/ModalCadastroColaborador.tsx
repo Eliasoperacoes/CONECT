@@ -769,7 +769,7 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
 
               Era a mesma pergunta que o turno já responde, num segundo
               lugar — e os dois podiam discordar. O turno traz o intervalo
-              dele: 1h30 nos integrais, 15 minutos no estágio da manhã e
+              dele: o almoço nos integrais, 15 minutos no estágio da manhã e
               da tarde, nenhum no da escola.
             */}
             <p className="text-[11px] text-[var(--c-texto-3)] leading-snug mt-2">

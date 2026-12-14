@@ -14,7 +14,8 @@
 import React, { useState } from 'react';
 import { Check, Clock } from 'lucide-react';
 import { FolhaInferior } from './FolhaInferior';
-import { Colaborador, Turno, turnosParaEscolher, TURNO_SABADO } from '../tipos';
+import { Colaborador, Turno, turnosParaEscolher, TURNO_SABADO, minutosDoIntervaloDoTurno } from '../tipos';
+import { formatarMinutos } from '../servicos/ponto';
 
 interface Props {
   aberto: boolean;
@@ -28,7 +29,7 @@ interface Props {
 const descreverTurno = (t: Turno): string => {
   const intervalo = t.intervalo
     ? t.intervalo.livre
-      ? 'almoço de 1h30 às 11:00 ou às 12:30'
+      ? `almoço de ${formatarMinutos(minutosDoIntervaloDoTurno(t))} às 11:00 ou às 12:30`
       : t.intervalo.desconta
         ? `almoço ${t.intervalo.saida}–${t.intervalo.retorno}`
         : 'pausa de 15 min'

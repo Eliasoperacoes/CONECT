@@ -52,14 +52,14 @@ test('a semana do colaborador é a da CLT: 8h por dia útil e 4h de sábado', ()
  * silêncio.
  */
 test('cada turno fecha a SUA semana, e não um numero do setor', () => {
-  // A pausa de 15 min NÃO desconta (decisão do Elias); o almoço de 1h30 sim
+  // A pausa de 15 min NÃO desconta (decisão do Elias); o almoço sim
   expect(cargaSemanalDe({ setor: "Estágio", turno: "E1" })).toBe(5 * 360); // 6h × 5
   // O de 5h completa a semana no sábado: 5h × 5 + 4h
   expect(cargaSemanalDe({ setor: 'Estágio', turno: 'E2' })).toBe(5 * 300 + MINUTOS_SABADO);
   expect(cargaSemanalDe({ setor: "Estágio", turno: "E3" })).toBe(5 * 300 + MINUTOS_SABADO);
 
-  // O integral não mudou: 8h10 × 5 mais as 4h de sábado
-  expect(cargaSemanalDe({ setor: 'Balcão', turno: 'A' })).toBe(MINUTOS_SEMANA_PADRAO);
+  // O integral: desde 15/12/2026, com o almoço de 1h36, 7h54 × 5 mais as 4h de sábado
+  expect(cargaSemanalDe({ setor: 'Balcão', turno: 'A' })).toBe(474 * 5 + MINUTOS_SABADO);
 });
 
 test('quem vem ao SÁBADO soma as 4h dele', () => {
@@ -677,7 +677,7 @@ test('o cadastro NÃO distribui jornada diária sozinho', async () => {
   expect(modal).toContain('Padrão do turno');
 });
 
-test('a PAUSA de 15 min não se bate; o ALMOÇO de 1h30 sim', async () => {
+test('a PAUSA de 15 min não se bate; o ALMOÇO sim', async () => {
   const { marcacoesEsperadas } = await import('./ponto');
   const { marcacoesDoTurno, TURNOS, minutosDoTurno } = await import('../tipos');
 
@@ -703,7 +703,7 @@ test('a PAUSA de 15 min não se bate; o ALMOÇO de 1h30 sim', async () => {
   // O almoço continua saindo da jornada e sendo batido
   expect(turno('A').intervalo!.desconta).toBe(true);
   expect(marcacoesDoTurno(turno('A'))).toBe(4);
-  expect(minutosDoTurno(turno('A'))).toBe(480); // 9h30 menos 1h30, desde 01/12/2026
+  expect(minutosDoTurno(turno('A'))).toBe(474); // 9h30 menos 1h36, desde 15/12/2026
 
   // E a regra chega na hora de cobrar a batida do dia
   const estagiarioManha = { id: 'e1', setor: 'Estágio', turno: 'E1' } as never;

@@ -39,9 +39,9 @@ select loja,
          when estagio and turno = 'E1' then 'pausa de 15 min'
          when estagio and turno = 'E3' then 'pausa de 15 min'
          when estagio then 'direto'
-         when turno = 'B' then '11:00 às 12:30'
-         when turno in ('C', 'D') then '1h30, às 11:00 ou às 12:30'
-         else '12:30 às 14:00'
+         when turno = 'B' then '11:00 às 12:36'
+         when turno in ('C', 'D') then '1h36, às 11:00 ou às 12:30'
+         else '12:30 às 14:06'
        end as almoco,
        case
          when turno = 'P' then horario_proprio ->> 'saida'
