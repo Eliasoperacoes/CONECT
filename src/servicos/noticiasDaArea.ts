@@ -52,3 +52,90 @@ export const buscarNoticiasDaArea = async (setor: string): Promise<NoticiasDaAre
     return null;
   }
 };
+
+/**
+ * A TELA ABERTA SE RECUPERA SOZINHA (Elias, 15/12/2026: "as notícias param
+ * de aparecer").
+ *
+ * O Início buscava uma vez, ao abrir. Se a agência não respondeu à Vercel
+ * naquele instante, a resposta vinha vazia e o aviso "não chegaram agora"
+ * ficava até alguém reabrir o Início — e quem deixa a aba aberta o dia
+ * inteiro não reabre. No navegador limpo, no mesmo minuto, vinham quatro.
+ *
+ * Agora: falhou, tenta em 1 minuto e depois a cada 5; voltou à aba depois
+ * de falhar, tenta na hora; veio notícia, atualiza a cada 30 minutos (a
+ * validade do aparelho), para a aba da manhã mostrar as da tarde. E uma
+ * atualização que falha NÃO apaga as notícias que já estavam na tela.
+ */
+export const ESPERA_DEPOIS_DA_PRIMEIRA_FALHA_MS = 60 * 1000;
+export const ESPERA_DEPOIS_DE_FALHAR_DE_NOVO_MS = 5 * 60 * 1000;
+
+const temNoticia = (n: NoticiasDaArea | null): n is NoticiasDaArea => !!n && n.noticias.length > 0;
+
+/** Quanto esperar até a próxima busca, pelo que a última trouxe. */
+export const esperaAteABusca = (veio: NoticiasDaArea | null, falhasSeguidas: number): number =>
+  temNoticia(veio)
+    ? VALIDADE_MS
+    : falhasSeguidas <= 1
+      ? ESPERA_DEPOIS_DA_PRIMEIRA_FALHA_MS
+      : ESPERA_DEPOIS_DE_FALHAR_DE_NOVO_MS;
+
+export interface RelogioDasNoticias {
+  agendar: (fazer: () => void, ms: number) => unknown;
+  cancelar: (id: unknown) => void;
+}
+
+const relogioDoNavegador: RelogioDasNoticias = {
+  agendar: (fazer, ms) => setTimeout(fazer, ms),
+  cancelar: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * Busca agora e segue buscando enquanto a tela estiver aberta. `aoReceber`
+ * recebe a última lista boa — ou, sem nenhuma ainda, o que veio (vazia ou
+ * `null`). Devolve a função que para tudo.
+ */
+export const acompanharNoticiasDaArea = (
+  setor: string,
+  aoReceber: (n: NoticiasDaArea | null) => void,
+  relogio: RelogioDasNoticias = relogioDoNavegador,
+  buscar: (setor: string) => Promise<NoticiasDaArea | null> = buscarNoticiasDaArea
+): (() => void) => {
+  let parado = false;
+  let buscando = false;
+  let falhas = 0;
+  let ultimaBoa: NoticiasDaArea | null = null;
+  let agendada: unknown;
+
+  const buscarAgora = async () => {
+    if (parado || buscando) return;
+    buscando = true;
+    relogio.cancelar(agendada);
+    const veio = await buscar(setor).catch(() => null);
+    buscando = false;
+    if (parado) return;
+    if (temNoticia(veio)) {
+      falhas = 0;
+      ultimaBoa = veio;
+    } else {
+      falhas++;
+    }
+    aoReceber(ultimaBoa ?? veio);
+    agendada = relogio.agendar(buscarAgora, esperaAteABusca(veio, falhas));
+  };
+
+  const aoVoltarParaAAba = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && falhas > 0) {
+      void buscarAgora();
+    }
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', aoVoltarParaAAba);
+
+  void buscarAgora();
+
+  return () => {
+    parado = true;
+    relogio.cancelar(agendada);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', aoVoltarParaAAba);
+  };
+};

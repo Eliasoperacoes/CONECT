@@ -28,7 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { buscarPrevisao, descreverTempo, type Previsao, type IconeDoTempo } from '../servicos/tempo';
-import { buscarNoticiasDaArea, type NoticiasDaArea } from '../servicos/noticiasDaArea';
+import { acompanharNoticiasDaArea, type NoticiasDaArea } from '../servicos/noticiasDaArea';
 import type { Noticia } from '../servicos/noticias';
 import { bancoDados } from '../servicos/bancoDados';
 import { Colaborador, ORDEM_MARCACOES, ROTULO_MARCACAO } from '../tipos';
@@ -243,11 +243,12 @@ export const InicioWeb: React.FC<{
   useEffect(() => {
     let vivo = true;
     buscarPrevisao(eu.loja).then((p) => vivo && setPrevisao(p));
-    buscarNoticiasDaArea(eu.setor).then((n) => vivo && setDeFora(n));
     return () => {
       vivo = false;
     };
-  }, [eu.loja, eu.setor]);
+  }, [eu.loja]);
+  // As notícias seguem chegando com a tela aberta: falhou, tenta de novo sozinho
+  useEffect(() => acompanharNoticiasDaArea(eu.setor, setDeFora), [eu.setor]);
 
   /** Os comunicados da Central para esta pessoa: os três mais novos. */
   const daEmpresa = useMemo(
@@ -341,7 +342,7 @@ export const InicioWeb: React.FC<{
               </div>
             </div>
           ) : !destaque ? (
-            <Aviso texto="As notícias não chegaram agora. Elas voltam na próxima vez que você abrir o Início." />
+            <Aviso texto="As notícias não chegaram agora. Tento de novo em instantes, sem você precisar fazer nada." />
           ) : (
             <div
               className={`grid grid-cols-1 gap-5 ${outras.length ? 'lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : ''}`}
