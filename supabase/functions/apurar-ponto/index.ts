@@ -634,6 +634,7 @@ var decidirApuracao = (colaboradorId, data, opcoes) => {
     decididoEm: opcoes.corrigidoPor ? agora : undefined,
     motivoColaborador: opcoes.motivo || existente?.motivoColaborador,
     anexoCaminho: opcoes.anexoCaminho || existente?.anexoCaminho,
+    observacao: existente?.estado === "pendente" ? existente.observacao : undefined,
     criadoEm: existente?.criadoEm || agora
   };
   return {

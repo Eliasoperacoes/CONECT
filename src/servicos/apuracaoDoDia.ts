@@ -1121,6 +1121,19 @@ export const decidirApuracao = (
     decididoEm: opcoes.corrigidoPor ? agora : undefined,
     motivoColaborador: opcoes.motivo || existente?.motivoColaborador,
     anexoCaminho: opcoes.anexoCaminho || existente?.anexoCaminho,
+    /**
+     * A ANOTAÇÃO DO DIA PENDENTE PASSA PARA A CONTA NOVA.
+     *
+     * A linha era montada do zero e a observação se perdia. Em 15/12/2026
+     * o reabrir do 14/12 anotou em cada dia quem tinha aprovado e quanto;
+     * a apuração refez a conta e, nos 14 que passaram da tolerância, a
+     * anotação sumiu — o líder recebeu o dia de volta sem saber por quê.
+     *
+     * Só do pendente: no dia já decidido a observação é o motivo de quem
+     * decidiu (a recusa, por exemplo), e não vale para a decisão nova
+     * que a correção de batida grava.
+     */
+    observacao: existente?.estado === 'pendente' ? existente.observacao : undefined,
     criadoEm: existente?.criadoEm || agora,
   };
 

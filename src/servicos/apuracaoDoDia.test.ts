@@ -93,6 +93,31 @@ test('hora extra além da tolerância vira pedido na fila, com o motivo da pesso
   expect(d.reescrita).toBe(false);
 });
 
+test('refeita a conta do pendente, a anotação dele fica; a do dia já decidido não passa à correção', () => {
+  // O reabrir de 15/12/2026 anotou quem tinha aprovado; a conta nova perdia isso
+  diaInteiro('2026-10-06', ['07:30', '12:30', '14:00', '17:40']);
+  ajustes.push({
+    id: 'x', colaboradorId: 'ana', data: '2026-10-06', tipo: 'hora_extra', minutos: 60,
+    estado: 'pendente', observacao: 'Reaberto: antes 60 min, aprovado por Fabio.',
+  });
+  const d = decidirApuracao('ana', '2026-10-06', { agora: 'agora', novoId: () => 'n' });
+  expect(d).toMatchObject({
+    acao: 'gravar',
+    ajuste: { id: 'x', minutos: 30, estado: 'pendente', observacao: 'Reaberto: antes 60 min, aprovado por Fabio.' },
+  });
+
+  // Recusado e depois corrigido pelo RH: o motivo da recusa não vira o da correção
+  ajustes = [{
+    id: 'y', colaboradorId: 'ana', data: '2026-10-06', tipo: 'hora_extra', minutos: 30,
+    estado: 'recusado', observacao: 'Não autorizei a extra.',
+  }];
+  const c = decidirApuracao('ana', '2026-10-06', { agora: 'agora', novoId: () => 'n', corrigidoPor: { id: 'rh', nome: 'RH' } });
+  expect(c.acao).toBe('gravar');
+  if (c.acao !== 'gravar') return;
+  expect(c.ajuste.estado).toBe('aprovado');
+  expect(c.ajuste.observacao).toBeUndefined();
+});
+
 test('dia já decidido não reabre sozinho; dentro da tolerância, o pendente volta a zero', () => {
   diaInteiro('2026-10-06', ['07:30', '12:30', '14:00', '17:40']);
   ajustes.push({ id: 'x', colaboradorId: 'ana', data: '2026-10-06', tipo: 'hora_extra', minutos: 30, estado: 'aprovado' });
