@@ -13,9 +13,9 @@ var NIVEL_TI = 5;
 var TURNOS = [
   {
     chave: "A",
-    nome: "Turno A · 07:30 às 17:00",
+    nome: "Turno A · 07:30 às 17:30",
     entrada: "07:30",
-    saida: "17:00",
+    saida: "17:30",
     intervalo: { saida: "12:30", retorno: "14:06", desconta: true },
     perfil: "integral",
     sabado: true,
@@ -23,9 +23,9 @@ var TURNOS = [
   },
   {
     chave: "B",
-    nome: "Turno B · 08:30 às 18:00",
+    nome: "Turno B · 08:30 às 18:30",
     entrada: "08:30",
-    saida: "18:00",
+    saida: "18:30",
     intervalo: { saida: "11:00", retorno: "12:36", desconta: true },
     perfil: "integral",
     sabado: true,
@@ -33,9 +33,9 @@ var TURNOS = [
   },
   {
     chave: "C",
-    nome: "Turno C · 08:00 às 17:30 · filiais",
+    nome: "Turno C · 08:00 às 18:00 · filiais",
     entrada: "08:00",
-    saida: "17:30",
+    saida: "18:00",
     intervalo: { saida: "11:00", retorno: "12:36", desconta: true, livre: true },
     perfil: "integral",
     sabado: true,
@@ -43,9 +43,9 @@ var TURNOS = [
   },
   {
     chave: "D",
-    nome: "Turno D · 08:30 às 18:00 · filiais",
+    nome: "Turno D · 08:30 às 18:30 · filiais",
     entrada: "08:30",
-    saida: "18:00",
+    saida: "18:30",
     intervalo: { saida: "12:30", retorno: "14:06", desconta: true, livre: true },
     perfil: "integral",
     sabado: true,
@@ -94,6 +94,14 @@ var HORARIOS_COM_OS_10_MINUTOS = {
   D: { nome: "Turno D · 08:20 às 18:00 · filiais", entrada: "08:20", saida: "18:00" }
 };
 var TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MINUTOS);
+var MEIA_HORA_A_MAIS = "2026-12-14";
+var HORARIOS_DE_01_A_13_DE_DEZEMBRO = {
+  A: { nome: "Turno A · 07:30 às 17:00", entrada: "07:30", saida: "17:00" },
+  B: { nome: "Turno B · 08:30 às 18:00", entrada: "08:30", saida: "18:00" },
+  C: { nome: "Turno C · 08:00 às 17:30 · filiais", entrada: "08:00", saida: "17:30" },
+  D: { nome: "Turno D · 08:30 às 18:00 · filiais", entrada: "08:30", saida: "18:00" }
+};
+var temASaidaSemAMeiaHora = (data) => !!data && data < MEIA_HORA_A_MAIS;
 var ALMOCO_DE_1H36 = "2026-12-15";
 var ALMOCO_DE_1H30 = {
   A: { saida: "12:30", retorno: "14:00", desconta: true },
@@ -135,7 +143,7 @@ var turnoDe = (colaborador, data) => {
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
   const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
-  const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
+  const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : temASaidaSemAMeiaHora(data) ? HORARIOS_DE_01_A_13_DE_DEZEMBRO[turno.chave] : undefined;
   const almoco = temOAlmocoDe1h30(data) ? ALMOCO_DE_1H30[turno.chave] : undefined;
   return antigo || almoco ? { ...turno, ...antigo, ...almoco ? { intervalo: almoco } : {} } : turno;
 };

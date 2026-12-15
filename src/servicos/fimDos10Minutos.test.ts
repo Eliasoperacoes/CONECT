@@ -113,14 +113,16 @@ test('o B e o D entram às 08:30 desde 01/12; o C sai às 17:30', () => {
   expect(hora(horariosEsperadosDoDia(ana, '2026-12-01')!.saida)).toBe('17:30');
 });
 
-test('a jornada contratada continua 8h dos dois lados da data — até o almoço de 1h36, em 15/12', () => {
+test('a jornada contratada continua 8h dos dois lados da data — até a meia hora a mais, em 14/12', () => {
   for (const chave of ['A', 'B', 'C', 'D']) {
     expect(minutosDeDiaUtilDe(pessoa(chave), '2026-11-30')).toBe(480);
     expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-01')).toBe(480);
-    expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-14')).toBe(480);
-    // Desde 15/12 o almoço tem 1h36 e a saída não mudou: o dia fecha 7h54
-    expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-15')).toBe(474);
-    expect(minutosDeDiaUtilDe(pessoa(chave))).toBe(474);
+    expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-13')).toBe(480);
+    // 14/12: saída meia hora depois, almoço ainda de 1h30 — 8h30
+    expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-14')).toBe(510);
+    // Desde 15/12, almoço de 1h36 — 8h24
+    expect(minutosDeDiaUtilDe(pessoa(chave), '2026-12-15')).toBe(504);
+    expect(minutosDeDiaUtilDe(pessoa(chave))).toBe(504);
   }
 });
 

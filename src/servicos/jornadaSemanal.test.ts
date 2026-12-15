@@ -58,8 +58,8 @@ test('cada turno fecha a SUA semana, e não um numero do setor', () => {
   expect(cargaSemanalDe({ setor: 'Estágio', turno: 'E2' })).toBe(5 * 300 + MINUTOS_SABADO);
   expect(cargaSemanalDe({ setor: "Estágio", turno: "E3" })).toBe(5 * 300 + MINUTOS_SABADO);
 
-  // O integral: desde 15/12/2026, com o almoço de 1h36, 7h54 × 5 mais as 4h de sábado
-  expect(cargaSemanalDe({ setor: 'Balcão', turno: 'A' })).toBe(474 * 5 + MINUTOS_SABADO);
+  // O integral: desde 15/12/2026 (meia hora a mais, almoço de 1h36), 8h24 × 5 mais as 4h de sábado
+  expect(cargaSemanalDe({ setor: 'Balcão', turno: 'A' })).toBe(504 * 5 + MINUTOS_SABADO);
 });
 
 test('quem vem ao SÁBADO soma as 4h dele', () => {
@@ -703,7 +703,7 @@ test('a PAUSA de 15 min não se bate; o ALMOÇO sim', async () => {
   // O almoço continua saindo da jornada e sendo batido
   expect(turno('A').intervalo!.desconta).toBe(true);
   expect(marcacoesDoTurno(turno('A'))).toBe(4);
-  expect(minutosDoTurno(turno('A'))).toBe(474); // 9h30 menos 1h36, desde 15/12/2026
+  expect(minutosDoTurno(turno('A'))).toBe(504); // 10h menos 1h36, desde 15/12/2026
 
   // E a regra chega na hora de cobrar a batida do dia
   const estagiarioManha = { id: 'e1', setor: 'Estágio', turno: 'E1' } as never;

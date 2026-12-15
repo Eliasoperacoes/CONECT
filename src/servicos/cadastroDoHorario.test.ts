@@ -44,25 +44,30 @@ test('o cadastro novo nasce no turno escolhido, e não sempre no A', async () =>
   expect(banco).toContain('turno: dados.turno || TURNO_PADRAO');
 });
 
-test('os horários A e B são os oficiais: 7h54 desde 15/12/2026, 8h de 01 a 14/12, 8h10 até 30/11', async () => {
+test('os horários A e B são os oficiais: 8h24 desde 15/12/2026, 8h30 em 14/12, 8h de 01 a 13/12, 8h10 até 30/11', async () => {
   const { TURNOS, minutosDoTurno, turnoDe } = await import('../tipos');
   const a = TURNOS.find((t) => t.chave === 'A')!;
   const b = TURNOS.find((t) => t.chave === 'B')!;
 
-  // Fim da escala 6x1: o A sai às 17:00, o B entra às 08:30 (Elias, 30/11/2026);
-  // almoço de 1h36 desde 15/12, sem mexer na entrada nem na saída (Elias, 14/12/2026)
+  // Fim da escala 6x1: o B entra às 08:30 (Elias, 30/11/2026); meia hora a mais
+  // na saída desde 14/12 (Elias, 15/12/2026); almoço de 1h36 desde 15/12 (14/12)
   expect([a.entrada, a.intervalo?.saida, a.intervalo?.retorno, a.saida]).toEqual([
-    '07:30', '12:30', '14:06', '17:00',
+    '07:30', '12:30', '14:06', '17:30',
   ]);
   expect([b.entrada, b.intervalo?.saida, b.intervalo?.retorno, b.saida]).toEqual([
-    '08:30', '11:00', '12:36', '18:00',
+    '08:30', '11:00', '12:36', '18:30',
   ]);
-  expect(minutosDoTurno(a)).toBe(474);
-  expect(minutosDoTurno(b)).toBe(474);
+  expect(minutosDoTurno(a)).toBe(504);
+  expect(minutosDoTurno(b)).toBe(504);
 
-  // De 01 a 14/12: já sem os 10 minutos, ainda com o almoço de 1h30
-  const aDez = turnoDe({ turno: 'A' }, '2026-12-14');
-  const bDez = turnoDe({ turno: 'B' }, '2026-12-14');
+  // 14/12: já com a meia hora na saída, ainda com o almoço de 1h30 — 8h30
+  const a14 = turnoDe({ turno: 'A' }, '2026-12-14');
+  expect([a14.saida, a14.intervalo?.retorno]).toEqual(['17:30', '14:00']);
+  expect(minutosDoTurno(a14)).toBe(510);
+
+  // De 01 a 13/12: sem os 10 minutos, sem a meia hora, com o almoço de 1h30
+  const aDez = turnoDe({ turno: 'A' }, '2026-12-13');
+  const bDez = turnoDe({ turno: 'B' }, '2026-12-13');
   expect([aDez.entrada, aDez.intervalo?.saida, aDez.intervalo?.retorno, aDez.saida]).toEqual([
     '07:30', '12:30', '14:00', '17:00',
   ]);
@@ -71,7 +76,7 @@ test('os horários A e B são os oficiais: 7h54 desde 15/12/2026, 8h de 01 a 14/
   ]);
   expect(minutosDoTurno(aDez)).toBe(480);
   expect(minutosDoTurno(bDez)).toBe(480);
-  expect(minutosDoTurno(turnoDe({ turno: 'A' }, '2026-12-15'))).toBe(474);
+  expect(minutosDoTurno(turnoDe({ turno: 'A' }, '2026-12-15'))).toBe(504);
 
   // Os dias até 30/11 continuam com o relógio de antes
   const aAntes = turnoDe({ turno: 'A' }, '2026-11-30');

@@ -410,7 +410,7 @@ export interface Turno {
  * A ESCALA DA REDE, e ela não é uma só.
  *
  * Os dois primeiros são o dia inteiro do balcão, do estoque, do
- * escritório: 8h10 com 1h30 de almoço, mais o sábado curto.
+ * escritório: 8h24 com 1h36 de almoço, mais o sábado curto.
  *
  * Os três seguintes são o estágio, e foram o que o Elias apontou. Não dá
  * para tratá-los como "o turno normal com menos horas": eles têm intervalo
@@ -419,10 +419,10 @@ export interface Turno {
  *
  * A CONTA DE CADA UM, pelo relógio e não por número escolhido:
  *
- *   A   07:30→17:00  −1h36   =  7h54   (Pirassununga)
- *   B   08:30→18:00  −1h36   =  7h54   (Pirassununga)
- *   C   08:00→17:30  −1h36   =  7h54   (filiais, almoço livre)
- *   D   08:30→18:00  −1h36   =  7h54   (filiais, almoço livre)
+ *   A   07:30→17:30  −1h36   =  8h24   (Pirassununga)
+ *   B   08:30→18:30  −1h36   =  8h24   (Pirassununga)
+ *   C   08:00→18:00  −1h36   =  8h24   (filiais, almoço livre)
+ *   D   08:30→18:30  −1h36   =  8h24   (filiais, almoço livre)
  *   E1  07:30→13:30  pausa   =  6h00
  *   E2  07:30→12:30  direto  =  5h00
  *   E3  13:00→18:00  pausa   =  5h00
@@ -441,9 +441,9 @@ export interface Turno {
 export const TURNOS: Turno[] = [
   {
     chave: 'A',
-    nome: 'Turno A · 07:30 às 17:00',
+    nome: 'Turno A · 07:30 às 17:30',
     entrada: '07:30',
-    saida: '17:00',
+    saida: '17:30',
     intervalo: { saida: '12:30', retorno: '14:06', desconta: true },
     perfil: 'integral',
     sabado: true,
@@ -451,9 +451,9 @@ export const TURNOS: Turno[] = [
   },
   {
     chave: 'B',
-    nome: 'Turno B · 08:30 às 18:00',
+    nome: 'Turno B · 08:30 às 18:30',
     entrada: '08:30',
-    saida: '18:00',
+    saida: '18:30',
     intervalo: { saida: '11:00', retorno: '12:36', desconta: true },
     perfil: 'integral',
     sabado: true,
@@ -467,9 +467,9 @@ export const TURNOS: Turno[] = [
      * é outro turno, e não o B.
      */
     chave: 'C',
-    nome: 'Turno C · 08:00 às 17:30 · filiais',
+    nome: 'Turno C · 08:00 às 18:00 · filiais',
     entrada: '08:00',
-    saida: '17:30',
+    saida: '18:00',
     intervalo: { saida: '11:00', retorno: '12:36', desconta: true, livre: true },
     perfil: 'integral',
     sabado: true,
@@ -477,9 +477,9 @@ export const TURNOS: Turno[] = [
   },
   {
     chave: 'D',
-    nome: 'Turno D · 08:30 às 18:00 · filiais',
+    nome: 'Turno D · 08:30 às 18:30 · filiais',
     entrada: '08:30',
-    saida: '18:00',
+    saida: '18:30',
     intervalo: { saida: '12:30', retorno: '14:06', desconta: true, livre: true },
     perfil: 'integral',
     sabado: true,
@@ -583,10 +583,39 @@ const HORARIOS_COM_OS_10_MINUTOS: Record<string, Pick<Turno, 'nome' | 'entrada' 
 export const TURNOS_SEM_OS_10_MINUTOS_DESDE_DEZEMBRO = Object.keys(HORARIOS_COM_OS_10_MINUTOS);
 
 /**
+ * A MEIA HORA A MAIS NA CARGA DIÁRIA (Elias, 15/12/2026).
+ *
+ * Desde 14/12/2026 A, B, C e D saem 30 minutos mais tarde — A 17:30, B e
+ * D 18:30, C 18:00 —, com a mesma entrada. As batidas de 14/12 já vinham
+ * assim: o A de Pirassununga saiu por volta das 17:30 e o sistema, ainda
+ * com a saída das 17:00, lançou +30 a +37 de hora extra para quase todos.
+ *
+ * Com o almoço de 1h36 (15/12) o dia fecha 8h24; em 14/12, ainda com o
+ * almoço de 1h30, fechou 8h30. Os dias de 01 a 13/12 continuam com a
+ * saída de antes (`HORARIOS_DE_01_A_13_DE_DEZEMBRO`).
+ *
+ * O horário próprio (turno P) também ganhou a meia hora, mas ele é dado
+ * de cada ficha, com data: muda por `meia-hora-a-mais-no-horario-proprio.sql`.
+ */
+export const MEIA_HORA_A_MAIS = '2026-12-14';
+
+/** Os horários de A, B, C e D de 01 a 13/12/2026: 8h, sem os 10 minutos e sem a meia hora. */
+const HORARIOS_DE_01_A_13_DE_DEZEMBRO: Record<string, Pick<Turno, 'nome' | 'entrada' | 'saida'>> = {
+  A: { nome: 'Turno A · 07:30 às 17:00', entrada: '07:30', saida: '17:00' },
+  B: { nome: 'Turno B · 08:30 às 18:00', entrada: '08:30', saida: '18:00' },
+  C: { nome: 'Turno C · 08:00 às 17:30 · filiais', entrada: '08:00', saida: '17:30' },
+  D: { nome: 'Turno D · 08:30 às 18:00 · filiais', entrada: '08:30', saida: '18:00' },
+};
+
+/** O dia ainda é da saída sem a meia hora? Sem data, vale o de hoje em diante. */
+export const temASaidaSemAMeiaHora = (data?: string): boolean => !!data && data < MEIA_HORA_A_MAIS;
+
+/**
  * O PRIMEIRO DIA DO ALMOÇO DE 1H36 (Elias, 14/12/2026).
  *
  * Com o fim da escala 6x1, o almoço de A, B, C e D ganhou 6 minutos:
- * 1h36, com a entrada e a saída do dia iguais — o dia fecha 7h54. Vale
+ * 1h36, com a entrada e a saída do dia iguais — o dia fechava 7h54, e com
+ * a meia hora a mais (`MEIA_HORA_A_MAIS`) fecha 8h24. Vale
  * a partir de 15/12, e não de 01/12: em dezembro quase todo mundo fez o
  * almoço de 1h30, que era o certo (399 dias de 54 pessoas, contra 73
  * perto de 1h36), e recontar daria +6 min de hora extra em cada um —
@@ -681,7 +710,7 @@ export const minutosDoTurno = (turno: Turno): number => {
   /**
    * SÓ O INTERVALO QUE DESCONTA SAI DA CONTA.
    *
-   * O almoço sai: o turno A das 07:30 às 17:00, com 1h36 de almoço, fecha 7h54.
+   * O almoço sai: o turno A das 07:30 às 17:30, com 1h36 de almoço, fecha 8h24.
    *
    * A pausa de 15 minutos do estágio fica dentro — decisão do Elias.
    * Quem entra 07:30 e sai 13:30 cumpre SEIS horas, e é o que fecha com
@@ -766,8 +795,13 @@ export const turnoDe = (
   }
   const doPerfil = turnosDoPerfil(ehDeEstagio(colaborador));
   const turno = doPerfil.find((t) => t.chave === colaborador?.turno) || doPerfil[0];
-  // Por data: até 30/11 o relógio dos 10 minutos; até 14/12 o almoço de 1h30
-  const antigo = temOs10Minutos(data) ? HORARIOS_COM_OS_10_MINUTOS[turno.chave] : undefined;
+  // Por data: até 30/11 o relógio dos 10 minutos; até 13/12 a saída sem a
+  // meia hora; até 14/12 o almoço de 1h30
+  const antigo = temOs10Minutos(data)
+    ? HORARIOS_COM_OS_10_MINUTOS[turno.chave]
+    : temASaidaSemAMeiaHora(data)
+      ? HORARIOS_DE_01_A_13_DE_DEZEMBRO[turno.chave]
+      : undefined;
   const almoco = temOAlmocoDe1h30(data) ? ALMOCO_DE_1H30[turno.chave] : undefined;
   return antigo || almoco ? { ...turno, ...antigo, ...(almoco ? { intervalo: almoco } : {}) } : turno;
 };
@@ -1127,7 +1161,7 @@ export const minutosDeDiaUtilDe = (
  * O que cada turno fecha por semana — MEDIDO, e não de memória: estes
  * números saem de `minutosDoTurno` rodando sobre `TURNOS`.
  *
- *   A / B  7h54 × 5 + 4h de sábado  = 43h30   (desde 15/12/2026; 44h até 14/12)
+ *   A / B  8h24 × 5 + 4h de sábado  = 46h00   (desde 15/12/2026; 46h30 em 14/12; 44h até 13/12)
  *   E0    6h00 × 5                 = 30h00
  *   E1     6h00 × 5                 = 30h00   (a pausa de 15min fica DENTRO)
  *   E2     5h00 × 5 + 4h de sábado  = 29h00

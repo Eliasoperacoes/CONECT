@@ -2,8 +2,9 @@
  * O ALMOÇO DE 1H36 (Elias, 14/12/2026).
  *
  * Com o fim dos 10 minutos (01/12) o almoço ganhou 6 minutos: A e D voltam
- * às 14:06, B e C às 12:36. Entrada e saída não mudaram, então o dia
- * fecha 7h54. Vale desde 15/12/2026 — os dias de 01 a 14/12 continuam
+ * às 14:06, B e C às 12:36. Entrada e saída não mudaram com ele; com a
+ * meia hora a mais na saída (desde 14/12, `meiaHoraAMais.test.ts`) o dia
+ * fecha 8h24. Vale desde 15/12/2026 — os dias de 01 a 14/12 continuam
  * contados com o almoço de 1h30, como foram vividos.
  *
  * O que se prende: a data de corte, o retorno esperado de cada lado dela,
@@ -60,30 +61,30 @@ test('a data de corte é 15/12/2026', () => {
   expect(ALMOCO_DE_1H36).toBe('2026-12-15');
 });
 
-test('14/12 (segunda): almoço de 1h30, volta às 14:00 e o dia fecha 8h', () => {
-  dia('2026-12-14', ['07:30', '12:30', '14:00', '17:00']);
+test('14/12 (segunda): almoço de 1h30, volta às 14:00 e o dia fecha 8h30', () => {
+  dia('2026-12-14', ['07:30', '12:30', '14:00', '17:30']);
   const j = jornadaDoDia('ana', '2026-12-14');
-  expect(j.minutosTrabalhados).toBe(480);
-  expect(cargaPrevistaEmMinutos(ana, '2026-12-14')).toBe(480);
+  expect(j.minutosTrabalhados).toBe(510);
+  expect(cargaPrevistaEmMinutos(ana, '2026-12-14')).toBe(510);
   expect(j.saldoMinutos).toBe(0);
   expect(hora(horariosEsperadosDoDia(ana, '2026-12-14')!.retorno_almoco)).toBe('14:00');
 });
 
-test('15/12 (terça): almoço de 1h36, volta às 14:06 e o dia fecha 7h54 em zero', () => {
-  dia('2026-12-15', ['07:30', '12:30', '14:06', '17:00']);
+test('15/12 (terça): almoço de 1h36, volta às 14:06 e o dia fecha 8h24 em zero', () => {
+  dia('2026-12-15', ['07:30', '12:30', '14:06', '17:30']);
   const j = jornadaDoDia('ana', '2026-12-15');
-  expect(j.minutosTrabalhados).toBe(474);
-  expect(cargaPrevistaEmMinutos(ana, '2026-12-15')).toBe(474);
+  expect(j.minutosTrabalhados).toBe(504);
+  expect(cargaPrevistaEmMinutos(ana, '2026-12-15')).toBe(504);
   expect(j.saldoMinutos).toBe(0);
   const esperado = horariosEsperadosDoDia(ana, '2026-12-15')!;
   expect(hora(esperado.retorno_almoco)).toBe('14:06');
-  expect(hora(esperado.saida)).toBe('17:00');
+  expect(hora(esperado.saida)).toBe('17:30');
 });
 
 test('15/12: quem ainda volta às 14:00 fez 6 minutos a mais — dentro da tolerância do dia', () => {
-  dia('2026-12-15', ['07:30', '12:30', '14:00', '17:00']);
+  dia('2026-12-15', ['07:30', '12:30', '14:00', '17:30']);
   const j = jornadaDoDia('ana', '2026-12-15');
-  expect(j.minutosTrabalhados).toBe(480);
+  expect(j.minutosTrabalhados).toBe(510);
   expect(j.saldoMinutos).toBe(0);
 });
 
@@ -101,11 +102,11 @@ test('os quatro turnos ganham os 6 minutos no almoço, e só nele', () => {
 
 test('o D que almoça às 11:00 volta às 12:36 desde 15/12 — o almoço livre também tem 1h36', () => {
   ana = pessoa('D');
-  dia('2026-12-14', ['08:30', '11:00', '12:30', '18:00']);
-  dia('2026-12-15', ['08:30', '11:00', '12:36', '18:00']);
+  dia('2026-12-14', ['08:30', '11:00', '12:30', '18:30']);
+  dia('2026-12-15', ['08:30', '11:00', '12:36', '18:30']);
   expect(hora(horariosEsperadosDoDia(ana, '2026-12-14')!.retorno_almoco)).toBe('12:30');
   expect(hora(horariosEsperadosDoDia(ana, '2026-12-15')!.retorno_almoco)).toBe('12:36');
-  expect(jornadaDoDia('ana', '2026-12-15').minutosTrabalhados).toBe(474);
+  expect(jornadaDoDia('ana', '2026-12-15').minutosTrabalhados).toBe(504);
   expect(jornadaDoDia('ana', '2026-12-15').saldoMinutos).toBe(0);
 });
 
