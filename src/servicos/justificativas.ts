@@ -523,7 +523,11 @@ export const pendenciasParaDecidir = (opcoes: { tipo?: 'ausencia' | 'folga' } = 
           bancoDados.obterColaboradorAtual(),
           item.colaborador,
           item.justificativa.tipo
-        )
+        ) &&
+        // O que é da cadeia entra pela fila da cadeia: a do RH não é a rede
+        // inteira (`ehDaMinhaFila`). O que se comprova com documento é do
+        // RH de qualquer jeito.
+        (quemDecide(item.justificativa.tipo) === 'rh' || servicoPonto.ehDaMinhaFila(item.colaborador))
     )
     .sort((a, b) => a.justificativa.dataInicio.localeCompare(b.justificativa.dataInicio));
 

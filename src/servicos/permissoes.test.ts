@@ -581,7 +581,8 @@ test('as vistas do RH continuam com as permissoes delas', async () => {
   expect(gestao).toContain('const veQr = acesso.qr;');
   const acesso = await Bun.file(new URL('./telasPorAssunto.ts', import.meta.url)).text();
   expect(acesso).toContain("(pode('banco_horas_rh') || pode('espelho_equipe')) && !temTelaDeRh");
-  expect(acesso).toContain("const qr = gestao && pode('qr_ponto');");
+  // O RH entra em "Equipe e ponto" pela equipe dele, e o QR não vem junto (15/12/2026)
+  expect(acesso).toContain("const qr = gestao && !ehDoRh(c) && pode('qr_ponto');");
   // As vistas entram na barra só com a permissão delas
   expect(gestao).toContain('...(veRede ? [');
   expect(gestao).toContain('...(veQr ? [');
@@ -761,14 +762,22 @@ test('quem e do RH ve RH e Visao & Lojas — e nada mais', async () => {
   */
   expect(lista).not.toContain("lista.push('avisos')");
 
-  // E quem é do RH, mesmo com todas as permissões ligadas, vê o RH — e só
+  // E quem é do RH, mesmo com todas as permissões ligadas, vê o RH — e só.
+  // "Equipe e ponto" só quando há gente na fila dele (Elias, 15/12/2026)
   const { acessoDe } = await import('./telasPorAssunto');
   const rh = { id: 'r', nome: 'R', nivel: 2, setor: 'RH' } as any;
-  const a = acessoDe(rh, { pode: () => true, temEquipe: true, batePonto: true });
+  const a = acessoDe(rh, { pode: () => true, temEquipe: false, batePonto: true });
   expect({ rh: a.rh, unidades: a.unidades, gestao: a.gestao, organograma: a.organograma }).toEqual({
     rh: true,
     unidades: false,
     gestao: false,
+    organograma: false,
+  });
+  const comEquipe = acessoDe(rh, { pode: () => true, temEquipe: true, batePonto: true });
+  expect({ gestao: comEquipe.gestao, qr: comEquipe.qr, unidades: comEquipe.unidades, organograma: comEquipe.organograma }).toEqual({
+    gestao: true,
+    qr: false,
+    unidades: false,
     organograma: false,
   });
 });

@@ -282,7 +282,8 @@ test('as abas que o RH NAO ve saem da barra e da lista juntas', async () => {
    * se alguma escapar dela, a barra mostra ao RH uma aba que não é dele.
    */
   const acesso = await Bun.file(new URL('./telasPorAssunto.ts', import.meta.url)).text();
-  expect(acesso).toMatch(/const gestao =\s*gerencia &&\s*!ehDoRh\(c\)/);
+  // "Equipe e ponto" o RH só tem pela equipe dele (15/12/2026): nada de rede nem QR por ela
+  expect(acesso).toMatch(/const gestao =\s*gerencia &&\s*\(ehDoRh\(c\)\s*\?\s*lideraNaGestao/);
   expect(acesso).toContain("unidades: gerencia && !ehDoRh(c) && pode('visao_lojas')");
   expect(acesso).toContain("organograma: gerencia && !ehDoRh(c) && pode('organograma')");
 });

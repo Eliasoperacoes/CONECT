@@ -20,6 +20,7 @@
 import {
   Colaborador,
   cuidaDePessoas,
+  ehDoRh,
   NIVEL_COLABORADOR,
   NIVEL_LIDER_SETOR,
   NIVEL_GERENTE,
@@ -230,6 +231,30 @@ export const deveSerAvisadoSobre = (
 
   return acima.some((c) => c.id === quem.id);
 };
+
+/**
+ * `alvo` entra na fila de "Equipe e ponto" de `quem`?
+ *
+ * Para quase todos é a própria alçada (`temAlcadaSobre`): quem aprova
+ * acompanha. A exceção é quem é do RH. A alçada dele é a rede inteira — é
+ * a rede de segurança —, e a fila de equipe com a rede inteira seria a
+ * fila de todos os líderes junta.
+ *
+ * Por isso a fila do RH é a da cadeia, mais quem está sem ninguém acima:
+ * a mesma resposta do sino (`deveSerAvisadoSobre`). Faltava a tela. A Dani
+ * era avisada das horas das subordinadas, tocava no aviso e não tinha
+ * onde aprovar: "Equipe e ponto" não existia para o RH (Elias, 15/12/2026).
+ *
+ * Diretoria e TI seguem com a rede inteira, como antes. A alçada não
+ * muda para ninguém: o RH continua corrigindo e decidindo sobre qualquer
+ * pessoa pela tela de RH. Muda só a lista que aparece aqui.
+ */
+export const ehDaMinhaFila = (
+  quem: Colaborador,
+  alvo: Colaborador,
+  todos: Colaborador[]
+): boolean =>
+  ehDoRh(quem) ? deveSerAvisadoSobre(quem, alvo, todos) : temAlcadaSobre(quem, alvo, todos);
 
 /**
  * Pode-se pendurar `alvo` sob `candidato`?

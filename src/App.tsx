@@ -1306,7 +1306,7 @@ export default function App() {
   const acessoWeb = useMemo(() => {
     const contexto = {
       pode: (chave: string) => podeUsar(chave, colaboradorAtual),
-      temEquipe: autenticado && servicoPonto.obterColaboradoresVisiveis().length > 1,
+      temEquipe: autenticado && servicoPonto.temFilaDeEquipe(),
       batePonto: batePonto(colaboradorAtual),
       confereCartoes,
     };

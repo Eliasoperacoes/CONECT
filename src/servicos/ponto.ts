@@ -73,7 +73,7 @@ import { podeUsar } from './permissoes';
  */
 import { agora as agoraSincronizado } from './relogio';
 import { linhasDeIdentificacao, contatoEmLinha } from './fichaColaborador';
-import { temAlcadaSobre, regraAutomaticaDeAlcada, deveSerAvisadoSobre } from './organograma';
+import { temAlcadaSobre, regraAutomaticaDeAlcada, deveSerAvisadoSobre, ehDaMinhaFila } from './organograma';
 import { aplicarTolerancia, auditarDia } from './toleranciaDoPonto';
 import {
   avisarPedidoDePonto,
@@ -1689,6 +1689,16 @@ class ServicoPonto {
   }
 
   /**
+   * Os pontos incompletos da fila de "Equipe e ponto" — a parte da tela e
+   * o número da aba perguntam AQUI, para não divergirem. A busca de cima
+   * fica com a alçada inteira: os espelhos da rede, na tela de RH, a usam.
+   */
+  async buscarPontosIncompletosDaMinhaFila(dataInicio: string, dataFim: string): Promise<PontoIncompleto[]> {
+    const lista = await this.buscarPontosIncompletos(dataInicio, dataFim);
+    return lista.filter((p) => this.ehDaMinhaFila(p.colaborador));
+  }
+
+  /**
    * AS MARCAÇÕES FORA DA JORNADA QUE ESPERAM DECISÃO — perguntadas ao banco,
    * que filtra pela alçada de quem pergunta (`posso_decidir_jornada`).
    * Vazia sem o SQL rodado, e no modo local, que não tem registro legal.
@@ -1699,7 +1709,8 @@ class ServicoPonto {
     if (!linhas) return [];
     return linhas.flatMap((o) => {
       const colaborador = bancoDados.obterColaboradorPorId(o.colaborador_id);
-      if (!colaborador) return [];
+      // O banco filtra pela alçada; a fila do RH é a cadeia (`ehDaMinhaFila`)
+      if (!colaborador || !this.ehDaMinhaFila(colaborador)) return [];
       return [
         {
           cnpj: o.cnpj_empregador,
@@ -2607,9 +2618,26 @@ class ServicoPonto {
       }))
       .filter(
         (item): item is { ajuste: AjusteJornada; colaborador: Colaborador } =>
-          !!item.colaborador && this.podeDecidirSobre(item.colaborador)
+          // A fila do RH é a da cadeia dele, não a da rede (`ehDaMinhaFila`)
+          !!item.colaborador && this.ehDaMinhaFila(item.colaborador)
       )
       .sort((a, b) => a.ajuste.data.localeCompare(b.ajuste.data));
+  }
+
+  /**
+   * Esta pessoa entra nas listas de "Equipe e ponto" de quem está logado?
+   *
+   * Igual a `podeDecidirSobre` para todos, menos o RH: a alçada dele é a
+   * rede, e a fila dele é a cadeia (regra em `ehDaMinhaFila`).
+   */
+  ehDaMinhaFila(alvo: Colaborador): boolean {
+    return ehDaMinhaFila(bancoDados.obterColaboradorAtual(), alvo, bancoDados.obterColaboradores());
+  }
+
+  /** Há alguém, além de mim, nas listas de "Equipe e ponto"? */
+  temFilaDeEquipe(): boolean {
+    const eu = bancoDados.obterColaboradorAtual();
+    return this.obterColaboradoresVisiveis().some((c) => c.id !== eu.id && this.ehDaMinhaFila(c));
   }
 
   /** Aprova ou recusa. Só entra no banco de horas o que for aprovado. */

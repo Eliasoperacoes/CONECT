@@ -289,7 +289,7 @@ export const PainelGestao: React.FC<Props> = ({
      */
     return servicoPonto
       .obterResumoDoPeriodo(dataInicio, dataFim)
-      .filter((r) => servicoPonto.podeDecidirSobre(r.colaborador));
+      .filter((r) => servicoPonto.ehDaMinhaFila(r.colaborador));
   }, [dataInicio, dataFim, colaboradorAtual.id, versao]);
 
   const termo = busca.trim().toLowerCase();
@@ -317,7 +317,7 @@ export const PainelGestao: React.FC<Props> = ({
   useEffect(() => {
     let vivo = true;
     const { inicio, fim } = periodoDosPontosIncompletos(dataDeHoje());
-    servicoPonto.buscarPontosIncompletos(inicio, fim).then((lista) => vivo && setIncompletos(lista.length));
+    servicoPonto.buscarPontosIncompletosDaMinhaFila(inicio, fim).then((lista) => vivo && setIncompletos(lista.length));
     return () => {
       vivo = false;
     };

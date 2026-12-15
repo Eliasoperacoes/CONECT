@@ -20,6 +20,7 @@ import {
   minhaEquipe,
   regraAutomaticaDeAlcada,
   estaPosicionado,
+  ehDaMinhaFila,
 } from './organograma';
 
 const pessoa = (
@@ -353,4 +354,30 @@ test('gerente de outra loja não aparece na equipe de ninguém por engano', () =
 test('desligado some da equipe', () => {
   const SAIU = pessoa('saiu', 1, { ativo: false, responsavelId: 'gerente' });
   expect(minhaEquipe(GERENTE, [...REDE, SAIU]).map((c) => c.id)).not.toContain('saiu');
+});
+
+test('A FILA DO RH É A CADEIA DELE, NÃO A REDE (15/12/2026)', () => {
+  // A Dani lidera a Bia; a Ana é do líder; o Pedro não tem ninguém acima
+  const DANI = pessoa('dani', 2, { setor: 'RH' });
+  const BIA = pessoa('bia', 1, { setor: 'RH', responsavelId: 'dani' });
+  const rede = [...REDE, DANI, BIA];
+
+  expect(ehDaMinhaFila(DANI, BIA, rede)).toBe(true);
+  // Ela lidera: aprova as próprias horas, como qualquer líder
+  expect(ehDaMinhaFila(DANI, DANI, rede)).toBe(true);
+  // Sem aprovador, cai nela, como o sino já fazia
+  expect(ehDaMinhaFila(DANI, PEDRO, rede)).toBe(true);
+  // A do líder não: a fila dela não é a de todos os líderes
+  expect(ehDaMinhaFila(DANI, ANA, rede)).toBe(false);
+  // A alçada não muda: continua decidindo sobre a Ana pela tela de RH
+  expect(temAlcadaSobre(DANI, ANA, rede)).toBe(true);
+
+  // Para quem não é do RH, a fila é a alçada — o TI segue com a rede inteira
+  const TI = pessoa('ti', 5, { setor: 'TI' });
+  for (const quem of [LIDER, GERENTE, TI]) {
+    for (const alvo of rede) {
+      expect(ehDaMinhaFila(quem, alvo, [...rede, TI])).toBe(temAlcadaSobre(quem, alvo, [...rede, TI]));
+    }
+  }
+  expect(ehDaMinhaFila(TI, ANA, [...rede, TI])).toBe(true);
 });

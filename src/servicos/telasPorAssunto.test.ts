@@ -81,6 +81,21 @@ test('RH: o trabalho do RH, sem a tela de equipe nem as lojas', () => {
   );
 });
 
+test('RH COM EQUIPE NA FILA: ganha "Equipe e ponto" para aprovar as horas dela — e só isso (15/12/2026)', () => {
+  // A Dani tinha subordinadas, era avisada das horas delas e não tinha onde aprovar
+  const comEquipe = ver(2, 'RH', true, true);
+  expect(comEquipe).toContain('equipe_pendencias');
+  expect(comEquipe).toContain('equipe_banco');
+  // O resto continua como era: o QR e as lojas não são do RH
+  expect(comEquipe).not.toContain('qr_ponto');
+  expect(comEquipe).not.toContain('unidades');
+  expect(comEquipe).toEqual(ordenar([...ver(2, 'RH', false, true), 'equipe_banco', 'equipe_pendencias']));
+  // No nível 3 o catálogo já dá o QR por padrão: mesmo assim ele não vem pela equipe
+  const nivel3 = ver(3, 'RH', true, true);
+  expect(nivel3).toContain('equipe_pendencias');
+  expect(nivel3).not.toContain('qr_ponto');
+});
+
 test('AS PRÓPRIAS AUSÊNCIAS NUMA ABA SÓ: quem pede pelo ponto acompanha ali; o gerente vê os cartões', () => {
   const colaborador = ver(1, 'Balcão', false, true);
   expect(colaborador).toContain('pedir_ausencia');

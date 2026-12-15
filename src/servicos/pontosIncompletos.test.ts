@@ -45,8 +45,9 @@ test('a parte existe na aba Pendências, com o número de dias, ao lado de Aprov
   expect(gestao).toContain('contadorDasPendencias(totaisDasPendencias)');
   expect(pendencias).toContain('totais.incompletos + totais.aprovar');
   expect(pendencias).toContain("incompletos: { rotulo: 'Pontos incompletos'");
-  // O número vem do banco, e a própria parte o atualiza quando a batida é lançada
-  expect(gestao).toContain('servicoPonto.buscarPontosIncompletos(inicio, fim)');
+  // O número vem do banco, e a própria parte o atualiza quando a batida é lançada.
+  // A mesma busca da parte — a da fila (no RH, a cadeia dele; 15/12/2026)
+  expect(gestao).toContain('servicoPonto.buscarPontosIncompletosDaMinhaFila(inicio, fim)');
   expect(gestao).toContain('aoMudarIncompletos={setIncompletos}');
   expect(pendencias).toContain(
     '<PontosIncompletos colaboradorAtual={colaboradorAtual} aoMudarTotal={aoMudarIncompletos} />'
@@ -65,7 +66,7 @@ test('UMA ação por dia, que abre as batidas do dia — e não um botão por ba
   expect(tela).toContain('batidasDoDia(aberto).map((b)');
   expect(tela).toContain('servicoPonto.completarDia({');
   // Perguntado ao banco, e não ao cache: lido do cache, a lista oscilava
-  expect(tela).toContain('servicoPonto.buscarPontosIncompletos(periodo.inicio, periodo.fim)');
+  expect(tela).toContain('servicoPonto.buscarPontosIncompletosDaMinhaFila(periodo.inicio, periodo.fim)');
   expect(tela).not.toContain('obterPontosIncompletos(');
   // Os horários do dia vêm com o ponto, não do cache
   expect(tela).toContain('hora: p.horas[tipo] || null');

@@ -73,10 +73,11 @@ export const CicloSemanal: React.FC<Props> = ({ colaboradorAtual, aoEscolherPeri
     ).padStart(2, '0')}`;
   }, [deslocamento]);
 
-  const relacao = useMemo(
-    () => servicoPonto.relacaoSemanalDaEquipe(dataDeReferencia),
-    [dataDeReferencia]
-  );
+  const relacao = useMemo(() => {
+    const r = servicoPonto.relacaoSemanalDaEquipe(dataDeReferencia);
+    // A relação vem pela alçada, que no RH é a rede; aqui é a fila dele
+    return { ...r, linhas: r.linhas.filter((l) => servicoPonto.ehDaMinhaFila(l.colaborador)) };
+  }, [dataDeReferencia]);
 
   const totais = useMemo(() => {
     const comPendencia = relacao.linhas.filter((l) => l.diasComPendencia.length > 0);

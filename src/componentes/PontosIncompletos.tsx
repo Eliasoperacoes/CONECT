@@ -95,7 +95,7 @@ export const PontosIncompletos: React.FC<Props> = ({ colaboradorAtual, aoMudarTo
   useEffect(() => servicoPonto.assinarAlteracoes(() => setVersao((v) => v + 1)), []);
   useEffect(() => {
     let vivo = true;
-    servicoPonto.buscarPontosIncompletos(periodo.inicio, periodo.fim).then((lista) => {
+    servicoPonto.buscarPontosIncompletosDaMinhaFila(periodo.inicio, periodo.fim).then((lista) => {
       if (!vivo) return;
       setPontos(lista);
       setCarregando(false);

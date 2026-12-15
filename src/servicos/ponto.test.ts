@@ -902,6 +902,26 @@ test('a fila mostra só quem eu respondo', async () => {
   expect(filaDaGerente.map((p) => p.colaborador.nome).sort()).toEqual(['Pedro', 'Sônia']);
 });
 
+test('A FILA DO RH É A EQUIPE DELE: a subordinada entra, a do líder não (15/12/2026)', async () => {
+  // A Dani tinha subordinadas e não tinha onde aprovar as horas delas
+  const DANI = { ...ANA, id: 'colab-dani', nome: 'Dani', login: 'dani', nivel: 2, setor: 'RH', cargo: 'RH' };
+  const BIA = { ...ANA, id: 'colab-bia', nome: 'Bia', login: 'bia', nivel: 1, setor: 'RH', cargo: 'Auxiliar', responsavelId: 'colab-dani' };
+  montarEquipe(PEDRO);
+  equipe = [...equipe, DANI, BIA];
+  await fecharJornada(PEDRO, '2026-09-16', '08:00', '18:00');
+  await fecharJornada(BIA, '2026-09-16', '08:00', '18:00');
+
+  colaboradorLogado = DANI;
+  expect(servicoPonto.obterPendenciasParaDecidir().map((p) => p.colaborador.nome)).toEqual(['Bia']);
+  expect(servicoPonto.temFilaDeEquipe()).toBe(true);
+  // O Pedro é da Sônia: fora da fila dela, mas a alçada de RH continua
+  expect(servicoPonto.podeDecidirSobre(PEDRO as any)).toBe(true);
+
+  // A líder segue com a fila dela, sem a Bia
+  colaboradorLogado = LIDER_BALCAO;
+  expect(servicoPonto.obterPendenciasParaDecidir().map((p) => p.colaborador.nome)).toEqual(['Pedro']);
+});
+
 test('decisão tomada não é reaberta por uma nova apuração', async () => {
   montarEquipe(PEDRO);
   await fecharJornada(PEDRO, '2026-09-16', '08:00', '18:00');

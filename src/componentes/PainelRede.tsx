@@ -165,7 +165,7 @@ export const PainelRede: React.FC<PropsPainelRede> = ({
   const equipeDeQuemAbre = servicoPonto.obterColaboradoresVisiveis().length;
 
   /** Aba de equipe vazia não é permissão, é ruído: só aparece com equipe. */
-  const temEquipe = equipeDeQuemAbre > 1;
+  const temEquipe = servicoPonto.temFilaDeEquipe();
 
   /**
    * As abas que esta pessoa realmente tem, na ordem em que aparecem.
@@ -185,10 +185,11 @@ export const PainelRede: React.FC<PropsPainelRede> = ({
   const cuidaDeRh = cuidaDePessoas(colaboradorAtual);
 
   /**
-   * Quem é do RH tem TRÊS abas: a dele, Visão & Lojas e Avisos.
+   * Quem é do RH tem a aba dele — e "Equipe & Ponto" só quando há gente na
+   * fila dele (as subordinadas, desde 15/12/2026; `acessoDe`).
    *
-   * Organograma e Equipe & Ponto não são trabalho dele — e a tela de RH já
-   * reúne o que ele abre todo dia. Repare que isto NÃO usa
+   * Organograma não é trabalho dele — e a tela de RH já reúne o que ele
+   * abre todo dia. Repare que isto NÃO usa
    * `cuidaDePessoas`: essa função também vale para Diretoria e TI, e
    * amarrar aqui tiraria o organograma do Administrador, que é justamente
    * quem posiciona as pessoas nele.

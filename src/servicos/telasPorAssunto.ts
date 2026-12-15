@@ -64,7 +64,7 @@ export type TelaId =
 export interface ContextoDoAcesso {
   /** `podeUsar(chave, pessoa)` — o catálogo de permissões. */
   pode: (chave: string) => boolean;
-  /** Tem alguém abaixo na cadeia? (`obterColaboradoresVisiveis().length > 1`) */
+  /** Tem alguém, além de si, na fila de "Equipe e ponto"? (`servicoPonto.temFilaDeEquipe()`) */
   temEquipe: boolean;
   /** Bate ponto? (`batePonto`) — quem não bate não tem espelho nem folga. */
   batePonto: boolean;
@@ -92,24 +92,35 @@ export const acessoDe = (c: Colaborador, ctx: ContextoDoAcesso) => {
   const temTelaDeRh = cuidaDePessoas(c) && pode('rh_pessoal');
 
   /**
-   * "Equipe e ponto" — só para quem não é do setor de RH (PainelRede).
+   * "Equipe e ponto" — para o RH, só com equipe na fila dele (abaixo).
    *
    * Não é só "tenho equipe": o banco de horas da rede e o cartaz de QR
    * moram aqui. Um gerente sem ninguém cadastrado abaixo dele ainda precisa
    * do cartaz da loja — sem o `||` do QR, ele o perderia sem aviso.
    */
+  const lideraNaGestao = (pode('painel_gestao') || pode('aprovar_jornadas')) && temEquipe;
+
+  /**
+   * O RH ENTRA AQUI SÓ PELA EQUIPE DELE (Elias, 15/12/2026).
+   *
+   * Era "só para quem não é do RH", e a Dani, que tem subordinadas no
+   * organograma, ficou sem onde aprovar as horas delas: o sino a avisava
+   * e levava a uma tela que ela não tinha. Agora ela tem "Equipe e ponto"
+   * quando há gente na fila dela (`temFilaDeEquipe`: a cadeia, mais quem
+   * está sem aprovador). O banco de horas da rede e o cartaz de QR
+   * continuam fora — esses ela tem pela tela de RH.
+   */
   const gestao =
     gerencia &&
-    !ehDoRh(c) &&
-    ((((pode('painel_gestao') || pode('aprovar_jornadas')) && temEquipe) ||
-      pode('banco_horas_rh') ||
-      pode('qr_ponto')) as boolean);
+    (ehDoRh(c)
+      ? lideraNaGestao
+      : ((lideraNaGestao || pode('banco_horas_rh') || pode('qr_ponto')) as boolean));
 
   /** As abas de dentro de "Equipe e ponto" (PainelGestao). */
   const equipe = gestao && temEquipe;
   const escalaDaEquipe = gestao && pode('escala_folgas') && !temTelaDeRh;
   const redeNaGestao = gestao && (pode('banco_horas_rh') || pode('espelho_equipe')) && !temTelaDeRh;
-  const qr = gestao && pode('qr_ponto');
+  const qr = gestao && !ehDoRh(c) && pode('qr_ponto');
 
   return {
     gerencia,
