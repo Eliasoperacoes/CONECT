@@ -331,9 +331,16 @@ const lerCredmoura = (linhas: unknown[][]): LeituraDoExtrato => {
       autorizacao: texto(l[c.autorizacao]),
       parcela: null,
       parcelas: vezes ? Number(vezes[1]) : 1,
-      valorBruto: centavos(exigir(lerNumero(l[c.valor]), 'valor ilegível', n)),
+      /**
+       * O "Valor" da Credmoura é o LÍQUIDO: o que caiu na conta, já sem a
+       * taxa. Lido como bruto, toda venda virava "valor diferente" do RSYS
+       * (que manda o bruto) — 11 de 13 em Pirassununga, sempre 1,99% a
+       * menos no débito e no crédito à vista e 4,89% no parcelado (Dani,
+       * 16/12/2026). Como líquido, o cruzamento já desconta a taxa.
+       */
+      valorBruto: null,
       taxa: null,
-      valorLiquido: null,
+      valorLiquido: centavos(exigir(lerNumero(l[c.valor]), 'valor ilegível', n)),
       evento: texto(c.tipo < 0 ? null : l[c.tipo]),
     });
   });

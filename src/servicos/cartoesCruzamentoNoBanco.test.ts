@@ -227,7 +227,8 @@ beforeAll(async () => {
     'fin',
     'Pirassununga',
     extrato(
-      [linha({ estabelecimento: 'CREDMOURA 44006113', autorizacao: 'CM0001', dataVenda: '2026-12-03', parcela: null, parcelas: 4, valorBruto: 400 })],
+      // O "Valor" da Credmoura é o líquido: 4,89% abaixo do bruto de R$ 400 do RSYS (Dani, 16/12/2026)
+      [linha({ estabelecimento: 'CREDMOURA 44006113', autorizacao: 'CM0001', dataVenda: '2026-12-03', parcela: null, parcelas: 4, valorLiquido: 380.44 })],
       { formato: 'credmoura', cobre: 'vendas', porVenda: true, adquirente: 'CREDMOURA' }
     )
   );
@@ -264,10 +265,10 @@ describe('o cruzamento, ao chegar o extrato', () => {
     expect(await pares()).toEqual([
       { valor: '100.00', parcela_id: '1-10011', como: 'autorizacao' },
       { valor: '250.00', parcela_id: '1-10051', como: 'valor' },
-      { valor: '400.00', parcela_id: '1-10111', como: 'autorizacao' },
-      { valor: '400.00', parcela_id: '1-10112', como: 'autorizacao' },
-      { valor: '400.00', parcela_id: '1-10113', como: 'autorizacao' },
-      { valor: '400.00', parcela_id: '1-10114', como: 'autorizacao' },
+      { valor: '380.44', parcela_id: '1-10111', como: 'autorizacao' },
+      { valor: '380.44', parcela_id: '1-10112', como: 'autorizacao' },
+      { valor: '380.44', parcela_id: '1-10113', como: 'autorizacao' },
+      { valor: '380.44', parcela_id: '1-10114', como: 'autorizacao' },
       { valor: '97.50', parcela_id: '1-10122', como: 'autorizacao' },
     ]);
   });

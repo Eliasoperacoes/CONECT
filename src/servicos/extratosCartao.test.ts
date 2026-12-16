@@ -125,10 +125,18 @@ describe('Credmoura, vendas', () => {
     const e = lido(reconhecerExtrato({ abas: { Vendas: credmoura } }));
     expect(e).toMatchObject({ formato: 'credmoura', cobre: 'vendas', porVenda: true, inicio: '2026-12-09', fim: '2026-12-10' });
     expect(e.estabelecimentos).toEqual(['CREDMOURA 90000001', 'CREDMOURA 90000002']);
-    expect(e.linhas.map((l) => [l.dataVenda, l.tipo, l.parcela, l.parcelas, l.valorBruto, l.autorizacao])).toEqual([
+    expect(e.linhas.map((l) => [l.dataVenda, l.tipo, l.parcela, l.parcelas, l.valorLiquido, l.autorizacao])).toEqual([
       ['2026-12-10', 'credito', null, 4, 400, 'X1Y2Z3'],
       ['2026-12-09', 'debito', null, 1, 55.5, '654321'],
     ]);
+  });
+
+  test('o "Valor" da Credmoura é o LÍQUIDO, não o bruto (Dani, 16/12/2026)', () => {
+    // Lido como bruto, toda venda virava "valor diferente" do RSYS: o
+    // extrato vinha 1,99% (à vista) ou 4,89% (parcelado) abaixo — a taxa.
+    const e = lido(reconhecerExtrato({ abas: { Vendas: credmoura } }));
+    expect(e.linhas.every((l) => l.valorBruto === null)).toBe(true);
+    expect(e.linhas.map((l) => l.valorLiquido)).toEqual([400, 55.5]);
   });
 
   test('lida de um .xlsx de verdade', async () => {
