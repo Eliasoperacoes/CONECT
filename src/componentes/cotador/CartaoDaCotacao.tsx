@@ -16,7 +16,7 @@
  * Os dados chegam prontos (cotar.ts: blocosPorFornecedor, resumoDoCartao);
  * aqui só se desenha. Custo e fator chegam nulos para quem não vê custo.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -113,6 +113,19 @@ const BotaoEncomendar: React.FC<{ aoTocar: () => void; rotulo: string }> = ({ ao
   </button>
 );
 
+/**
+ * O QUE O "ENCOMENDAR" DE UM BLOCO B2B FAZ. Sem o fator do Callcenter não há
+ * preço para encomendar (Elias, 26/10/2026), mas o botão fica: tocar nele
+ * leva ao campo do fator. Escondido, o Werique Gonçalves de Sousa
+ * (Callcenter) cotou em 17/12/2026 e não achou como encomendar.
+ * Sem quem encomende (sem banco), não há botão.
+ */
+export const oQueOEncomendarFaz = (
+  aoEncomendar: ((item: ItemParaEncomendar) => void) | undefined,
+  semPreco: boolean,
+  aoPedirFator: () => void
+): ((item: ItemParaEncomendar) => void) | undefined => (!aoEncomendar ? undefined : semPreco ? () => aoPedirFator() : aoEncomendar);
+
 /** A oferta de um B2B → o que a janela de encomendar precisa (e como o banco a acha de novo). */
 const itemDaOferta = (o: Oferta, nome: string, codigoCotado: string, ehSimilar: boolean, marca: string | null, descricao: string | null, fator: number | null): ItemParaEncomendar => ({
   codigo: o.codigo,
@@ -138,11 +151,12 @@ const BlocoFornecedor: React.FC<{
   /** Callcenter: o número grande é custo + frete até ele digitar o fator; com o fator, a venda dele */
   montaPreco?: boolean;
   fator?: number | null;
-}> = ({ b, nome, melhor, mostraCusto, codigoCotado, aoEncomendar, montaPreco = false, fator = null }) => {
+  /** Callcenter sem o fator: o Encomendar leva ao campo do fator */
+  aoPedirFator?: () => void;
+}> = ({ b, nome, melhor, mostraCusto, codigoCotado, aoEncomendar, montaPreco = false, fator = null, aoPedirFator = () => {} }) => {
   const [aberto, setAberto] = useState(false);
   const semPreco = montaPreco && fator == null;
-  // Sem o fator digitado não há preço para encomendar
-  const encomendar = semPreco ? undefined : aoEncomendar;
+  const encomendar = oQueOEncomendarFaz(aoEncomendar, semPreco, aoPedirFator);
   const o = b.peca;
   const s = situacaoDa(o);
   const tipos = o && o.tipos.length > 1 ? o.tipos : null;
@@ -401,6 +415,14 @@ export const CartaoDaCotacao: React.FC<{
   const fator = montaPreco ? lerFator(textoDoFator) : null;
   const fatorInvalido = montaPreco && textoDoFator.trim() !== '' && fator == null;
   const semPreco = montaPreco && fator == null;
+  // Tocou em Encomendar sem o fator: o cursor vai ao campo, com o porquê
+  const campoDoFator = useRef<HTMLInputElement>(null);
+  const [pediuOFator, setPediuOFator] = useState(false);
+  const pedirOFator = () => {
+    setPediuOFator(true);
+    campoDoFator.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    campoDoFator.current?.focus({ preventScroll: true });
+  };
   const visto = useMemo(() => (cartao && montaPreco ? comFatorDoVendedor(cartao, fator) : cartao), [cartao, montaPreco, fator]);
   // Os fatores das marcas com estoque: a dica do campo
   const sugestoes = useMemo(
@@ -639,19 +661,31 @@ export const CartaoDaCotacao: React.FC<{
               <label className="flex items-center gap-2 text-xs text-[var(--c-texto-3)]">
                 <span className="font-bold text-[var(--c-texto)]">Fator</span>
                 <input
+                  ref={campoDoFator}
                   value={textoDoFator}
                   onChange={(e) => setTextoDoFator(e.target.value)}
                   inputMode="decimal"
-                  placeholder={sugestoes.length ? mostrarFator(sugestoes[0]) : '1,80'}
+                  // Vazio tem de parecer vazio: "1,80" em cinza parecia o fator já posto (17/12/2026)
+                  placeholder="—"
                   aria-invalid={fatorInvalido}
                   aria-describedby={`fator-${codigo}`}
                   className={`h-8 w-16 rounded-lg border bg-[var(--c-superficie)] px-2 text-center text-sm font-bold tabular-nums text-[var(--c-texto)] outline-none placeholder:font-medium placeholder:text-[var(--c-texto-3)] focus:border-[var(--c-acento)] ${
-                    fatorInvalido ? 'border-[var(--c-erro)]' : 'border-[var(--c-borda)]'
+                    fatorInvalido
+                      ? 'border-[var(--c-erro)]'
+                      : pediuOFator && semPreco
+                        ? 'border-[var(--c-acento)] ring-2 ring-[var(--c-acento-suave)]'
+                        : 'border-[var(--c-borda)]'
                   }`}
                 />
-                <span id={`fator-${codigo}`} className={fatorInvalido ? 'text-[var(--c-erro)]' : ''}>
+                <span
+                  id={`fator-${codigo}`}
+                  className={fatorInvalido ? 'text-[var(--c-erro)]' : pediuOFator && semPreco ? 'font-bold text-[var(--c-acento)]' : ''}
+                  aria-live="polite"
+                >
                   {fatorInvalido
                     ? 'de 1,00 a 5,00'
+                    : pediuOFator && semPreco
+                      ? `Digite o fator para encomendar${sugestoes.length ? ` (sugestão ${mostrarFator(sugestoes[0])})` : ''}`
                     : sugestoes.length === 1
                       ? `sugestão ${mostrarFator(sugestoes[0])}`
                       : sugestoes.length > 1
@@ -693,6 +727,7 @@ export const CartaoDaCotacao: React.FC<{
                 aoEncomendar={aoEncomendar}
                 montaPreco={montaPreco}
                 fator={fator}
+                aoPedirFator={pedirOFator}
               />
             ))}
             {!visiveis.length && !solicitacao && (
