@@ -37,6 +37,8 @@ import {
   type ParcelaNaDivergencia,
   type ServicoDeDivergencias,
   type TipoDeDivergencia,
+  emReais,
+  ordemDaDivergencia,
 } from '../servicos/divergenciasCartao';
 import { EstadoVazio, FiltroSegmentado, classeDoBotao } from './PadraoWeb';
 
@@ -44,8 +46,7 @@ const quando = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 const dia = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
 const diaCurto = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(2, 4)}` : '—');
-const reais = (n: number | null | undefined) =>
-  n === null || n === undefined ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const reais = emReais;
 
 /** A cor de cada tipo: vermelho é erro de lançamento; âmbar, falta conferir; azul, escolher o par. */
 const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
@@ -56,6 +57,7 @@ const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
   so_extrato: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   so_rsys: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   confirmar_par: 'text-[var(--c-info)] bg-[color-mix(in_srgb,var(--c-info)_14%,transparent)]',
+  mesma_venda: 'text-[var(--c-info)] bg-[color-mix(in_srgb,var(--c-info)_14%,transparent)]',
   cancelada_na_maquininha: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
 };
 
@@ -234,10 +236,11 @@ const DetalheDaDivergencia: React.FC<{
   posicao: string;
   aoFechar: (motivo: string) => Promise<void>;
   aoConfirmar: (parcela: string) => Promise<void>;
+  aoRecusar: (parcela: string) => Promise<void>;
   aoAnterior?: () => void;
   aoProxima?: () => void;
   aoSair?: () => void;
-}> = ({ d, posicao, aoFechar, aoConfirmar, aoAnterior, aoProxima, aoSair }) => {
+}> = ({ d, posicao, aoFechar, aoConfirmar, aoRecusar, aoAnterior, aoProxima, aoSair }) => {
   const [fechando, setFechando] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [ocupado, setOcupado] = useState(false);
@@ -257,6 +260,8 @@ const DetalheDaDivergencia: React.FC<{
   const vendas = vendasDasParcelas(d.rsys);
   const candidatos = vendasDasParcelas(d.candidatos);
   const aberta = !d.fechadaEm;
+  const ordem = ordemDaDivergencia(d);
+  const autorizacaoEmJogo = d.tipo === 'autorizacao_divergente' || d.tipo === 'mesma_venda';
 
   return (
     <article className="flex h-full min-h-0 flex-1 flex-col">
@@ -299,7 +304,12 @@ const DetalheDaDivergencia: React.FC<{
         <h2 className="mt-1.5 text-base font-extrabold text-[var(--c-texto)]">
           {d.loja} · {d.maquininha ?? '—'}
         </h2>
-        {aberta && <p className="mt-1 text-xs leading-5 text-[var(--c-texto-2)]">{O_QUE_FAZER[d.tipo]}</p>}
+        {aberta && ordem && (
+          <p className="mt-2 rounded-xl border border-[color-mix(in_srgb,var(--c-erro)_35%,transparent)] bg-[color-mix(in_srgb,var(--c-erro)_8%,transparent)] px-3 py-2 text-sm font-extrabold leading-5 text-[var(--c-texto)]">
+            {ordem}
+          </p>
+        )}
+        {aberta && <p className="mt-1.5 text-xs leading-5 text-[var(--c-texto-2)]">{O_QUE_FAZER[d.tipo]}</p>}
 
         <div className={`mt-4 grid grid-cols-1 gap-4 ${vendas.length && d.extrato.length ? '2xl:grid-cols-2' : ''}`}>
           {d.extrato.length > 0 && (
@@ -307,7 +317,7 @@ const DetalheDaDivergencia: React.FC<{
               <Rotulo>No extrato</Rotulo>
               <div className="flex flex-col gap-2">
                 {d.extrato.map((l, i) => (
-                  <LinhaDoExtrato key={i} l={l} destacarAutorizacao={d.tipo === 'autorizacao_divergente'} />
+                  <LinhaDoExtrato key={i} l={l} destacarAutorizacao={autorizacaoEmJogo} />
                 ))}
               </div>
             </section>
@@ -328,6 +338,44 @@ const DetalheDaDivergencia: React.FC<{
             </section>
           )}
         </div>
+
+        {d.tipo === 'mesma_venda' && candidatos.length > 0 && (
+          <section className="mt-4">
+            <Rotulo>{aberta ? 'A venda do RSYS que pode ser' : 'A venda sugerida'}</Rotulo>
+            <div className="flex flex-col gap-2">
+              {candidatos.map((v) => (
+                <VendaDoRsys key={v[0].id} parcelas={v} destacarAutorizacao />
+              ))}
+            </div>
+            {aberta && (
+              <div className="mt-3 rounded-xl border border-[var(--c-borda)] p-3">
+                <p className="text-sm font-extrabold text-[var(--c-texto)]">É a mesma venda?</p>
+                <p className="mt-0.5 text-[11px] leading-4 text-[var(--c-texto-3)]">
+                  Sim: vira "Autorização divergente", para corrigir a autorização no RSYS. Não: o pagamento segue como "só no extrato" e
+                  a venda como "só no RSYS".
+                </p>
+                <span className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => fazer(() => aoConfirmar(candidatos[0][0].id))}
+                    className={`${classeDoBotao.principal} h-9 px-4 text-xs`}
+                  >
+                    Sim, é a mesma venda
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ocupado}
+                    onClick={() => fazer(() => aoRecusar(candidatos[0][0].id))}
+                    className={`${classeDoBotao.secundario} h-9 px-4 text-xs`}
+                  >
+                    Não é
+                  </button>
+                </span>
+              </div>
+            )}
+          </section>
+        )}
 
         {d.tipo === 'confirmar_par' && candidatos.length > 0 && (
           <section className="mt-4">
@@ -541,6 +589,7 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
         posicao={`${indiceAtual + 1} de ${visiveis.length}`}
         aoFechar={(m) => eDepois(() => servico.fechar(atual.id, m))}
         aoConfirmar={(p) => eDepois(() => servico.confirmarPar(atual.id, p))}
+        aoRecusar={(p) => eDepois(() => servico.recusarPar(atual.id, p))}
         aoAnterior={indiceAtual > 0 ? () => irPara(indiceAtual - 1) : undefined}
         aoProxima={indiceAtual < visiveis.length - 1 ? () => irPara(indiceAtual + 1) : undefined}
         aoSair={aoSair}

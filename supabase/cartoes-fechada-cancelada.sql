@@ -25,7 +25,7 @@ alter table public.cartoes_divergencias add constraint cartoes_divergencias_fech
 -- A função do cruzamento com o "cancelada" ia aqui; saiu em 17/12/2026,
 -- depois de rodado, para que rodar este arquivo de novo não volte a regra
 -- velha. A versão atual está em cartoes-cruzamento.sql e no delta mais
--- novo (cartoes-autorizacao-divergente.sql).
+-- novo (cartoes-mesma-venda.sql).
 
 revoke all on function public.cartoes_cruzar(text) from public, anon, authenticated;
 

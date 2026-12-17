@@ -68,6 +68,32 @@ returns text language sql immutable set search_path = public as $$
   select nullif(ltrim(upper(regexp_replace(coalesce(p, ''), '\s', '', 'g')), '0'), '');
 $$;
 
+-- Quantos caracteres mudam de uma autorização para a outra (trocado, a mais
+-- ou a menos conta 1): 601657 × 501657 = 1; 9WT4OS × 9WT0405 = 3. Até 3, é
+-- a mesma autorização digitada errada; mais que isso, o cruzamento pergunta
+-- (Elias, 17/12/2026: das 92 de Pirassununga, 87 até 3 e as outras 5 de 4 a 6).
+create or replace function public.cartoes_distancia(a text, b text)
+returns integer language plpgsql immutable set search_path = public as $$
+declare
+  v_antes integer[];
+  v_agora integer[];
+begin
+  if a is null or b is null then
+    return null;
+  end if;
+  v_antes := array(select generate_series(0, length(b)));
+  for i in 1 .. length(a) loop
+    v_agora := array[i];
+    for j in 1 .. length(b) loop
+      v_agora := v_agora || least(v_antes[j + 1] + 1, v_agora[j] + 1,
+                                  v_antes[j] + case when substr(a, i, 1) = substr(b, j, 1) then 0 else 1 end);
+    end loop;
+    v_antes := v_agora;
+  end loop;
+  return v_antes[length(b) + 1];
+end;
+$$;
+
 -- Entre que valores a parcela do RSYS confere com a linha do extrato.
 -- Bruto: R$ 0,02 para cada lado. Só o líquido: o líquido cabe numa taxa de
 -- 0 a 12% da parcela, com R$ 0,05 de folga (líquido ≥ 0,88 × parcela − 0,05
@@ -145,12 +171,25 @@ create table if not exists public.cartoes_pares_confirmados (
 );
 alter table public.cartoes_pares_confirmados enable row level security;
 
+-- A venda que a pessoa disse NÃO ser a da linha ("Não é", na pergunta "É a
+-- mesma venda?"). O cruzamento não a sugere de novo para aquela linha.
+create table if not exists public.cartoes_pares_recusados (
+  loja              text not null,
+  chave_linha       text not null,
+  parcela_id        text not null,
+  recusado_por      text references public.colaboradores(id) on delete set null,
+  recusado_por_nome text,
+  recusado_em       timestamptz not null default now(),
+  primary key (loja, chave_linha, parcela_id)
+);
+alter table public.cartoes_pares_recusados enable row level security;
+
 create table if not exists public.cartoes_divergencias (
   id               bigint generated always as identity primary key,
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
   tipo             text not null check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
                                                  'autorizacao_divergente', 'so_extrato', 'so_rsys', 'confirmar_par',
-                                                 'cancelada_na_maquininha')),
+                                                 'mesma_venda', 'cancelada_na_maquininha')),
   -- O que ela é, pelo conteúdo: o cruzamento refeito acha a mesma
   chave            text not null,
   maquininha       text,
@@ -197,6 +236,11 @@ create policy cartoes_pares_leitura on public.cartoes_pares
 
 drop policy if exists cartoes_pares_confirmados_leitura on public.cartoes_pares_confirmados;
 create policy cartoes_pares_confirmados_leitura on public.cartoes_pares_confirmados
+  for select to authenticated
+  using (loja = any ((select public.cartoes_lojas_que_confiro())::text[]));
+
+drop policy if exists cartoes_pares_recusados_leitura on public.cartoes_pares_recusados;
+create policy cartoes_pares_recusados_leitura on public.cartoes_pares_recusados
   for select to authenticated
   using (loja = any ((select public.cartoes_lojas_que_confiro())::text[]));
 
@@ -249,7 +293,7 @@ begin
   perform pg_advisory_xact_lock(hashtext('cartoes_cruzar'), hashtext(p_loja));
 
   delete from public.cartoes_pares where loja = p_loja;
-  drop table if exists cz_nomes, cz_linhas, cz_cobertura, cz_parcelas, cz_cand, cz_achados, cz_confirmar, cz_div;
+  drop table if exists cz_nomes, cz_linhas, cz_cobertura, cz_parcelas, cz_cand, cz_achados, cz_confirmar, cz_conf, cz_cand4, cz_div;
 
   -- Os apelidos da loja, já no formato de comparar
   create temp table cz_nomes on commit drop as
@@ -326,7 +370,8 @@ begin
   analyze cz_linhas;
 
   create temp table cz_achados (extrato_id uuid, ordem integer, venda text, tipo text, parcela_id text) on commit drop;
-  create temp table cz_confirmar (extrato_id uuid, ordem integer, parcela_id text) on commit drop;
+  -- pergunta: "É a mesma venda?" (passo 4), e não a escolha entre candidatos
+  create temp table cz_confirmar (extrato_id uuid, ordem integer, parcela_id text, pergunta boolean not null default false) on commit drop;
 
   -- A cancelada e a recusada não casam com nada nem são "só no extrato".
   -- A parcela da recusada, sem par, fica "só no RSYS": o dinheiro não veio.
@@ -342,18 +387,29 @@ begin
      and l.parcela is not distinct from c.parcela and l.parcelas is not distinct from c.parcelas
      and coalesce(l.valor_bruto, l.valor_liquido) = coalesce(c.valor_bruto, c.valor_liquido);
 
-  -- 0. Os pares que alguém já confirmou
-  insert into public.cartoes_pares (loja, extrato_id, ordem, parcela_id, como)
-  select distinct p_loja, l.extrato_id, l.ordem, p.id, 'confirmado'
+  -- 0. Os pares que alguém já confirmou. Com outra autorização no RSYS (a
+  --    pessoa respondeu "é a mesma venda" à pergunta do passo 4), não é par:
+  --    é "Autorização divergente", até o RSYS ser corrigido.
+  create temp table cz_conf on commit drop as
+  select distinct l.extrato_id, l.ordem, p.id as parcela_id, p.venda,
+         coalesce(l.aut is not null and p.aut is not null and p.aut6 <> l.aut6, false) as aut_divergente
     from public.cartoes_pares_confirmados c
     join cz_linhas l on l.chave = c.chave_linha
     join cz_parcelas p1 on p1.id = c.parcela_id
     join cz_parcelas p on p.id = p1.id or (l.por_venda and p.venda = p1.venda)
    where c.loja = p_loja;
+  insert into public.cartoes_pares (loja, extrato_id, ordem, parcela_id, como)
+  select p_loja, c.extrato_id, c.ordem, c.parcela_id, 'confirmado' from cz_conf c where not c.aut_divergente;
+  insert into cz_achados (extrato_id, ordem, venda, tipo, parcela_id)
+  select c.extrato_id, c.ordem, c.venda, 'autorizacao_divergente', c.parcela_id from cz_conf c where c.aut_divergente;
   update cz_linhas l set situacao = 'par'
    where exists (select 1 from public.cartoes_pares x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
+  update cz_linhas l set situacao = 'divergencia'
+   where l.situacao is null and exists (select 1 from cz_achados x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
   update cz_parcelas p set usada = true
     from public.cartoes_pares x where x.loja = p_loja and x.parcela_id = p.id and not p.usada;
+  update cz_parcelas p set usada = true
+    from cz_achados x where x.parcela_id = p.id and not p.usada;
 
   -- C. A VENDA QUE A MAQUININHA CANCELOU e o RSYS ainda tem: "Cancelada na
   --    maquininha" — cancelar no RSYS (Elias, 16/12/2026). A linha cancelada
@@ -541,14 +597,19 @@ begin
 
   -- 4. A MESMA VENDA COM OUTRA AUTORIZAÇÃO. Sobrou a linha com autorização
   --    e, do lado do RSYS, a parcela de mesma maquininha, parcelas, valor e
-  --    vencimento — com outra autorização: digitada errada no RSYS (um
-  --    dígito trocado, a letra O no lugar do zero — Pirassununga, 17/12/2026). Não é par: é
-  --    "Autorização divergente", para corrigir no RSYS. Só sobre as sobras,
-  --    para não tirar o par de ninguém; só com um candidato de cada lado —
-  --    na dúvida, ficam "só no extrato" e "só no RSYS", como antes.
-  insert into cz_achados (extrato_id, ordem, venda, tipo, parcela_id)
+  --    vencimento — com outra autorização (Pirassununga, 17/12/2026). Só
+  --    sobre as sobras, para não tirar o par de ninguém, e só com um
+  --    candidato de cada lado; na dúvida, ficam "só no extrato" e "só no
+  --    RSYS", como antes. Não é par:
+  --    · autorizações parecidas (até 3 caracteres diferentes): digitada
+  --      errada no RSYS — "Autorização divergente", para corrigir;
+  --    · nada parecidas: o cruzamento não decide — pergunta "É a mesma
+  --      venda?". "Sim" volta pelo passo 0 como "Autorização divergente";
+  --      "Não é" fica em cartoes_pares_recusados e não é sugerida de novo.
+  create temp table cz_cand4 on commit drop as
   with achadas as (
-    select l.extrato_id, l.ordem, p.venda, p.id as parcela_id, (p.parcela = l.parcela) as mesmo_numero
+    select l.extrato_id, l.ordem, p.venda, p.id as parcela_id, (p.parcela = l.parcela) as mesmo_numero,
+           public.cartoes_distancia(l.aut, p.aut) <= 3 as parecida
       from cz_linhas l
       join cz_parcelas p on p.maquininha = l.maquininha and p.parcelas = l.parcelas
                         and p.valor_parcela between lower(l.faixa) and upper(l.faixa)
@@ -556,32 +617,46 @@ begin
        and l.aut is not null and p.aut is not null and p.aut6 <> l.aut6
        and case when l.data_pagamento is not null then abs(l.data_pagamento - p.vencimento) <= 5
                 else abs(p.data_venda - l.data_venda) <= 3 end
+       and not exists (select 1 from public.cartoes_pares_recusados r join cz_parcelas q on q.id = r.parcela_id
+                        where r.loja = p_loja and r.chave_linha = l.chave and q.venda = p.venda)
     union all
-    select distinct l.extrato_id, l.ordem, p.venda, null, true
+    select distinct l.extrato_id, l.ordem, p.venda, null, true, public.cartoes_distancia(l.aut, p.aut) <= 3
       from cz_linhas l
       join cz_parcelas p on p.maquininha = l.maquininha and p.parcelas = l.parcelas
      where l.situacao is null and l.por_venda and not p.usada
        and l.aut is not null and p.aut is not null and p.aut6 <> l.aut6
        and p.valor_venda <@ l.faixa
        and abs(p.data_venda - l.data_venda) <= 3
+       and not exists (select 1 from public.cartoes_pares_recusados r join cz_parcelas q on q.id = r.parcela_id
+                        where r.loja = p_loja and r.chave_linha = l.chave and q.venda = p.venda)
   ), desempate as (
-    select distinct a.extrato_id, a.ordem, a.venda, a.parcela_id, a.mesmo_numero,
+    select distinct a.extrato_id, a.ordem, a.venda, a.parcela_id, a.mesmo_numero, a.parecida,
            bool_or(a.mesmo_numero) over (partition by a.extrato_id, a.ordem) as algum_mesmo
       from achadas a
-  ), contadas as (
-    select extrato_id, ordem, venda, parcela_id,
-           count(*) over (partition by extrato_id, ordem) as n_linha,
-           count(*) over (partition by coalesce(parcela_id, venda)) as n_alvo
-      from desempate where mesmo_numero or not algum_mesmo
   )
+  select extrato_id, ordem, venda, parcela_id, parecida,
+         count(*) over (partition by extrato_id, ordem) as n_linha,
+         count(*) over (partition by coalesce(parcela_id, venda)) as n_alvo
+    from desempate where mesmo_numero or not algum_mesmo;
+
+  insert into cz_achados (extrato_id, ordem, venda, tipo, parcela_id)
   select c.extrato_id, c.ordem, c.venda, 'autorizacao_divergente', coalesce(c.parcela_id, p.id)
-    from contadas c
+    from cz_cand4 c
     left join cz_parcelas p on c.parcela_id is null and p.venda = c.venda and not p.usada
-   where c.n_linha = 1 and c.n_alvo = 1;
+   where c.n_linha = 1 and c.n_alvo = 1 and c.parecida;
+  insert into cz_confirmar (extrato_id, ordem, parcela_id, pergunta)
+  select c.extrato_id, c.ordem, coalesce(c.parcela_id, (select min(p.id) from cz_parcelas p where p.venda = c.venda)), true
+    from cz_cand4 c
+   where c.n_linha = 1 and c.n_alvo = 1 and not c.parecida;
   update cz_linhas l set situacao = 'divergencia'
    where l.situacao is null and exists (select 1 from cz_achados x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
+  update cz_linhas l set situacao = 'confirmar'
+   where l.situacao is null and exists (select 1 from cz_confirmar x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
   update cz_parcelas p set usada = true
     from cz_achados x where x.parcela_id = p.id and not p.usada;
+  update cz_parcelas p set usada = true
+    from (select distinct q.venda from cz_confirmar x join cz_parcelas q on q.id = x.parcela_id where x.pergunta) v
+   where p.venda = v.venda and not p.usada;
 
   -- ─── As divergências desta volta, pelo conteúdo ───
   create temp table cz_div (chave text primary key, tipo text, maquininha text, dia date,
@@ -602,9 +677,9 @@ begin
     join cz_parcelas p on p.id = a.parcela_id
    group by a.tipo, a.venda;
 
-  -- Confirmar par — uma por linha, com os candidatos
+  -- Confirmar par (ou "É a mesma venda?") — uma por linha, com os candidatos
   insert into cz_div
-  select 'confirmar_par:' || l.chave, 'confirmar_par', l.maquininha_nome, l.data_venda,
+  select t.tipo || ':' || l.chave, t.tipo, l.maquininha_nome, l.data_venda,
          '[]'::jsonb,
          jsonb_build_array(public.cartoes_linha_em_json(m, l.arquivo)),
          (select jsonb_agg(public.cartoes_parcela_em_json(q) order by q.data_venda, q.id)
@@ -612,6 +687,8 @@ begin
                                                             where x.extrato_id = l.extrato_id and x.ordem = l.ordem))
     from cz_linhas l
     join public.cartoes_extrato_linhas m on m.extrato_id = l.extrato_id and m.ordem = l.ordem
+    cross join lateral (select case when bool_or(x.pergunta) then 'mesma_venda' else 'confirmar_par' end as tipo
+                          from cz_confirmar x where x.extrato_id = l.extrato_id and x.ordem = l.ordem) t
    where l.situacao = 'confirmar'
   on conflict (chave) do nothing;
 
@@ -683,7 +760,7 @@ begin
      set fechada_em = now(),
          fechada_como = case when exists (select 1 from cz_linhas l
                                            where l.situacao = 'cancelada'
-                                             and d.chave in ('so_extrato:' || l.chave, 'confirmar_par:' || l.chave))
+                                             and d.chave in ('so_extrato:' || l.chave, 'confirmar_par:' || l.chave, 'mesma_venda:' || l.chave))
                                or exists (select 1 from cz_achados x
                                            where x.tipo = 'cancelada_na_maquininha'
                                              and d.chave in ('so_rsys:' || x.parcela_id, 'so_rsys:venda:' || x.venda))
@@ -781,7 +858,8 @@ begin
 end;
 $$;
 
--- Escolher o par entre os candidatos. O cruzamento refeito usa a escolha.
+-- Escolher o par entre os candidatos — ou responder "Sim" a "É a mesma
+-- venda?". O cruzamento refeito usa a escolha (passo 0).
 create or replace function public.cartoes_confirmar_par(p_divergencia bigint, p_parcela text)
 returns void language plpgsql security definer set search_path = public as $$
 declare
@@ -792,7 +870,7 @@ declare
 begin
   select d.loja, d.chave, d.candidatos into v_loja, v_chave, v_cand
     from public.cartoes_divergencias d
-   where d.id = p_divergencia and d.fechada_em is null and d.tipo = 'confirmar_par'
+   where d.id = p_divergencia and d.fechada_em is null and d.tipo in ('confirmar_par', 'mesma_venda')
      and d.loja = any (public.cartoes_lojas_que_confiro());
   if v_loja is null then
     raise exception 'Divergência não encontrada, já fechada, ou de uma loja que você não confere' using errcode = '42501';
@@ -805,7 +883,7 @@ begin
   end if;
 
   insert into public.cartoes_pares_confirmados (loja, chave_linha, parcela_id, confirmado_por, confirmado_por_nome)
-  values (v_loja, substr(v_chave, length('confirmar_par:') + 1), p_parcela, public.meu_colaborador_id(), v_nome)
+  values (v_loja, substr(v_chave, position(':' in v_chave) + 1), p_parcela, public.meu_colaborador_id(), v_nome)
   on conflict (loja, chave_linha) do update set
     parcela_id = excluded.parcela_id, confirmado_por = excluded.confirmado_por,
     confirmado_por_nome = excluded.confirmado_por_nome, confirmado_em = now();
@@ -813,6 +891,43 @@ begin
   update public.cartoes_divergencias
      set fechada_em = now(), fechada_como = 'par_confirmado', fechada_por = public.meu_colaborador_id(),
          fechada_por_nome = v_nome, justificativa = 'Par confirmado: parcela ' || p_parcela
+   where id = p_divergencia;
+
+  perform public.cartoes_cruzar(v_loja);
+end;
+$$;
+
+-- "Não é" a "É a mesma venda?": a venda sugerida não é a da linha. Fica
+-- anotado para o cruzamento não a sugerir de novo; refeito, a linha volta a
+-- "só no extrato" e a parcela a "só no RSYS". Só na pergunta: na escolha
+-- entre candidatos a recusa não mudaria o que o cruzamento acha.
+create or replace function public.cartoes_recusar_par(p_divergencia bigint, p_parcela text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_loja  text;
+  v_chave text;
+  v_cand  jsonb;
+  v_nome  text := (select c.nome from public.colaboradores c where c.id = public.meu_colaborador_id());
+begin
+  select d.loja, d.chave, d.candidatos into v_loja, v_chave, v_cand
+    from public.cartoes_divergencias d
+   where d.id = p_divergencia and d.fechada_em is null and d.tipo = 'mesma_venda'
+     and d.loja = any (public.cartoes_lojas_que_confiro());
+  if v_loja is null then
+    raise exception 'Divergência não encontrada, já fechada, ou de uma loja que você não confere' using errcode = '42501';
+  end if;
+  if not exists (select 1 from jsonb_array_elements(v_cand) c where c->>'id' = p_parcela) then
+    raise exception 'Essa parcela não é um dos candidatos';
+  end if;
+
+  insert into public.cartoes_pares_recusados (loja, chave_linha, parcela_id, recusado_por, recusado_por_nome)
+  values (v_loja, substr(v_chave, position(':' in v_chave) + 1), p_parcela, public.meu_colaborador_id(), v_nome)
+  on conflict do nothing;
+
+  -- Fechada por quem respondeu: a chave não volta (a venda não é mais sugerida)
+  update public.cartoes_divergencias
+     set fechada_em = now(), fechada_como = 'a_mao', fechada_por = public.meu_colaborador_id(),
+         fechada_por_nome = v_nome, justificativa = 'Não é a mesma venda: parcela ' || p_parcela
    where id = p_divergencia;
 
   perform public.cartoes_cruzar(v_loja);
@@ -922,6 +1037,7 @@ revoke all on function public.cartoes_cruzar(text) from public, anon, authentica
 revoke all on function public.cartoes_cruzar_depois() from public, anon, authenticated;
 revoke all on function public.cartoes_nome(text) from public, anon;
 revoke all on function public.cartoes_autorizacao(text) from public, anon;
+revoke all on function public.cartoes_distancia(text, text) from public, anon, authenticated;
 revoke all on function public.cartoes_faixa_do_valor(numeric, numeric) from public, anon;
 revoke all on function public.cartoes_parcela_em_json(public.cartoes_parcelas) from public, anon, authenticated;
 revoke all on function public.cartoes_linha_em_json(public.cartoes_extrato_linhas, text) from public, anon, authenticated;
@@ -933,12 +1049,14 @@ grant execute on function public.cartoes_faixa_do_valor(numeric, numeric) to aut
 revoke all on function public.cartoes_confiro_todas() from public, anon;
 revoke all on function public.cartoes_fechar_divergencia(bigint, text) from public, anon;
 revoke all on function public.cartoes_confirmar_par(bigint, text) from public, anon;
+revoke all on function public.cartoes_recusar_par(bigint, text) from public, anon;
 revoke all on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[]) from public, anon;
 revoke all on function public.cartoes_apagar_maquininha(bigint) from public, anon;
 revoke all on function public.cartoes_nomes_sem_maquininha() from public, anon;
 grant execute on function public.cartoes_confiro_todas() to authenticated;
 grant execute on function public.cartoes_fechar_divergencia(bigint, text) to authenticated;
 grant execute on function public.cartoes_confirmar_par(bigint, text) to authenticated;
+grant execute on function public.cartoes_recusar_par(bigint, text) to authenticated;
 grant execute on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[]) to authenticated;
 grant execute on function public.cartoes_apagar_maquininha(bigint) to authenticated;
 grant execute on function public.cartoes_nomes_sem_maquininha() to authenticated;

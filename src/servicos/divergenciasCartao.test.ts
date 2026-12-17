@@ -15,6 +15,7 @@ import {
   resumoDaDivergencia,
   motivoServe,
   nomesDoTexto,
+  ordemDaDivergencia,
   paraDivergencia,
   registroDaParcela,
   vendasDasParcelas,
@@ -108,6 +109,13 @@ describe('a linha da tabela', () => {
     expect(resumoDaDivergencia(divergencia({ tipo: 'valor_diferente', ...lados })).referencia).toBe('Aut. 731906');
     expect(NOME_DO_TIPO.autorizacao_divergente).toBe('Autorização divergente');
     expect(NOME_DO_TIPO.parcelas_diferentes).toBe('Parcelas divergentes');
+  });
+
+  test('a pergunta "É a mesma venda?" mostra a autorização da linha e a da venda sugerida', () => {
+    const d = divergencia({ tipo: 'mesma_venda', extrato: [linha({ autorizacao: 'Q7XK2M' })], candidatos: [parcela({ autorizacao: '640118' })] });
+    expect(resumoDaDivergencia(d).referencia).toBe('Aut. Q7XK2M × 640118');
+    // A coluna do RSYS mostra a venda sugerida, e não "não tem"
+    expect(resumoDaDivergencia(d).rsys).toMatchObject({ valor: 100, parcela: '5/6' });
   });
 
   test('"só no RSYS" não tem extrato; "confirmar par" conta as vendas candidatas; sem autorização, o NSU ou o lançamento', () => {
@@ -227,6 +235,44 @@ describe('o que a loja lê', () => {
   });
 });
 
+describe('a ordem com os números (Elias, 17/12/2026)', () => {
+  const ordem = (tipo: Divergencia['tipo'], l: Partial<LinhaNaDivergencia>, p: Partial<ParcelaNaDivergencia>, maquininha = 'PagSeguro 1') =>
+    ordemDaDivergencia(divergencia({ tipo, maquininha, extrato: [linha(l)], rsys: [parcela(p)] }));
+
+  test('cada tipo que se corrige no RSYS diz o que trocar, de qual para qual, e onde', () => {
+    expect(ordem('autorizacao_divergente', { autorizacao: '731906' }, { autorizacao: '731905' })).toBe(
+      'Troque a autorização 731905 por 731906 no lançamento 111111.'
+    );
+    expect(ordem('parcelas_diferentes', {}, {})).toBe('Troque 6 parcelas por 8 no lançamento 111111.');
+    expect(ordem('valor_diferente', { valor_bruto: 50 }, { valor_parcela: 66.67 })).toBe(
+      'Troque R$\u00a066,67 por R$\u00a050,00 na parcela 5/6 no lançamento 111111 — ou feche explicando, se o erro é do extrato.'
+    );
+    expect(ordem('maquininha_trocada', {}, { forma_pagamento: 'CIELO VISA CREDITO' })).toBe(
+      'Troque a forma de pagamento CIELO VISA CREDITO por uma da PagSeguro 1 no lançamento 111111.'
+    );
+    expect(ordem('cancelada_na_maquininha', {}, {})).toBe('Cancele no RSYS o lançamento 111111.');
+  });
+
+  test('a parcela do RSYS é a de mesmo número da linha, não a primeira', () => {
+    const d = divergencia({
+      tipo: 'autorizacao_divergente',
+      extrato: [linha({ parcela: 6, autorizacao: '731906' })],
+      rsys: [parcela({ parcela: 5, autorizacao: 'X', lancamento_caixa: 1 }), parcela({ parcela: 6, autorizacao: '731905', lancamento_caixa: 2 })],
+    });
+    expect(ordemDaDivergencia(d)).toBe('Troque a autorização 731905 por 731906 no lançamento 2.');
+  });
+
+  test('sem o número para trocar, não inventa: vale a explicação do tipo', () => {
+    // Só o líquido (Pronto, Credmoura): não é o valor que o RSYS guarda
+    expect(ordem('valor_diferente', { valor_bruto: null, valor_liquido: 97.5 }, {})).toBeNull();
+    expect(ordem('autorizacao_divergente', { autorizacao: null }, {})).toBeNull();
+    expect(ordemDaDivergencia(divergencia({ tipo: 'so_extrato', extrato: [linha()] }))).toBeNull();
+    expect(ordemDaDivergencia(divergencia({ tipo: 'so_rsys', rsys: [parcela()] }))).toBeNull();
+    // Sem lançamento, a data da venda
+    expect(ordem('cancelada_na_maquininha', {}, { lancamento_caixa: null })).toBe('Cancele no RSYS a venda de 30/07/2026.');
+  });
+});
+
 describe('a tela e o banco dizem o mesmo (cartoes-cruzamento.sql)', () => {
   const sql = lerSql('cartoes-cruzamento.sql');
 
@@ -238,7 +284,12 @@ describe('a tela e o banco dizem o mesmo (cartoes-cruzamento.sql)', () => {
 
   test('os deltas que trocam a lista de tipos trazem a mesma lista', () => {
     // Rodar um deles de novo com a lista velha recusaria os tipos novos
-    for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-cancelamentos-pronto-sipag.sql', 'cartoes-autorizacao-divergente.sql']) {
+    for (const f of [
+      'cartoes-avisos-so-na-divergencia.sql',
+      'cartoes-cancelamentos-pronto-sipag.sql',
+      'cartoes-autorizacao-divergente.sql',
+      'cartoes-mesma-venda.sql',
+    ]) {
       const doDelta = /add constraint cartoes_divergencias_tipo_check\s+check \(tipo in \(([^)]*)\)\)/.exec(lerSql(f))?.[1];
       expect(doDelta).toBeTruthy();
       expect([...doDelta!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual(TIPOS_DE_DIVERGENCIA);

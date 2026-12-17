@@ -18,6 +18,7 @@ export type TipoDeDivergencia =
   | 'so_extrato'
   | 'so_rsys'
   | 'confirmar_par'
+  | 'mesma_venda'
   | 'cancelada_na_maquininha';
 
 /** Os tipos na ordem da seção 6 da especificação: é a ordem dos filtros. */
@@ -29,6 +30,7 @@ export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
   'so_extrato',
   'so_rsys',
   'confirmar_par',
+  'mesma_venda',
   'cancelada_na_maquininha',
 ];
 
@@ -40,6 +42,7 @@ export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
   so_extrato: 'Só no extrato',
   so_rsys: 'Só no RSYS',
   confirmar_par: 'Confirmar par',
+  mesma_venda: 'É a mesma venda?',
   cancelada_na_maquininha: 'Cancelada na maquininha',
 };
 
@@ -52,8 +55,14 @@ export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
   so_extrato: 'A maquininha registrou e o RSYS não tem a parcela. Procure a venda no caixa do dia.',
   so_rsys: 'O RSYS espera esta parcela nesta maquininha, e o extrato do período não trouxe. Confira em que maquininha a venda passou.',
   confirmar_par: 'Mais de uma venda do RSYS combina com esta linha do extrato. Escolha qual é.',
+  mesma_venda:
+    'Parcela, valor e vencimento batem com uma venda do RSYS, mas a autorização é bem diferente. Só quem conhece a venda sabe se é a mesma.',
   cancelada_na_maquininha: 'A maquininha cancelou esta venda e o RSYS ainda tem as parcelas. Cancele a venda no RSYS.',
 };
+
+export const emReais = (n: number | null | undefined) =>
+  n === null || n === undefined ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const emDia = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');
 
 /** A parcela do RSYS como a divergência guardou (com os números de registro). */
 export interface ParcelaNaDivergencia {
@@ -161,10 +170,17 @@ export interface ResumoDaDivergencia {
  * Lado a lado, a linha do extrato e a parcela do RSYS que corresponde a ela
  * (a de mesmo número, quando há): "3/8 R$ 78,75" contra "3/6 R$ 105,00".
  */
-export const resumoDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'rsys' | 'candidatos'>): ResumoDaDivergencia => {
+const ladoALado = (d: Pick<Divergencia, 'extrato' | 'rsys'>) => {
   const l = d.extrato[0];
   const porVenda = !!l && l.parcela === null;
   const p = (l && l.parcela !== null && d.rsys.find((q) => q.parcela === l.parcela)) || d.rsys[0];
+  return { l, porVenda, p };
+};
+
+export const resumoDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'rsys' | 'candidatos'>): ResumoDaDivergencia => {
+  // "É a mesma venda?": o lado do RSYS é a venda sugerida
+  const { l, porVenda, p } = ladoALado({ extrato: d.extrato, rsys: d.tipo === 'mesma_venda' ? d.candidatos : d.rsys });
+  const sugerida = d.candidatos[0];
   return {
     extrato: l
       ? {
@@ -188,12 +204,42 @@ export const resumoDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'r
     referencia:
       // A autorização divergente: as duas, a do extrato primeiro — é a certa
       (d.tipo === 'autorizacao_divergente' && l?.autorizacao && p?.autorizacao && `Aut. ${l.autorizacao} × ${p.autorizacao}`) ||
+      (d.tipo === 'mesma_venda' && l?.autorizacao && sugerida?.autorizacao && `Aut. ${l.autorizacao} × ${sugerida.autorizacao}`) ||
       (l?.autorizacao && `Aut. ${l.autorizacao}`) ||
       (p?.autorizacao && `Aut. ${p.autorizacao}`) ||
       (l?.nsu && `NSU ${l.nsu}`) ||
       (p?.lancamento_caixa != null && `Lanç. ${p.lancamento_caixa}`) ||
       '—',
   };
+};
+
+/**
+ * O que a loja faz, com os números (Elias, 17/12/2026): "Troque a
+ * autorização 501657 por 601657 no lançamento 655084". Sem o número para
+ * trocar, null — vale a explicação do tipo (O_QUE_FAZER).
+ */
+export const ordemDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'rsys' | 'maquininha'>): string | null => {
+  const { l, porVenda, p } = ladoALado(d);
+  if (!p) return null;
+  const onde = p.lancamento_caixa !== null ? `no lançamento ${p.lancamento_caixa}` : `na venda de ${emDia(p.data_venda)}`;
+  switch (d.tipo) {
+    case 'autorizacao_divergente':
+      return l?.autorizacao && p.autorizacao ? `Troque a autorização ${p.autorizacao} por ${l.autorizacao} ${onde}.` : null;
+    case 'parcelas_diferentes':
+      return l?.parcelas && p.parcelas ? `Troque ${p.parcelas} parcelas por ${l.parcelas} ${onde}.` : null;
+    case 'valor_diferente':
+      // Só com o bruto: o líquido (Pronto, Credmoura) não é o valor que o RSYS guarda
+      if (!l || l.valor_bruto === null) return null;
+      return porVenda
+        ? `Troque o total de ${emReais(p.valor_venda)} por ${emReais(l.valor_bruto)} ${onde} — ou feche explicando, se o erro é do extrato.`
+        : `Troque ${emReais(p.valor_parcela)} por ${emReais(l.valor_bruto)} na parcela ${p.parcela}/${p.parcelas} ${onde} — ou feche explicando, se o erro é do extrato.`;
+    case 'maquininha_trocada':
+      return d.maquininha && p.forma_pagamento ? `Troque a forma de pagamento ${p.forma_pagamento} por uma da ${d.maquininha} ${onde}.` : null;
+    case 'cancelada_na_maquininha':
+      return p.lancamento_caixa !== null ? `Cancele no RSYS o lançamento ${p.lancamento_caixa}.` : `Cancele no RSYS a venda de ${emDia(p.data_venda)}.`;
+    default:
+      return null;
+  }
 };
 
 const valorEmTexto = (n: number | null) => (n === null ? [] : [Number(n).toFixed(2), Number(n).toFixed(2).replace('.', ',')]);
@@ -323,6 +369,11 @@ export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
   },
   async confirmarPar(id: number, parcela: string): Promise<void> {
     const { error } = await supabase.rpc('cartoes_confirmar_par', { p_divergencia: id, p_parcela: parcela });
+    if (error) throw error;
+  },
+  /** "Não é" a "É a mesma venda?": a venda não é sugerida de novo para a linha. */
+  async recusarPar(id: number, parcela: string): Promise<void> {
+    const { error } = await supabase.rpc('cartoes_recusar_par', { p_divergencia: id, p_parcela: parcela });
     if (error) throw error;
   },
 });

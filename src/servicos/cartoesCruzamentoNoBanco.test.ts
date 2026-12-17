@@ -700,14 +700,96 @@ describe('a autorização digitada errada no RSYS (Elias, 17/12/2026)', () => {
     expect((await divergencias(`id = ${controle.id}`))[0].fechada_como).toBe('corrigida');
     expect((await divergencias(`id = ${nova.id}`))[0].fechada_como).toBeNull();
   });
+
+  test('a distância entre autorizações: trocado, a mais ou a menos conta 1', async () => {
+    const pares: [string, string, number][] = [
+      ['731906', '731905', 1],
+      ['K7O2PX', 'K702PXX', 2],
+      ['KITTEN', 'SITTING', 3],
+      ['ABC', '', 3],
+      ['', 'AB', 2],
+      ['908172', 'ZZ1111', 5], // o 1 da 4ª posição é o mesmo
+    ];
+    for (const [a, b, n] of pares) {
+      const [r] = await consulta<{ n: number }>(`select public.cartoes_distancia('${a}', '${b}') as n`);
+      expect([a, b, r.n]).toEqual([a, b, n]);
+    }
+  });
+
+  test('autorizações nada parecidas: não afirma — pergunta "É a mesma venda?", com a venda sugerida', async () => {
+    await receber(venda(4006, { valor: 87.13, vencimento: '2026-12-18', autorizacao: '640118' }));
+    await gravar('fin', 'Pirassununga', extrato([pagamento('Q7XK2M', 87.13, '2026-12-18')], { inicio: '2026-12-18', fim: '2026-12-18' }));
+    const ds = await tocam(4006, 87.13);
+    expect(ds.map((d) => [d.tipo, d.extrato.map((l) => l.autorizacao), d.candidatos.map((p) => p.id)])).toEqual([
+      ['mesma_venda', ['Q7XK2M'], ['1-40061']],
+    ]);
+    // A venda sugerida não fica também "só no RSYS"
+    expect((await divergencias()).some((d) => d.tipo === 'so_rsys' && d.rsys.some((p) => p.lancamento_caixa === 4006))).toBe(false);
+  });
+
+  test('"Sim, é a mesma venda": vira "Autorização divergente"; corrigido o RSYS, casa e fecha como "corrigida"', async () => {
+    const [pergunta] = await tocam(4006, 87.13);
+    await como('fin', () => consulta(`select public.cartoes_confirmar_par(${pergunta.id}, '1-40061')`));
+    expect((await divergencias(`id = ${pergunta.id}`))[0].fechada_como).toBe('par_confirmado');
+    const [aberta] = await tocam(4006, 87.13);
+    expect([aberta.tipo, aberta.extrato[0].autorizacao, aberta.rsys[0].autorizacao]).toEqual(['autorizacao_divergente', 'Q7XK2M', '640118']);
+    expect((await pares()).some((p) => p.parcela_id === '1-40061')).toBe(false);
+
+    await receber(venda(4006, { valor: 87.13, vencimento: '2026-12-18', autorizacao: 'Q7XK2M' }));
+    expect(await tocam(4006, 87.13)).toEqual([]);
+    expect((await pares()).filter((p) => p.parcela_id === '1-40061')).toEqual([{ valor: '87.13', parcela_id: '1-40061', como: 'confirmado' }]);
+    expect((await divergencias(`id = ${aberta.id}`))[0].fechada_como).toBe('corrigida');
+  });
+
+  test('"Não é": a linha volta a "só no extrato", a venda a "só no RSYS" — e não é sugerida de novo', async () => {
+    await receber(venda(4007, { valor: 93.41, vencimento: '2026-12-19', autorizacao: '557210' }));
+    await gravar('fin', 'Pirassununga', extrato([pagamento('W3HN8B', 93.41, '2026-12-19')], { inicio: '2026-12-19', fim: '2026-12-19' }));
+    const [pergunta] = await tocam(4007, 93.41);
+    expect(pergunta.tipo).toBe('mesma_venda');
+    await como('fin', () => consulta(`select public.cartoes_recusar_par(${pergunta.id}, '1-40071')`));
+    expect((await divergencias(`id = ${pergunta.id}`))[0].fechada_como).toBe('a_mao');
+    const depois = async () => (await tocam(4007, 93.41)).map((d) => d.tipo).sort();
+    expect(await depois()).toEqual(['so_extrato', 'so_rsys']);
+    // Outro cruzamento qualquer não traz a pergunta de volta
+    await receber(venda(4007, { valor: 93.41, vencimento: '2026-12-19', autorizacao: '557210', usuario_rsys: 22 }));
+    expect(await depois()).toEqual(['so_extrato', 'so_rsys']);
+  });
+
+  test('"Não é" só responde à pergunta: na escolha entre candidatos, recusa', async () => {
+    const [escolha] = await divergencias(`tipo = 'confirmar_par' and fechada_em is null`);
+    expect(escolha).toBeTruthy();
+    const candidato = String(escolha.candidatos[0].id);
+    await expect(como('fin', () => consulta(`select public.cartoes_recusar_par(${escolha.id}, '${candidato}')`))).rejects.toThrow(/não encontrada/);
+    await expect(como('pal', () => consulta(`select public.cartoes_recusar_par(${escolha.id}, '${candidato}')`))).rejects.toThrow(/não encontrada/);
+  });
+
+  test('o delta da pergunta apaga a "Autorização divergente" que virou "É a mesma venda?" — e só ela', async () => {
+    await receber(venda(4008, { valor: 71.29, vencimento: '2026-12-20', autorizacao: 'ZZ1111' }));
+    await gravar('fin', 'Pirassununga', extrato([pagamento('908172', 71.29, '2026-12-20')], { inicio: '2026-12-20', fim: '2026-12-20' }));
+    const [pergunta] = await tocam(4008, 71.29);
+    expect(pergunta.tipo).toBe('mesma_venda');
+    // Como a produção está: a mesma linha aberta como "Autorização divergente"; e outra, de controle
+    const [velha] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, extrato)
+      select loja, 'autorizacao_divergente', 'autorizacao_divergente:velha', extrato from public.cartoes_divergencias where id = ${pergunta.id}
+      returning id::text`);
+    const [controle] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, extrato)
+      values ('Pirassununga', 'autorizacao_divergente', 'autorizacao_divergente:controle', ${json([{ estabelecimento: PAGSEGURO, autorizacao: 'NADA03', valor_bruto: 71.29 }])})
+      returning id::text`);
+    await banco.db.exec(lerSql('cartoes-mesma-venda.sql'));
+    expect(await divergencias(`id = ${velha.id}`)).toEqual([]);
+    expect((await divergencias(`id = ${controle.id}`))[0].fechada_como).toBe('corrigida');
+    expect((await divergencias(`id = ${pergunta.id}`))[0].fechada_como).toBeNull();
+  });
 });
 
 test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os já rodados não trazem cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
-  const trecho = (sql: string) => {
-    const i = sql.indexOf('create or replace function public.cartoes_cruzar(p_loja text)');
-    return sql.slice(i, sql.indexOf('\n$$;', i) + 4);
+  const trecho = (sql: string, nome = 'cartoes_cruzar') => {
+    const i = sql.indexOf(`create or replace function public.${nome}(`);
+    return i < 0 ? '' : sql.slice(i, sql.indexOf('\n$$;', i) + 4);
   };
   const origem = trecho(lerSql('cartoes-cruzamento.sql'));
   expect(origem.length).toBeGreaterThan(5000);
@@ -715,13 +797,20 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
   expect(origem).toContain("'cancelada_na_maquininha'");
   expect(origem).toContain("then 'cancelada' else 'corrigida'");
   expect(origem).toContain("'autorizacao_divergente'");
-  expect(trecho(lerSql('cartoes-autorizacao-divergente.sql'))).toBe(origem);
+  expect(origem).toContain("'mesma_venda'");
+  const delta = lerSql('cartoes-mesma-venda.sql');
+  for (const nome of ['cartoes_cruzar', 'cartoes_distancia', 'cartoes_confirmar_par', 'cartoes_recusar_par']) {
+    const daOrigem = trecho(lerSql('cartoes-cruzamento.sql'), nome);
+    expect(daOrigem.length).toBeGreaterThan(300);
+    expect([nome, trecho(delta, nome)]).toEqual([nome, daOrigem]);
+  }
   // Rodar um delta já rodado de novo não pode voltar a regra velha
   for (const f of [
     'cartoes-avisos-so-na-divergencia.sql',
     'cartoes-pagamento-pelo-vencimento.sql',
     'cartoes-cancelamentos-pronto-sipag.sql',
     'cartoes-fechada-cancelada.sql',
+    'cartoes-autorizacao-divergente.sql',
   ]) {
     expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
   }
