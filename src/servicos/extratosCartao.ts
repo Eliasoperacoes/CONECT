@@ -12,7 +12,8 @@
  *   - Pronto, "Relatório de Pagamento Detalhado" (.csv) — as pagas, bruto e líquido;
  *   - Sipag, "Relatório de vendas recebidas" (.csv) — as pagas, e o cancelamento
  *     vem dentro dele, como débito;
- *   - Credmoura (.xlsx, aba Vendas) — uma linha por VENDA, não por parcela.
+ *   - Credmoura (.xlsx, aba Vendas) — uma linha por VENDA, não por parcela;
+ *   - Cielo, "Recebíveis Detalhado" (.xlsx) — as pagas, e o cancelamento dentro.
  *
  * Formato que não é nenhum desses: avisa e não importa nada. Linha torta
  * num formato reconhecido: avisa com o número da linha e não importa nada
@@ -20,11 +21,11 @@
  *
  * O NÚMERO DO CARTÃO NÃO É LIDO, nem mascarado (o Concil traz
  * `520048*****9472`): só as colunas usadas abaixo saem daqui. Formato novo
- * (Cielo…) é um leitor a mais e um nome na lista do banco (o teste confere).
+ * é um leitor a mais e um nome na lista do banco (o teste confere).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export type FormatoDoExtrato = 'concil' | 'concil_cancelamentos' | 'pronto' | 'pronto_pagamentos' | 'sipag' | 'credmoura';
+export type FormatoDoExtrato = 'concil' | 'concil_cancelamentos' | 'pronto' | 'pronto_pagamentos' | 'sipag' | 'credmoura' | 'cielo';
 
 /**
  * O que o arquivo cobre: é o que diz o que "deveria estar" nele (seção 6).
@@ -40,6 +41,7 @@ export const NOME_DO_FORMATO: Record<FormatoDoExtrato, string> = {
   pronto_pagamentos: 'Pronto · pagamentos',
   sipag: 'Sipag · vendas recebidas',
   credmoura: 'Credmoura · vendas',
+  cielo: 'Cielo · recebíveis',
 };
 
 export const NOME_DA_COBERTURA: Record<CoberturaDoExtrato, string> = {
@@ -517,10 +519,89 @@ const lerSipag = (textoDoArquivo: string): LeituraDoExtrato => {
   return fechar({ formato: 'sipag', cobre: 'pagamentos', porVenda: false, adquirente: 'SIPAG', linhas: saida });
 };
 
+// ─── Cielo, recebíveis detalhado ─────────────────────────────────────────────
+
+/**
+ * O "Recebíveis Detalhado" do portal da Cielo (.xlsx): um quadro de totais
+ * no alto, depois uma linha por lançamento pago — a parcela, no dia em que
+ * caiu. Parcela e total vazios são a venda à vista (1 de 1). O
+ * "Cancelamento de venda" vem negativo: entra positivo, como cancelamento.
+ * O "Aluguel de máquina" e o que mais não for venda não têm autorização nem
+ * venda no RSYS: ficam de fora. O número do cartão não é lido.
+ *
+ * O resumo por bandeira (abas VISA, MASTER e OUTROS, 17/12/2026) não traz
+ * o estabelecimento nem a parcela, e não é reconhecido: sobe o do portal.
+ */
+const ehCabecalhoCielo = (l: unknown[]) => {
+  const col = colunas(l);
+  return col('Data de pagamento') >= 0 && col('Tipo de lançamento') >= 0 && col('Número da parcela') >= 0 && col('Estabelecimento') >= 0;
+};
+
+const lerCielo = (abas: unknown[][][]): LeituraDoExtrato => {
+  const saida: LinhaDoExtrato[] = [];
+  for (const linhas of abas) {
+    const iCab = linhas.findIndex(ehCabecalhoCielo);
+    if (iCab < 0) continue;
+    const col = colunas(linhas[iCab]);
+    const obrigatorias = ['Data da venda', 'Forma de pagamento', 'Valor bruto', 'Valor líquido', 'Código da autorização', 'Quantidade total de parcelas'];
+    const faltam = obrigatorias.filter((n) => col(n) < 0);
+    if (faltam.length) return { ok: false, erro: `Cielo: faltam as colunas ${faltam.join(', ')}.` };
+    const c = {
+      pagamento: col('Data de pagamento'),
+      estab: col('Estabelecimento'),
+      lancamento: col('Tipo de lançamento'),
+      forma: col('Forma de pagamento'),
+      bandeira: col('Bandeira'),
+      bruto: col('Valor bruto'),
+      liquido: col('Valor líquido'),
+      venda: col('Data da venda'),
+      autorizacao: col('Código da autorização'),
+      nsu: col('NSU/DOC'),
+      parcela: col('Número da parcela'),
+      parcelas: col('Quantidade total de parcelas'),
+      maquina: col('Número da máquina'),
+      taxa: col('Taxa total (%)'),
+    };
+    const em = (l: unknown[], i: number) => (i < 0 ? null : l[i]);
+    linhas.slice(iCab + 1).forEach((l, k) => {
+      const n = iCab + k + 2;
+      if (!lerData(l[c.pagamento])) return;
+      const lancamento = semAcento(texto(l[c.lancamento]) ?? '');
+      const cancelada = lancamento.startsWith('cancelamento') || lancamento.includes('estorno') || lancamento.includes('chargeback');
+      if (!lancamento.startsWith('venda') && !cancelada) return;
+      const positivo = (v: number | null) => (v === null || Number.isNaN(v) ? v : Math.abs(v));
+      const parcela = texto(l[c.parcela]);
+      const parcelas = texto(l[c.parcelas]);
+      const [p, q] =
+        parcela === null && parcelas === null
+          ? [1, 1]
+          : [exigir(lerNumero(parcela), 'número da parcela ilegível', n), exigir(lerNumero(parcelas), 'total de parcelas ilegível', n)];
+      if (!(p >= 1 && q >= p)) throw new LinhaTorta(`Linha ${n}: parcela ${p} de ${q}`);
+      saida.push({
+        dataVenda: exigir(lerData(l[c.venda]), 'data da venda ilegível', n),
+        dataPagamento: lerData(l[c.pagamento]),
+        estabelecimento: `CIELO ${exigir(texto(l[c.estab]), 'sem estabelecimento', n)}`,
+        terminal: texto(em(l, c.maquina)),
+        bandeira: texto(em(l, c.bandeira)),
+        tipo: tipoDe(l[c.forma]),
+        nsu: texto(em(l, c.nsu)),
+        autorizacao: texto(l[c.autorizacao]),
+        parcela: Math.round(p),
+        parcelas: Math.round(q),
+        valorBruto: centavos(positivo(exigir(lerNumero(l[c.bruto]), 'valor bruto ilegível', n))),
+        taxa: c.taxa < 0 ? null : centavos(opcional(lerNumero(l[c.taxa]), 'taxa ilegível', n)),
+        valorLiquido: centavos(positivo(opcional(lerNumero(l[c.liquido]), 'valor líquido ilegível', n))),
+        evento: cancelada ? EVENTO_CANCELAMENTO : null,
+      });
+    });
+  }
+  return fechar({ formato: 'cielo', cobre: 'pagamentos', porVenda: false, adquirente: 'CIELO', linhas: saida });
+};
+
 // ─── O reconhecimento ────────────────────────────────────────────────────────
 
 const NAO_RECONHECIDO =
-  'Formato não reconhecido. A conferência lê o relatório de pagamentos do Concil Card (.xlsx), o "Saldo Detalhado" e o "Relatório de Pagamento Detalhado" do Pronto (.csv), o "Relatório de vendas recebidas" da Sipag (.csv) e o extrato de vendas da Credmoura (.xlsx). Nada foi importado.';
+  'Formato não reconhecido. A conferência lê o relatório de pagamentos do Concil Card (.xlsx), o "Saldo Detalhado" e o "Relatório de Pagamento Detalhado" do Pronto (.csv), o "Relatório de vendas recebidas" da Sipag (.csv), o extrato de vendas da Credmoura (.xlsx) e o "Recebíveis Detalhado" da Cielo (.xlsx). Nada foi importado.';
 
 /** Um extrato já aberto: as abas de uma planilha, ou o texto de um .csv. */
 export const reconhecerExtrato = (arquivo: { abas: Record<string, unknown[][]> } | { texto: string }): LeituraDoExtrato => {
@@ -533,7 +614,10 @@ export const reconhecerExtrato = (arquivo: { abas: Record<string, unknown[][]> }
       if (primeira.startsWith('relatorio de vendas recebidas')) return lerSipag(corpo);
       return { ok: false, erro: NAO_RECONHECIDO };
     }
-    for (const linhas of Object.values(arquivo.abas)) {
+    // A Cielo pode dividir o relatório em mais de uma aba: lidas juntas
+    const abas = Object.values(arquivo.abas);
+    if (abas.some((linhas) => linhas.some(ehCabecalhoCielo))) return lerCielo(abas);
+    for (const linhas of abas) {
       if (semAcento(String(linhas[0]?.[0] ?? '')).startsWith('concil')) return lerConcil(linhas);
       if (linhas.some(ehCabecalhoCredmoura)) return lerCredmoura(linhas);
     }

@@ -319,6 +319,101 @@ describe('Credmoura, vendas', () => {
   });
 });
 
+// O "Recebíveis Detalhado" do portal da Cielo: o quadro de totais no alto,
+// e o cabeçalho com as colunas que a leitura usa (o real tem 61)
+const CAB_CIELO = [
+  'Data de pagamento', 'Data do lançamento', 'Estabelecimento', 'Tipo de lançamento', 'Forma de pagamento', 'Bandeira',
+  'Valor bruto', 'Taxa/tarifa', 'Valor líquido', 'Status de pagamento', 'Data da venda', 'Código da autorização', 'NSU/DOC',
+  'Número do cartão', 'Número da parcela', 'Quantidade total de parcelas', 'Número da máquina', 'Taxa total (%)',
+];
+const cielo = (dados: unknown[][]): unknown[][] => [
+  ['Ouvidoria: 0800 000 0000', 'Informações de acesso: Usuário 000'],
+  ['Recebíveis Detalhado - Lançamentos'],
+  [],
+  ['Filtros: Data de pagamento: 01/11/2026 a 30/11/2026'],
+  [],
+  ['Totalizador'],
+  ['Quantidade de lançamentos', 'Valor bruto', 'Taxa/tarifa', 'Valor líquido'],
+  [String(dados.length), 'R$ 0,00', 'R$ 0,00', 'R$ 0,00'],
+  [],
+  CAB_CIELO,
+  ...dados,
+];
+const VENDAS_CIELO = [
+  ['03/11/2026', '31/08/2026', '9000000001', 'Venda parcelada', 'Crédito parcelado loja', 'Visa', 44.4, -0.93, 43.47, 'Pago', '31/08/2026', 'AB1234', '111111', '400000 **** 0001', '02', '10', '00000001', 2.09],
+  ['04/11/2026', '03/11/2026', '9000000001', 'Venda débito', 'Débito à vista', 'Elo', 30, -0.38, 29.62, 'Pago', '03/11/2026', 'CD5678', '222222', '650000 **** 0002', '', '', '00000002', 1.25],
+  ['10/11/2026', '07/11/2026', '9000000001', 'Aluguel de máquina', 'Crédito à vista', 'Visa', -39.9, 0, -39.9, 'Pago', '06/11/2026', '', '', '', '', '', '00000001', null],
+  ['26/11/2026', '25/11/2026', '9000000001', 'Cancelamento de venda', 'Débito pré-pago', 'Mastercard', -253.2, 1.85, -251.35, 'Pago', '24/11/2026', 'EF9012', '333333', '520000 **** 0003', '', '', '00000002', 0.73],
+];
+
+describe('Cielo, recebíveis detalhado', () => {
+  test('as parcelas pagas, com a parcela; a à vista é 1 de 1', () => {
+    const e = lido(reconhecerExtrato({ abas: { Recebiveis_cielo_detalhe1: cielo(VENDAS_CIELO) } }));
+    expect(e).toMatchObject({ formato: 'cielo', cobre: 'pagamentos', porVenda: false, adquirente: 'CIELO', inicio: '2026-11-03', fim: '2026-11-26', estabelecimentos: ['CIELO 9000000001'] });
+    expect(e.linhas[0]).toEqual({
+      dataVenda: '2026-08-31',
+      dataPagamento: '2026-11-03',
+      estabelecimento: 'CIELO 9000000001',
+      terminal: '00000001',
+      bandeira: 'Visa',
+      tipo: 'credito',
+      nsu: '111111',
+      autorizacao: 'AB1234',
+      parcela: 2,
+      parcelas: 10,
+      valorBruto: 44.4,
+      taxa: 2.09,
+      valorLiquido: 43.47,
+      evento: null,
+    });
+    expect([e.linhas[1].tipo, e.linhas[1].parcela, e.linhas[1].parcelas]).toEqual(['debito', 1, 1]);
+  });
+
+  test('o aluguel da máquina não é venda: fica de fora', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cielo(VENDAS_CIELO) } }));
+    expect(e.linhas.map((l) => l.autorizacao)).toEqual(['AB1234', 'CD5678', 'EF9012']);
+  });
+
+  test('o cancelamento vem negativo: entra positivo, marcado, e desconta no total', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cielo(VENDAS_CIELO) } }));
+    expect([e.linhas[2].valorBruto, e.linhas[2].valorLiquido, e.linhas[2].evento]).toEqual([253.2, 251.35, EVENTO_CANCELAMENTO]);
+    expect(linhasMarcadas(e.linhas)).toEqual({ canceladas: 1, recusadas: 0 });
+    expect(totalDoExtrato(e, 'valorBruto')).toBe(-178.8);
+  });
+
+  test('o relatório dividido em duas abas é lido inteiro', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cielo(VENDAS_CIELO.slice(0, 1)), b: cielo(VENDAS_CIELO.slice(1)) } }));
+    expect(e.linhas).toHaveLength(3);
+  });
+
+  test('parcela torta não importa nada', () => {
+    const torta = [...VENDAS_CIELO[0]];
+    torta[14] = '11';
+    expect(reconhecerExtrato({ abas: { a: cielo([torta]) } })).toMatchObject({ ok: false });
+  });
+
+  test('o número do cartão não sai daqui, nem mascarado', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cielo(VENDAS_CIELO) } }));
+    expect(JSON.stringify(e)).not.toContain('****');
+    expect(JSON.stringify(e)).not.toContain('400000');
+  });
+
+  test('o resumo por bandeira, sem estabelecimento nem parcela, não é reconhecido', () => {
+    const resumo = [
+      ['Data de pagamento', 'Data da venda', 'Forma de pagamento', 'Bandeira', 'Valor bruto', 'Valor líquido', 'Código da autorização'],
+      ['03/11/2026', '31/08/2026', 'Crédito parcelado loja', 'Visa', 44.4, 43.47, 'AB1234'],
+    ];
+    expect(reconhecerExtrato({ abas: { VISA: resumo } })).toMatchObject({ ok: false });
+  });
+
+  test('lido de um .xlsx de verdade', async () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cielo(VENDAS_CIELO)), 'Recebiveis_cielo_detalhe1');
+    const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    expect(lido(await lerArquivoDeExtrato('Recebiveis_cielo_detalhe.xlsx', bytes)).linhas).toHaveLength(3);
+  });
+});
+
 describe('o que não é extrato', () => {
   test('formato desconhecido: avisa e não importa nada', async () => {
     expect(reconhecerExtrato({ texto: 'nome;valor\nfulano;10' })).toMatchObject({ ok: false });
@@ -360,7 +455,7 @@ describe('a leitura e o banco aceitam os mesmos formatos', () => {
   };
   test('formato e cobertura: os de extratosCartao.ts, na origem e no delta que trocou a lista', () => {
     // Formato que a leitura devolve e o banco recusa: a loja vê erro ao gravar
-    for (const f of ['cartoes-extratos.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
+    for (const f of ['cartoes-extratos.sql', 'cartoes-extratos-cielo.sql']) {
       expect(lista(lerSql(f), 'formato')).toEqual(Object.keys(NOME_DO_FORMATO));
       expect(lista(lerSql(f), 'cobre')).toEqual(Object.keys(NOME_DA_COBERTURA));
     }
