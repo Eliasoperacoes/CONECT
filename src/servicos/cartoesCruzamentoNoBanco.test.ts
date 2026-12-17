@@ -836,6 +836,46 @@ describe('Pirassununga são duas empresas (Elias, 17/12/2026)', () => {
   });
 });
 
+describe('apagar as fechadas (Elias, 17/12/2026)', () => {
+  /* Para não acumularem na aba Fechadas. A fechada à mão fica: é a linha
+     dela que impede o cruzamento de abri-la de novo. */
+  const criar = async (chave: string, como: string | null) => {
+    const [d] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, fechada_em, fechada_como)
+      values ('Pirassununga', 'so_rsys', '${chave}', ${como ? 'now()' : 'null'}, ${como ? `'${como}'` : 'null'})
+      returning id::text`);
+    return d.id;
+  };
+
+  test('só as fechadas como corrigida, cancelada ou par confirmado saem; a à mão e a aberta ficam', async () => {
+    const ids = {
+      corrigida: await criar('apagar:corrigida', 'corrigida'),
+      cancelada: await criar('apagar:cancelada', 'cancelada'),
+      par: await criar('apagar:par', 'par_confirmado'),
+      mao: await criar('apagar:mao', 'a_mao'),
+      aberta: await criar('apagar:aberta', null),
+    };
+    const lista = `array[${Object.values(ids).join(',')}]::bigint[]`;
+    await expect(como('pal', () => consulta(`select public.cartoes_apagar_fechadas(${lista})`))).rejects.toThrow(/todas as lojas/);
+    const [r] = await como('fin', () => consulta<{ n: number }>(`select public.cartoes_apagar_fechadas(${lista}) as n`));
+    expect(r.n).toBe(3);
+    expect((await consulta<{ chave: string }>(`select chave from public.cartoes_divergencias where chave like 'apagar:%' order by chave`)).map((x) => x.chave)).toEqual([
+      'apagar:aberta',
+      'apagar:mao',
+    ]);
+    await consulta(`delete from public.cartoes_divergencias where chave like 'apagar:%'`); // não sobra para os testes seguintes
+  });
+
+  test('a lista da tela (FECHADAS_QUE_SE_APAGAM) é a mesma da função do banco', async () => {
+    const { FECHADAS_QUE_SE_APAGAM } = await import('./divergenciasCartao');
+    const sql = lerSql('cartoes-cruzamento.sql');
+    const i = sql.indexOf('create or replace function public.cartoes_apagar_fechadas(');
+    const corpo = sql.slice(i, sql.indexOf('\n$$;', i));
+    const doBanco = [...(corpo.match(/fechada_como in \(([^)]*)\)/)?.[1] ?? '').matchAll(/'(\w+)'/g)].map((m) => m[1]).sort();
+    expect(doBanco).toEqual([...FECHADAS_QUE_SE_APAGAM].sort());
+  });
+});
+
 test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os já rodados não trazem cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
@@ -857,6 +897,9 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
     expect(daOrigem.length).toBeGreaterThan(300);
     expect([nome, trecho(delta, nome)]).toEqual([nome, daOrigem]);
   }
+  const apagar = trecho(lerSql('cartoes-cruzamento.sql'), 'cartoes_apagar_fechadas');
+  expect(apagar.length).toBeGreaterThan(300);
+  expect(trecho(lerSql('cartoes-apagar-fechadas.sql'), 'cartoes_apagar_fechadas')).toBe(apagar);
   // Rodar um delta já rodado de novo não pode voltar a regra velha
   for (const f of [
     'cartoes-avisos-so-na-divergencia.sql',

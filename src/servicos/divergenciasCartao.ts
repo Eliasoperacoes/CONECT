@@ -294,6 +294,16 @@ export const comoFechou = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo' | 'f
   return `Fechada à mão${por} em ${quando(d.fechadaEm)}${d.justificativa ? `: ${d.justificativa}` : ''}`;
 };
 
+/**
+ * As fechadas que se pode apagar (Elias, 17/12/2026: senão acumulam na aba
+ * Fechadas). A fechada À MÃO não: é a linha dela que impede o cruzamento de
+ * abri-la de novo. A mesma lista está em cartoes_apagar_fechadas(), que é a
+ * que vale; um teste confere as duas.
+ */
+export const FECHADAS_QUE_SE_APAGAM: readonly ComoFechou[] = ['corrigida', 'cancelada', 'par_confirmado'];
+export const podeApagar = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo'>): boolean =>
+  !!d.fechadaEm && !!d.fechadaComo && FECHADAS_QUE_SE_APAGAM.includes(d.fechadaComo);
+
 /** O motivo de fechar à mão: o banco recusa menos de 5 letras (cartoes_fechar_divergencia). */
 export const MOTIVO_MINIMO = 5;
 export const motivoServe = (motivo: string): boolean => motivo.trim().length >= MOTIVO_MINIMO;
@@ -375,6 +385,18 @@ export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
   async recusarPar(id: number, parcela: string): Promise<void> {
     const { error } = await supabase.rpc('cartoes_recusar_par', { p_divergencia: id, p_parcela: parcela });
     if (error) throw error;
+  },
+  /** Quem confere todas as lojas apaga fechadas; para os demais o botão nem aparece. */
+  async possoApagar(): Promise<boolean> {
+    const { data, error } = await supabase.rpc('cartoes_confiro_todas');
+    if (error) throw error;
+    return data === true;
+  },
+  /** Apaga as fechadas que se pode apagar; as outras o banco ignora. Devolve quantas saíram. */
+  async apagarFechadas(ids: number[]): Promise<number> {
+    const { data, error } = await supabase.rpc('cartoes_apagar_fechadas', { p_ids: ids });
+    if (error) throw error;
+    return Number(data ?? 0);
   },
 });
 

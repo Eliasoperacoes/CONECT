@@ -39,8 +39,10 @@ import {
   type TipoDeDivergencia,
   emReais,
   ordemDaDivergencia,
+  podeApagar,
 } from '../servicos/divergenciasCartao';
 import { EstadoVazio, FiltroSegmentado, classeDoBotao } from './PadraoWeb';
+import { BotaoApagar } from './TelaExtratosCartoes';
 
 const quando = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
@@ -237,10 +239,12 @@ const DetalheDaDivergencia: React.FC<{
   aoFechar: (motivo: string) => Promise<void>;
   aoConfirmar: (parcela: string) => Promise<void>;
   aoRecusar: (parcela: string) => Promise<void>;
+  /** Só para quem pode apagar; a fechada à mão não mostra o botão (podeApagar) */
+  aoApagar?: () => Promise<void>;
   aoAnterior?: () => void;
   aoProxima?: () => void;
   aoSair?: () => void;
-}> = ({ d, posicao, aoFechar, aoConfirmar, aoRecusar, aoAnterior, aoProxima, aoSair }) => {
+}> = ({ d, posicao, aoFechar, aoConfirmar, aoRecusar, aoApagar, aoAnterior, aoProxima, aoSair }) => {
   const [fechando, setFechando] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [ocupado, setOcupado] = useState(false);
@@ -442,9 +446,12 @@ const DetalheDaDivergencia: React.FC<{
             </div>
           )
         ) : (
-          <p className={`flex items-start gap-1.5 text-[11px] ${d.fechadaComo === 'corrigida' || d.fechadaComo === 'cancelada' ? 'text-[var(--c-ok)]' : 'text-[var(--c-texto-2)]'}`}>
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {comoFechou(d)}
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p className={`flex items-start gap-1.5 text-[11px] ${d.fechadaComo === 'corrigida' || d.fechadaComo === 'cancelada' ? 'text-[var(--c-ok)]' : 'text-[var(--c-texto-2)]'}`}>
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {comoFechou(d)}
+            </p>
+            {aoApagar && podeApagar(d) && <BotaoApagar aoApagar={() => fazer(aoApagar)} />}
+          </div>
         )}
         {erro && <p className="text-[11px] text-[var(--c-erro)]">{erro}</p>}
       </footer>
@@ -477,6 +484,8 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   const [folhaAberta, setFolhaAberta] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  // Apagar fechadas: só quem confere todas as lojas (o banco confere de novo)
+  const [possoApagar, setPossoApagar] = useState(false);
   const lista = useRef<HTMLUListElement>(null);
   // No celular, o voltar do aparelho fecha o detalhe aberto por cima, e não a tela
   useVoltar(folhaAberta, () => setFolhaAberta(false));
@@ -504,6 +513,10 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   }, [servico, deFora]);
 
   useEffect(() => void carregar(), [carregar]);
+
+  useEffect(() => {
+    servico?.possoApagar().then(setPossoApagar, () => setPossoApagar(false));
+  }, [servico]);
 
   // As fechadas só descem quando alguém pede para ver
   useEffect(() => {
@@ -590,6 +603,7 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
         aoFechar={(m) => eDepois(() => servico.fechar(atual.id, m))}
         aoConfirmar={(p) => eDepois(() => servico.confirmarPar(atual.id, p))}
         aoRecusar={(p) => eDepois(() => servico.recusarPar(atual.id, p))}
+        aoApagar={possoApagar ? () => eDepois(async () => void (await servico.apagarFechadas([atual.id]))) : undefined}
         aoAnterior={indiceAtual > 0 ? () => irPara(indiceAtual - 1) : undefined}
         aoProxima={indiceAtual < visiveis.length - 1 ? () => irPara(indiceAtual + 1) : undefined}
         aoSair={aoSair}
@@ -597,6 +611,18 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
     );
 
   const vazio = !carregando && visiveis.length === 0 && !(situacao === 'fechadas' && !fechadas);
+  // As da lista (com filtro e busca) que se pode apagar de uma vez; a fechada à mão fica
+  const apagaveis = situacao === 'fechadas' && possoApagar ? visiveis.filter(podeApagar) : [];
+  const apagarDaLista = async () => {
+    try {
+      const n = await servico.apagarFechadas(apagaveis.map((d) => d.id));
+      setEscolhida(null);
+      await carregar();
+      if (n < apagaveis.length) setErro(`${apagaveis.length - n} não puderam ser apagadas; atualize a lista.`);
+    } catch (e) {
+      setErro(`Não apagou: ${(e as Error).message}`);
+    }
+  };
 
   return (
     <div className="flex w-full flex-col gap-3">
@@ -753,10 +779,26 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
               </ul>
             )}
             <footer className="flex items-center justify-between gap-3 px-4 py-2 text-[11px] text-[var(--c-texto-3)]">
-              <span className="tabular-nums">
-                {visiveis.length === 0
-                  ? '—'
-                  : `${pagina * POR_PAGINA + 1}–${Math.min((pagina + 1) * POR_PAGINA, visiveis.length)} de ${visiveis.length}`}
+              <span className="flex items-center gap-3">
+                <span className="tabular-nums">
+                  {visiveis.length === 0
+                    ? '—'
+                    : `${pagina * POR_PAGINA + 1}–${Math.min((pagina + 1) * POR_PAGINA, visiveis.length)} de ${visiveis.length}`}
+                </span>
+                {apagaveis.length > 0 && (
+                  <span
+                    className="flex items-center gap-2"
+                    title="Apaga as corrigidas, canceladas e de par confirmado que estão na lista, com o filtro de agora. As fechadas à mão ficam: apagadas, voltariam a abrir."
+                  >
+                    <BotaoApagar
+                      rotulo={`Apagar ${apagaveis.length === 1 ? 'a 1' : `as ${apagaveis.length}`} da lista`}
+                      aoApagar={apagarDaLista}
+                    />
+                    {apagaveis.length < visiveis.length && (
+                      <span className="hidden sm:inline">à mão ficam ({visiveis.length - apagaveis.length})</span>
+                    )}
+                  </span>
+                )}
               </span>
               {paginas > 1 && (
                 <span className="flex items-center gap-1">

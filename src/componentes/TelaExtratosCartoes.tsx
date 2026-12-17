@@ -40,7 +40,7 @@ const reais = (n: number | null) => (n === null ? '—' : n.toLocaleString('pt-B
 const periodo = (e: { inicio: string; fim: string }) => (e.inicio === e.fim ? dia(e.inicio) : `${dia(e.inicio)} a ${dia(e.fim)}`);
 
 /** Apagar pede um segundo toque: o primeiro só arma, e desarma sozinho. */
-export const BotaoApagar: React.FC<{ aoApagar: () => Promise<void> }> = ({ aoApagar }) => {
+export const BotaoApagar: React.FC<{ aoApagar: () => Promise<void>; rotulo?: string }> = ({ aoApagar, rotulo = 'Apagar' }) => {
   const [armado, setArmado] = useState(false);
   const [apagando, setApagando] = useState(false);
   useEffect(() => {
@@ -68,7 +68,7 @@ export const BotaoApagar: React.FC<{ aoApagar: () => Promise<void> }> = ({ aoApa
           : 'border-[var(--c-borda)] text-[var(--c-texto-2)] hover:border-[var(--c-erro)] hover:text-[var(--c-erro)]'
       }`}
     >
-      {apagando ? 'Apagando…' : armado ? 'Confirmar' : 'Apagar'}
+      {apagando ? 'Apagando…' : armado ? 'Confirmar' : rotulo}
     </button>
   );
 };

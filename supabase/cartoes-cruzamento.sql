@@ -1020,6 +1020,28 @@ begin
 end;
 $$;
 
+-- Apagar divergências fechadas, para não acumularem na aba Fechadas (Elias,
+-- 17/12/2026). Só as que a causa sumiu ou cuja escolha fica guardada em
+-- outro lugar (cartoes_pares_confirmados). A fechada À MÃO não: é a linha
+-- dela que impede o cruzamento de abri-la de novo. A mesma lista está em
+-- FECHADAS_QUE_SE_APAGAM (divergenciasCartao.ts); esta é a que vale.
+create or replace function public.cartoes_apagar_fechadas(p_ids bigint[])
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  v_n integer;
+begin
+  if not public.cartoes_confiro_todas() then
+    raise exception 'Só quem confere todas as lojas apaga divergências' using errcode = '42501';
+  end if;
+  delete from public.cartoes_divergencias
+   where id = any (coalesce(p_ids, '{}'))
+     and fechada_em is not null
+     and fechada_como in ('corrigida', 'cancelada', 'par_confirmado');
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$$;
+
 -- Os nomes que ainda não são de nenhuma maquininha — onde olhar para
 -- completar o cadastro. Só para quem confere todas as lojas.
 create or replace function public.cartoes_nomes_sem_maquininha()
@@ -1069,6 +1091,7 @@ revoke all on function public.cartoes_recusar_par(bigint, text) from public, ano
 revoke all on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[], integer) from public, anon;
 revoke all on function public.cartoes_apagar_maquininha(bigint) from public, anon;
 revoke all on function public.cartoes_nomes_sem_maquininha() from public, anon;
+revoke all on function public.cartoes_apagar_fechadas(bigint[]) from public, anon;
 grant execute on function public.cartoes_confiro_todas() to authenticated;
 grant execute on function public.cartoes_fechar_divergencia(bigint, text) to authenticated;
 grant execute on function public.cartoes_confirmar_par(bigint, text) to authenticated;
@@ -1076,6 +1099,7 @@ grant execute on function public.cartoes_recusar_par(bigint, text) to authentica
 grant execute on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[], integer) to authenticated;
 grant execute on function public.cartoes_apagar_maquininha(bigint) to authenticated;
 grant execute on function public.cartoes_nomes_sem_maquininha() to authenticated;
+grant execute on function public.cartoes_apagar_fechadas(bigint[]) to authenticated;
 
 notify pgrst, 'reload schema';
 
