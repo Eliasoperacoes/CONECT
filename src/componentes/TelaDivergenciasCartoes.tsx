@@ -55,6 +55,7 @@ const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
   so_extrato: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   so_rsys: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   confirmar_par: 'text-[var(--c-info)] bg-[color-mix(in_srgb,var(--c-info)_14%,transparent)]',
+  cancelada_na_maquininha: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
 };
 
 const POR_PAGINA = 50;

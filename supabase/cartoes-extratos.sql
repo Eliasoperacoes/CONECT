@@ -26,8 +26,8 @@
 create table if not exists public.cartoes_extratos (
   id               uuid primary key default gen_random_uuid(),
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
-  formato          text not null check (formato in ('concil', 'pronto', 'credmoura')),
-  cobre            text not null check (cobre in ('pagamentos', 'a_receber', 'vendas')),
+  formato          text not null check (formato in ('concil', 'concil_cancelamentos', 'pronto', 'pronto_pagamentos', 'sipag', 'credmoura')),
+  cobre            text not null check (cobre in ('pagamentos', 'a_receber', 'vendas', 'cancelamentos')),
   por_venda        boolean not null default false,  -- cada linha é a venda inteira (Credmoura)
   adquirente       text not null,
   estabelecimentos text not null,                   -- as maquininhas do arquivo, em ordem

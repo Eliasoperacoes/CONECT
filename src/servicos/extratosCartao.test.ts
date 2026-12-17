@@ -4,7 +4,22 @@
  */
 import { describe, expect, test } from 'bun:test';
 import * as XLSX from 'xlsx';
-import { lerArquivoDeExtrato, lerData, lerNumero, reconhecerExtrato, somaDe, type ExtratoLido } from './extratosCartao';
+import { lerSql } from '../../scripts/bancoLocal';
+import {
+  conferirOBotao,
+  EVENTO_CANCELAMENTO,
+  EVENTO_RECUSADO,
+  lerArquivoDeExtrato,
+  lerData,
+  lerNumero,
+  reconhecerExtrato,
+  linhasMarcadas,
+  NOME_DA_COBERTURA,
+  NOME_DO_FORMATO,
+  somaDe,
+  totalDoExtrato,
+  type ExtratoLido,
+} from './extratosCartao';
 
 const CAB_CONCIL = [
   'Filial', 'Data da Venda', 'Data do Pagamento', 'Adquirente', 'Estabelecimento', 'Bandeira', 'Produto', 'NSU',
@@ -90,7 +105,7 @@ describe('Concil Card, relatório de pagamentos', () => {
   test('outro relatório do Concil (vendas) não é lido como pagamentos', () => {
     const r = reconhecerExtrato({ abas: { a: concil([linhaConcil()], 'Relatório de vendas') } });
     expect(r).toMatchObject({ ok: false });
-    expect(!r.ok && r.erro).toContain('só o relatório de pagamentos');
+    expect(!r.ok && r.erro).toContain('só os relatórios de pagamentos e de cancelamentos');
   });
 
   test('uma linha torta recusa o arquivo inteiro, com o número da linha do Excel', () => {
@@ -98,6 +113,163 @@ describe('Concil Card, relatório de pagamentos', () => {
     expect(r).toEqual({ ok: false, erro: 'Linha 10: valor bruto ilegível. Nada foi importado.' });
     const p = reconhecerExtrato({ abas: { a: concil([linhaConcil({ 8: '11/10' })]) } });
     expect(!p.ok && p.erro).toContain('Linha 9: parcela ilegível');
+  });
+});
+
+describe('Concil Card, relatório de cancelamentos e estornos', () => {
+  const cancelados = () =>
+    concil(
+      [linhaConcil({ 9: -216, 11: -4.86, 12: -211.14, 15: 'CANCELAMENTO' }), linhaConcil({ 8: '04/10', 9: -216, 11: -4.86, 12: -211.14, 15: 'ESTORNO' })],
+      'Relatório de Cancelamentos e Estornos'
+    );
+
+  test('é outro formato, que cobre "cancelamentos": não diz que nada deveria estar nele', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cancelados() } }));
+    expect(e).toMatchObject({ formato: 'concil_cancelamentos', cobre: 'cancelamentos', adquirente: 'PAGSEGURO', inicio: '2026-12-01', fim: '2026-12-09' });
+  });
+
+  test('o valor negativo vira positivo, para casar com a parcela do RSYS; toda linha é cancelamento', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: cancelados() } }));
+    expect(e.linhas.map((l) => [l.parcela, l.parcelas, l.valorBruto, l.valorLiquido, l.autorizacao, l.evento])).toEqual([
+      [3, 10, 216, 211.14, '000123', EVENTO_CANCELAMENTO],
+      [4, 10, 216, 211.14, '000123', EVENTO_CANCELAMENTO],
+    ]);
+  });
+
+  test('o relatório de pagamentos continua com o valor e o evento que vierem', () => {
+    const [l] = lido(reconhecerExtrato({ abas: { a: concil([linhaConcil({ 9: -5, 15: 'AJUSTE' })]) } })).linhas;
+    expect(l).toMatchObject({ valorBruto: -5, evento: 'AJUSTE' });
+  });
+});
+
+describe('cada botão com o seu arquivo', () => {
+  const extrato = reconhecerExtrato({ abas: { a: concil([linhaConcil()]) } });
+  const cancelamentos = reconhecerExtrato({ abas: { a: concil([linhaConcil({ 9: -10 })], 'Relatório de Cancelamentos e Estornos') } });
+
+  test('os cancelados no botão do extrato: recusa e aponta o botão certo', () => {
+    const r = conferirOBotao(cancelamentos, false);
+    expect(r).toMatchObject({ ok: false });
+    expect(!r.ok && r.erro).toContain('"Subir cancelados"');
+  });
+
+  test('um extrato no botão dos cancelados: recusa e aponta o botão certo', () => {
+    const r = conferirOBotao(extrato, true);
+    expect(r).toMatchObject({ ok: false });
+    expect(!r.ok && r.erro).toContain('"Subir extrato"');
+  });
+
+  test('cada um no seu botão passa como veio; o erro de leitura também', () => {
+    expect(conferirOBotao(extrato, false)).toBe(extrato);
+    expect(conferirOBotao(cancelamentos, true)).toBe(cancelamentos);
+    const torto = { ok: false as const, erro: 'x' };
+    expect(conferirOBotao(torto, true)).toBe(torto);
+  });
+});
+
+const PRONTO_PAGAMENTOS = [
+  'Data Pagamento Efetivo;Valor Reembolso;Status;Data da Venda;Bandeira;Cessão;Data Cessão;Valor Cessão;Tipo;Parcela;NSU;CPF \\ CNPJ - Estabelecimento;Autorização;Valor Bruto;Valor Líquido;Valor Efeito Contrato',
+  '02/12/26;      151,00;Processado;;;;;;;;; ',
+  ';;;01/11/26;Visa;;;;Parcelado;1 de 2;       30000000001;9 - LOJA TESTE;AB1234;      100,00;       97,00;0,00',
+  ';;;20/11/26;Elo;;;;Débito;1 de 1;       30000000002;9 - LOJA TESTE;CD5678;       55,00;       54,00;0,00',
+  '03/12/26;        9,70;Recusado na data de crédito;;;;;;;;; ',
+  ';;;25/11/26;Visa;;;;Parcelado;2 de 2;       30000000001;9 - LOJA TESTE;AB1234;      100,00;       97,00;0,00',
+].join('\r\n');
+
+describe('Pronto, relatório de pagamento detalhado', () => {
+  test('as parcelas pagas, com bruto e líquido, no dia do grupo de cima', () => {
+    const e = lido(reconhecerExtrato({ texto: PRONTO_PAGAMENTOS }));
+    expect(e).toMatchObject({ formato: 'pronto_pagamentos', cobre: 'pagamentos', adquirente: 'PRONTO', inicio: '2026-12-02', fim: '2026-12-03', estabelecimentos: ['PRONTO 9 - LOJA TESTE'] });
+    expect(e.linhas.map((l) => [l.dataVenda, l.dataPagamento, l.tipo, l.parcela, l.parcelas, l.valorBruto, l.valorLiquido, l.autorizacao, l.nsu])).toEqual([
+      ['2026-11-01', '2026-12-02', 'credito', 1, 2, 100, 97, 'AB1234', '30000000001'],
+      ['2026-11-20', '2026-12-02', 'debito', 1, 1, 55, 54, 'CD5678', '30000000002'],
+      ['2026-11-25', '2026-12-03', 'credito', 2, 2, 100, 97, 'AB1234', '30000000001'],
+    ]);
+  });
+
+  test('o grupo "Recusado na data de crédito" não creditou: as parcelas dele vão marcadas', () => {
+    const e = lido(reconhecerExtrato({ texto: PRONTO_PAGAMENTOS }));
+    expect(e.linhas.map((l) => l.evento)).toEqual([null, null, EVENTO_RECUSADO]);
+  });
+
+  test('em latin-1, como o Pronto baixa', async () => {
+    const bytes = new Uint8Array([...PRONTO_PAGAMENTOS].map((ch) => ch.charCodeAt(0)));
+    expect(lido(await lerArquivoDeExtrato('RelatorioPagamentoDetalhadoGeral.csv', bytes.buffer)).linhas).toHaveLength(3);
+  });
+});
+
+const SIPAG = [
+  'Relatório de vendas recebidas',
+  'Estabelecimento(s);CB-000000000001',
+  'Nº do estabelecimento;Data da transação;Nº da transação;ID Venda;Bandeira;Forma de Pagamento;Plano de venda;Parcela;Total de parcela;Número da autorização;Tipo cartão;Número do cartão;Número do terminal;Tipo captura;Indicador Crédito/Débito;Indicador de cancelamento da venda;Nº resumo da venda;Data prevista de liquidação;Seu número;Nº ordem de pagamento;Status;Data do pagamento;Nº do banco;Nº da agência;Nº da conta;Valor parcela bruto;Desconto parcela;Valor parcela liquido',
+  'CB-000000000001;04/11/2026 10:15:00;123456;-;Visa;Crédito;Parcelado;2;3;A1B2C3;-;400000******0001;T0000001;1;C;000;-;06/12/2026;-;-;Pagamento Realizado;06/12/2026;000;0001;1234567;R$ 100,00;R$ 2,50;R$ 97,50',
+  'CB-000000000001;05/11/2026 11:00:00;0;-;Mastercard;Débito;A vista;1;1;0;-;5******;-;1;D;000;-;07/11/2026;-;-;Pagamento Realizado;07/11/2026;000;0001;1234567;-R$ 64,90;R$ 0,00;-R$ 64,90',
+  'CB-000000000001;06/11/2026 09:00:00;654321;-;Visa;Crédito;Parcelado;3;8;D4E5F6;-;400000******0002;T0000001;1;C;002;-;08/12/2026;-;-;Pagamento Realizado;08/12/2026;000;0001;1234567;-R$ 50,00;R$ 0,00;-R$ 48,00',
+  'Total;;;;;;;;;;;;;;;;;;;;;;;;;R$ -14,90;R$ 2,50;R$ -15,40',
+].join('\r\n');
+
+describe('Sipag, relatório de vendas recebidas', () => {
+  test('as parcelas pagas, no dia do pagamento; a linha do total fica de fora', () => {
+    const e = lido(reconhecerExtrato({ texto: SIPAG }));
+    expect(e).toMatchObject({ formato: 'sipag', cobre: 'pagamentos', adquirente: 'SIPAG', inicio: '2026-11-07', fim: '2026-12-08', estabelecimentos: ['SIPAG CB-000000000001'] });
+    expect(e.linhas[0]).toEqual({
+      dataVenda: '2026-11-04',
+      dataPagamento: '2026-12-06',
+      estabelecimento: 'SIPAG CB-000000000001',
+      terminal: 'T0000001',
+      bandeira: 'Visa',
+      tipo: 'credito',
+      nsu: '123456',
+      autorizacao: 'A1B2C3',
+      parcela: 2,
+      parcelas: 3,
+      valorBruto: 100,
+      taxa: null,
+      valorLiquido: 97.5,
+      evento: null,
+    });
+  });
+
+  test('o débito ("D") ou o indicador de cancelamento, cada um sozinho, viram cancelamento, com o valor positivo', () => {
+    const e = lido(reconhecerExtrato({ texto: SIPAG }));
+    expect(e.linhas.slice(1).map((l) => [l.valorBruto, l.valorLiquido, l.evento])).toEqual([
+      [64.9, 64.9, EVENTO_CANCELAMENTO],
+      [50, 48, EVENTO_CANCELAMENTO],
+    ]);
+  });
+
+  test('autorização, transação e terminal "0" ou "-" são vazios, e não um número que casaria', () => {
+    const [, l] = lido(reconhecerExtrato({ texto: SIPAG })).linhas;
+    expect([l.autorizacao, l.nsu, l.terminal]).toEqual([null, null, null]);
+  });
+
+  test('o número do cartão não sai daqui, nem mascarado', () => {
+    const e = lido(reconhecerExtrato({ texto: SIPAG }));
+    expect(JSON.stringify(e)).not.toContain('******');
+    expect(JSON.stringify(e)).not.toContain('400000');
+  });
+
+  test('em UTF-8 com a marca, como a Sipag baixa', async () => {
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(SIPAG)]);
+    expect(lido(await lerArquivoDeExtrato('relatorio_vendas_recebidas.csv', bytes.buffer)).linhas).toHaveLength(3);
+  });
+});
+
+describe('o total da prévia bate com o do arquivo', () => {
+  test('Sipag: a cancelada desconta, como a linha "Total" do arquivo', () => {
+    const e = lido(reconhecerExtrato({ texto: SIPAG }));
+    expect([totalDoExtrato(e, 'valorBruto'), totalDoExtrato(e, 'valorLiquido')]).toEqual([-14.9, -15.4]);
+    expect(linhasMarcadas(e.linhas)).toEqual({ canceladas: 2, recusadas: 0 });
+  });
+
+  test('Pronto: a recusada não conta, como o "Valor Reembolso" do grupo processado', () => {
+    const e = lido(reconhecerExtrato({ texto: PRONTO_PAGAMENTOS }));
+    expect([totalDoExtrato(e, 'valorBruto'), totalDoExtrato(e, 'valorLiquido')]).toEqual([155, 151]);
+    expect(linhasMarcadas(e.linhas)).toEqual({ canceladas: 0, recusadas: 1 });
+  });
+
+  test('o relatório de cancelamentos soma o que foi cancelado', () => {
+    const e = lido(reconhecerExtrato({ abas: { a: concil([linhaConcil({ 9: -216 }), linhaConcil({ 9: -216 })], 'Relatório de Cancelamentos e Estornos') } }));
+    expect(totalDoExtrato(e, 'valorBruto')).toBe(432);
   });
 });
 
@@ -165,6 +337,9 @@ describe('datas e números do jeito que os extratos escrevem', () => {
     expect(lerData('09/12/2026')).toBe('2026-12-09');
     expect(lerData('2026-12-09T00:00:00')).toBe('2026-12-09');
     expect(lerData(46366)).toBe('2026-12-10');
+    expect(lerData('30/11/26')).toBe('2026-11-30');
+    expect(lerData('04/11/2026 10:15:00')).toBe('2026-11-04');
+    expect(lerData('30/11/261')).toBeNull();
     expect(lerData('31/02/2026')).toBeNull();
     expect(lerData('Subtotal:')).toBeNull();
   });
@@ -175,5 +350,19 @@ describe('datas e números do jeito que os extratos escrevem', () => {
     expect(lerNumero(176.6)).toBe(176.6);
     expect(lerNumero('')).toBeNull();
     expect(lerNumero('abc')).toBeNaN();
+  });
+});
+
+describe('a leitura e o banco aceitam os mesmos formatos', () => {
+  const lista = (sql: string, coluna: string) => {
+    const m = new RegExp(`${coluna}\\s+text not null check \\(${coluna} in \\(([^)]*)\\)\\)|check \\(${coluna} in \\(([^)]*)\\)\\);`).exec(sql);
+    return [...(m?.[1] ?? m?.[2] ?? '').matchAll(/'([a-z_]+)'/g)].map((x) => x[1]);
+  };
+  test('formato e cobertura: os de extratosCartao.ts, na origem e no delta que trocou a lista', () => {
+    // Formato que a leitura devolve e o banco recusa: a loja vê erro ao gravar
+    for (const f of ['cartoes-extratos.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
+      expect(lista(lerSql(f), 'formato')).toEqual(Object.keys(NOME_DO_FORMATO));
+      expect(lista(lerSql(f), 'cobre')).toEqual(Object.keys(NOME_DA_COBERTURA));
+    }
   });
 });

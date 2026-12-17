@@ -17,7 +17,7 @@
 -- A função do cruzamento sem o aviso ia aqui; saiu em 12/12/2026, depois
 -- de rodado, para que rodar este arquivo de novo não volte a regra velha.
 -- A versão atual está em cartoes-cruzamento.sql e no delta mais novo
--- (cartoes-pagamento-pelo-vencimento.sql).
+-- (cartoes-cancelamentos-pronto-sipag.sql).
 --
 -- Depende de cartoes-cruzamento.sql. Pode rodar de novo.
 -- ============================================================
@@ -27,7 +27,7 @@ delete from public.cartoes_divergencias where tipo = 'aviso_rsys';
 alter table public.cartoes_divergencias drop constraint if exists cartoes_divergencias_tipo_check;
 alter table public.cartoes_divergencias add constraint cartoes_divergencias_tipo_check
   check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
-                  'so_extrato', 'so_rsys', 'confirmar_par'));
+                  'so_extrato', 'so_rsys', 'confirmar_par', 'cancelada_na_maquininha'));
 
 
 revoke all on function public.cartoes_cruzar(text) from public, anon, authenticated;

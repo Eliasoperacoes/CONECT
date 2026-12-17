@@ -6,7 +6,12 @@
  * virado em linhas de um formato só, que o cruzamento (etapa 4) entende:
  *
  *   - Concil Card, relatório de pagamentos (.xlsx) — uma linha por parcela paga;
+ *   - Concil Card, relatório de cancelamentos e estornos (.xlsx) — o PagSeguro
+ *     não põe o cancelamento no extrato de pagamentos; sobe pelo botão próprio;
  *   - Pronto, "Saldo Detalhado" (.csv `;`, latin-1) — as parcelas a receber, só o líquido;
+ *   - Pronto, "Relatório de Pagamento Detalhado" (.csv) — as pagas, bruto e líquido;
+ *   - Sipag, "Relatório de vendas recebidas" (.csv) — as pagas, e o cancelamento
+ *     vem dentro dele, como débito;
  *   - Credmoura (.xlsx, aba Vendas) — uma linha por VENDA, não por parcela.
  *
  * Formato que não é nenhum desses: avisa e não importa nada. Linha torta
@@ -15,18 +20,25 @@
  *
  * O NÚMERO DO CARTÃO NÃO É LIDO, nem mascarado (o Concil traz
  * `520048*****9472`): só as colunas usadas abaixo saem daqui. Formato novo
- * (Cielo, Sipag…) é um leitor a mais, sem mudar o resto.
+ * (Cielo…) é um leitor a mais e um nome na lista do banco (o teste confere).
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-export type FormatoDoExtrato = 'concil' | 'pronto' | 'credmoura';
+export type FormatoDoExtrato = 'concil' | 'concil_cancelamentos' | 'pronto' | 'pronto_pagamentos' | 'sipag' | 'credmoura';
 
-/** O que o arquivo cobre: é o que diz o que "deveria estar" nele (seção 6). */
-export type CoberturaDoExtrato = 'pagamentos' | 'a_receber' | 'vendas';
+/**
+ * O que o arquivo cobre: é o que diz o que "deveria estar" nele (seção 6).
+ * `cancelamentos` não diz que nada "deveria estar": só aponta as vendas que
+ * a maquininha cancelou.
+ */
+export type CoberturaDoExtrato = 'pagamentos' | 'a_receber' | 'vendas' | 'cancelamentos';
 
 export const NOME_DO_FORMATO: Record<FormatoDoExtrato, string> = {
   concil: 'Concil Card · pagamentos',
+  concil_cancelamentos: 'Concil Card · cancelamentos',
   pronto: 'Pronto · saldo a receber',
+  pronto_pagamentos: 'Pronto · pagamentos',
+  sipag: 'Sipag · vendas recebidas',
   credmoura: 'Credmoura · vendas',
 };
 
@@ -34,7 +46,17 @@ export const NOME_DA_COBERTURA: Record<CoberturaDoExtrato, string> = {
   pagamentos: 'pagamentos',
   a_receber: 'a receber',
   vendas: 'vendas',
+  cancelamentos: 'cancelamentos',
 };
+
+/**
+ * A LINHA QUE NÃO É DINHEIRO ENTRANDO. O cruzamento (cartoes_cruzar) lê o
+ * `evento`: a cancelada procura a venda no RSYS para pedir o cancelamento
+ * lá; a recusada (o Pronto não creditou) não casa com nada, e a parcela
+ * dela fica "Só no RSYS" — o dinheiro não veio.
+ */
+export const EVENTO_CANCELAMENTO = 'CANCELAMENTO';
+export const EVENTO_RECUSADO = 'RECUSADO';
 
 export interface LinhaDoExtrato {
   dataVenda: string;
@@ -54,7 +76,7 @@ export interface LinhaDoExtrato {
   /** Em %. */
   taxa: number | null;
   valorLiquido: number | null;
-  /** "PAGAMENTO", "PAGAMENTO ÚNICO"… (Concil) */
+  /** "PAGAMENTO", "PAGAMENTO ÚNICO"… (Concil); `EVENTO_CANCELAMENTO` e `EVENTO_RECUSADO` mudam o cruzamento */
   evento: string | null;
 }
 
@@ -107,6 +129,9 @@ export const lerData = (v: unknown): string | null => {
   if (!s) return null;
   let m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s);
   if (m) return dataIso(Number(m[3]), Number(m[2]), Number(m[1]));
+  // "30/11/26" (Pronto, relatório de pagamento)
+  m = /^(\d{2})\/(\d{2})\/(\d{2})(?!\d)/.exec(s);
+  if (m) return dataIso(2000 + Number(m[3]), Number(m[2]), Number(m[1]));
   m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
   if (m) return dataIso(Number(m[1]), Number(m[2]), Number(m[3]));
   return null;
@@ -177,9 +202,18 @@ const colunas = (cabecalho: unknown[]) => {
 
 const lerConcil = (linhas: unknown[][]): LeituraDoExtrato => {
   const titulo = semAcento(String(linhas[1]?.[0] ?? ''));
-  if (!titulo.includes('pagamento')) {
-    return { ok: false, erro: `Concil Card: só o relatório de pagamentos é lido por enquanto (este é "${String(linhas[1]?.[0] ?? '')}").` };
+  /**
+   * O RELATÓRIO DE CANCELAMENTOS E ESTORNOS tem as mesmas colunas, com o
+   * valor negativo. O PagSeguro não põe o cancelamento no de pagamentos
+   * (Elias, 16/12/2026): é por este que a conferência sabe da venda
+   * cancelada na maquininha. O valor é guardado positivo, para casar com a
+   * parcela do RSYS, e a linha leva o evento de cancelamento.
+   */
+  const cancelamentos = titulo.includes('cancelamento');
+  if (!cancelamentos && !titulo.includes('pagamento')) {
+    return { ok: false, erro: `Concil Card: só os relatórios de pagamentos e de cancelamentos são lidos (este é "${String(linhas[1]?.[0] ?? '')}").` };
   }
+  const positivo = (v: number | null) => (v === null || Number.isNaN(v) || !cancelamentos ? v : Math.abs(v));
   const iCab = linhas.findIndex((l) => semAcento(String(l[0] ?? '')) === 'filial' && semAcento(String(l[1] ?? '')) === 'data da venda');
   if (iCab < 0) return { ok: false, erro: 'Concil Card: não achei a linha de cabeçalho ("Filial", "Data da Venda"…).' };
   const col = colunas(linhas[iCab]);
@@ -226,10 +260,10 @@ const lerConcil = (linhas: unknown[][]): LeituraDoExtrato => {
       autorizacao: texto(em(l, c.autorizacao)),
       parcela: exigir(qual, 'parcela ilegível (esperado "09/10")', n)[0],
       parcelas: qual![1],
-      valorBruto: centavos(exigir(lerNumero(l[c.bruto]), 'valor bruto ilegível', n)),
+      valorBruto: centavos(positivo(exigir(lerNumero(l[c.bruto]), 'valor bruto ilegível', n))),
       taxa: opcional(lerNumero(em(l, c.taxa)), 'taxa ilegível', n),
-      valorLiquido: centavos(opcional(lerNumero(em(l, c.liquido)), 'valor líquido ilegível', n)),
-      evento: texto(em(l, c.evento)),
+      valorLiquido: centavos(positivo(opcional(lerNumero(em(l, c.liquido)), 'valor líquido ilegível', n))),
+      evento: cancelamentos ? EVENTO_CANCELAMENTO : texto(em(l, c.evento)),
     });
   });
 
@@ -238,7 +272,12 @@ const lerConcil = (linhas: unknown[][]): LeituraDoExtrato => {
   const m = /de (\d{2}\/\d{2}\/\d{4}) ate (\d{2}\/\d{2}\/\d{4})/.exec(semAcento(String(periodo?.[1] ?? '')));
   const dito = m && lerData(m[1]) && lerData(m[2]) ? ([lerData(m[1])!, lerData(m[2])!] as [string, string]) : undefined;
 
-  return fechar({ formato: 'concil', cobre: 'pagamentos', porVenda: false, adquirente: adquirente || 'CONCIL', linhas: saida }, dito);
+  return fechar(
+    cancelamentos
+      ? { formato: 'concil_cancelamentos', cobre: 'cancelamentos', porVenda: false, adquirente: adquirente || 'CONCIL', linhas: saida }
+      : { formato: 'concil', cobre: 'pagamentos', porVenda: false, adquirente: adquirente || 'CONCIL', linhas: saida },
+    dito
+  );
 };
 
 // ─── Pronto ──────────────────────────────────────────────────────────────────
@@ -347,17 +386,152 @@ const lerCredmoura = (linhas: unknown[][]): LeituraDoExtrato => {
   return fechar({ formato: 'credmoura', cobre: 'vendas', porVenda: true, adquirente: 'CREDMOURA', linhas: saida });
 };
 
+// ─── Pronto, relatório de pagamento detalhado ────────────────────────────────
+
+const CABECALHO_PRONTO_PAGAMENTOS = 'data pagamento efetivo;valor reembolso;status;data da venda';
+
+/**
+ * Em grupos: uma linha com o dia do pagamento, o total e a situação
+ * ("Processado"), e embaixo as parcelas daquele pagamento, com a primeira
+ * coluna vazia. Diferente do "Saldo Detalhado", traz o BRUTO — compara
+ * bruto com bruto. O grupo "Recusado na data de crédito" não creditou: as
+ * parcelas dele entram marcadas, e não casam com nada.
+ */
+const lerProntoPagamentos = (textoDoArquivo: string): LeituraDoExtrato => {
+  const linhas = textoDoArquivo.split(/\r?\n/).map((l) => l.split(';').map((c) => c.trim()));
+  const col = colunas(linhas[0]);
+  const obrigatorias = ['Data Pagamento Efetivo', 'Status', 'Data da Venda', 'Parcela', 'Autorização', 'Valor Bruto', 'Valor Líquido'];
+  const faltam = obrigatorias.filter((n) => col(n) < 0);
+  if (faltam.length) return { ok: false, erro: `Pronto: faltam as colunas ${faltam.join(', ')}.` };
+  const c = {
+    pagamento: col('Data Pagamento Efetivo'),
+    status: col('Status'),
+    venda: col('Data da Venda'),
+    bandeira: col('Bandeira'),
+    tipo: col('Tipo'),
+    parcela: col('Parcela'),
+    nsu: col('NSU'),
+    estab: col('CPF \\ CNPJ - Estabelecimento'),
+    autorizacao: col('Autorização'),
+    bruto: col('Valor Bruto'),
+    liquido: col('Valor Líquido'),
+  };
+  const em = (l: string[], i: number) => (i < 0 ? null : l[i]);
+
+  const saida: LinhaDoExtrato[] = [];
+  let pago: string | null = null;
+  let recusado = false;
+  linhas.slice(1).forEach((l, k) => {
+    const n = k + 2;
+    if (lerData(l[c.pagamento])) {
+      pago = lerData(l[c.pagamento]);
+      recusado = !semAcento(l[c.status] ?? '').startsWith('processado');
+      return;
+    }
+    if (!lerData(l[c.venda])) return;
+    const qual = exigir(lerParcela(l[c.parcela]), 'parcela ilegível (esperado "1 de 2")', n);
+    saida.push({
+      dataVenda: lerData(l[c.venda])!,
+      dataPagamento: exigir(pago, 'parcela sem o dia do pagamento acima dela', n),
+      estabelecimento: `PRONTO ${exigir(texto(em(l, c.estab)), 'sem estabelecimento', n)}`,
+      terminal: null,
+      bandeira: texto(em(l, c.bandeira)),
+      tipo: tipoDe(em(l, c.tipo)) === 'debito' ? 'debito' : 'credito',
+      nsu: texto(em(l, c.nsu)),
+      autorizacao: texto(l[c.autorizacao]),
+      parcela: qual[0],
+      parcelas: qual[1],
+      valorBruto: centavos(exigir(lerNumero(l[c.bruto]), 'valor bruto ilegível', n)),
+      taxa: null,
+      valorLiquido: centavos(opcional(lerNumero(l[c.liquido]), 'valor líquido ilegível', n)),
+      evento: recusado ? EVENTO_RECUSADO : null,
+    });
+  });
+  return fechar({ formato: 'pronto_pagamentos', cobre: 'pagamentos', porVenda: false, adquirente: 'PRONTO', linhas: saida });
+};
+
+// ─── Sipag, relatório de vendas recebidas ────────────────────────────────────
+
+/**
+ * Uma linha por parcela paga, no dia do pagamento. O cancelamento vem
+ * DENTRO dele, como débito ("D", indicador de cancelamento diferente de
+ * "000", valor negativo): a linha entra com o valor positivo e o evento de
+ * cancelamento. Autorização e transação "0" são vazias. O número do cartão
+ * não é lido.
+ */
+const lerSipag = (textoDoArquivo: string): LeituraDoExtrato => {
+  const linhas = textoDoArquivo.split(/\r?\n/).map((l) => l.split(';').map((c) => c.trim()));
+  const iCab = linhas.findIndex((l) => semAcento(l[0] ?? '') === semAcento('Nº do estabelecimento'));
+  if (iCab < 0) return { ok: false, erro: 'Sipag: não achei a linha de cabeçalho ("Nº do estabelecimento"…).' };
+  const col = colunas(linhas[iCab]);
+  const obrigatorias = ['Data da transação', 'Parcela', 'Total de parcela', 'Número da autorização', 'Data do pagamento', 'Valor parcela bruto', 'Valor parcela liquido'];
+  const faltam = obrigatorias.filter((n) => col(n) < 0);
+  if (faltam.length) return { ok: false, erro: `Sipag: faltam as colunas ${faltam.join(', ')}.` };
+  const c = {
+    estab: col('Nº do estabelecimento'),
+    transacao: col('Data da transação'),
+    nsu: col('Nº da transação'),
+    bandeira: col('Bandeira'),
+    forma: col('Forma de Pagamento'),
+    parcela: col('Parcela'),
+    parcelas: col('Total de parcela'),
+    autorizacao: col('Número da autorização'),
+    terminal: col('Número do terminal'),
+    debito: col('Indicador Crédito/Débito'),
+    cancelamento: col('Indicador de cancelamento da venda'),
+    pagamento: col('Data do pagamento'),
+    bruto: col('Valor parcela bruto'),
+    desconto: col('Desconto parcela'),
+    liquido: col('Valor parcela liquido'),
+  };
+  const em = (l: string[], i: number) => (i < 0 ? null : l[i]);
+  const semZero = (v: string | null) => (v === null || /^[0-]+$/.test(v) ? null : v);
+
+  const saida: LinhaDoExtrato[] = [];
+  linhas.slice(iCab + 1).forEach((l, k) => {
+    const n = iCab + k + 2;
+    // A linha "Total" do fim, e as vazias
+    if (!lerData(l[c.transacao])) return;
+    const indicador = texto(em(l, c.cancelamento));
+    const cancelada = texto(em(l, c.debito)) === 'D' || (indicador !== null && !/^0+$/.test(indicador));
+    const positivo = (v: number | null) => (v === null || Number.isNaN(v) ? v : Math.abs(v));
+    const parcela = exigir(lerNumero(l[c.parcela]), 'parcela ilegível', n);
+    const parcelas = exigir(lerNumero(l[c.parcelas]), 'total de parcelas ilegível', n);
+    saida.push({
+      dataVenda: lerData(l[c.transacao])!,
+      dataPagamento: exigir(lerData(l[c.pagamento]), 'data do pagamento ilegível', n),
+      estabelecimento: `SIPAG ${exigir(texto(em(l, c.estab)), 'sem estabelecimento', n)}`,
+      terminal: semZero(texto(em(l, c.terminal))),
+      bandeira: texto(em(l, c.bandeira)),
+      tipo: tipoDe(em(l, c.forma)),
+      nsu: semZero(texto(em(l, c.nsu))),
+      autorizacao: semZero(texto(l[c.autorizacao])),
+      parcela: Math.max(1, Math.round(parcela)),
+      parcelas: Math.max(1, Math.round(parcelas)),
+      valorBruto: centavos(positivo(exigir(lerNumero(l[c.bruto]), 'valor bruto ilegível', n))),
+      taxa: null,
+      valorLiquido: centavos(positivo(opcional(lerNumero(l[c.liquido]), 'valor líquido ilegível', n))),
+      evento: cancelada ? EVENTO_CANCELAMENTO : null,
+    });
+  });
+  return fechar({ formato: 'sipag', cobre: 'pagamentos', porVenda: false, adquirente: 'SIPAG', linhas: saida });
+};
+
 // ─── O reconhecimento ────────────────────────────────────────────────────────
 
 const NAO_RECONHECIDO =
-  'Formato não reconhecido. Por enquanto a conferência lê o relatório de pagamentos do Concil Card (.xlsx), o "Saldo Detalhado" do Pronto (.csv) e o extrato de vendas da Credmoura (.xlsx). Nada foi importado.';
+  'Formato não reconhecido. A conferência lê o relatório de pagamentos do Concil Card (.xlsx), o "Saldo Detalhado" e o "Relatório de Pagamento Detalhado" do Pronto (.csv), o "Relatório de vendas recebidas" da Sipag (.csv) e o extrato de vendas da Credmoura (.xlsx). Nada foi importado.';
 
 /** Um extrato já aberto: as abas de uma planilha, ou o texto de um .csv. */
 export const reconhecerExtrato = (arquivo: { abas: Record<string, unknown[][]> } | { texto: string }): LeituraDoExtrato => {
   try {
     if ('texto' in arquivo) {
-      const primeira = semAcento(arquivo.texto.replace(/^﻿/, '').split(/\r?\n/)[0] ?? '');
-      return primeira.startsWith(CABECALHO_PRONTO) ? lerPronto(arquivo.texto.replace(/^﻿/, '')) : { ok: false, erro: NAO_RECONHECIDO };
+      const corpo = arquivo.texto.replace(/^﻿/, '');
+      const primeira = semAcento(corpo.split(/\r?\n/)[0] ?? '');
+      if (primeira.startsWith(CABECALHO_PRONTO)) return lerPronto(corpo);
+      if (primeira.startsWith(CABECALHO_PRONTO_PAGAMENTOS)) return lerProntoPagamentos(corpo);
+      if (primeira.startsWith('relatorio de vendas recebidas')) return lerSipag(corpo);
+      return { ok: false, erro: NAO_RECONHECIDO };
     }
     for (const linhas of Object.values(arquivo.abas)) {
       if (semAcento(String(linhas[0]?.[0] ?? '')).startsWith('concil')) return lerConcil(linhas);
@@ -368,6 +542,23 @@ export const reconhecerExtrato = (arquivo: { abas: Record<string, unknown[][]> }
     if (e instanceof LinhaTorta) return { ok: false, erro: `${e.message}. Nada foi importado.` };
     throw e;
   }
+};
+
+/**
+ * CADA BOTÃO COM O SEU ARQUIVO (Elias, 16/12/2026: os cancelados têm botão
+ * próprio). O relatório de cancelamentos no botão do extrato, ou um extrato
+ * no dos cancelados, é recusado com o caminho certo — e nada é importado.
+ */
+export const conferirOBotao = (leitura: LeituraDoExtrato, cancelados: boolean): LeituraDoExtrato => {
+  if (!leitura.ok) return leitura;
+  const ehCancelamento = leitura.extrato.cobre === 'cancelamentos';
+  if (ehCancelamento && !cancelados) {
+    return { ok: false, erro: 'Este é o relatório de cancelamentos. Suba pelo botão "Subir cancelados". Nada foi importado.' };
+  }
+  if (!ehCancelamento && cancelados) {
+    return { ok: false, erro: 'Este não é o relatório de cancelamentos e estornos do Concil Card. Extrato sobe pelo botão "Subir extrato". Nada foi importado.' };
+  }
+  return leitura;
 };
 
 /**
@@ -394,6 +585,26 @@ export const somaDe = (linhas: LinhaDoExtrato[], campo: 'valorBruto' | 'valorLiq
   const valores = linhas.map((l) => l[campo]).filter((v): v is number => v !== null);
   return valores.length ? Math.round(valores.reduce((a, b) => a + Math.round(b * 100), 0)) / 100 : null;
 };
+
+/**
+ * O QUE O ARQUIVO DIZ QUE ENTROU, para a prévia bater com o total do
+ * próprio arquivo: a linha cancelada desconta (a Sipag mostra o débito) e a
+ * recusada não conta (o Pronto não creditou). O relatório de cancelamentos
+ * soma o que foi cancelado.
+ */
+export const totalDoExtrato = (e: Pick<ExtratoLido, 'cobre' | 'linhas'>, campo: 'valorBruto' | 'valorLiquido'): number | null => {
+  if (e.cobre === 'cancelamentos') return somaDe(e.linhas, campo);
+  const centavosDe = e.linhas
+    .filter((l) => l.evento !== EVENTO_RECUSADO && l[campo] !== null)
+    .map((l) => (l.evento === EVENTO_CANCELAMENTO ? -1 : 1) * Math.round(l[campo]! * 100));
+  return centavosDe.length ? centavosDe.reduce((a, b) => a + b, 0) / 100 : null;
+};
+
+/** As linhas que não são dinheiro entrando, para a prévia avisar. */
+export const linhasMarcadas = (linhas: LinhaDoExtrato[]) => ({
+  canceladas: linhas.filter((l) => l.evento === EVENTO_CANCELAMENTO).length,
+  recusadas: linhas.filter((l) => l.evento === EVENTO_RECUSADO).length,
+});
 
 // ─── No banco (cartoes-extratos.sql) ─────────────────────────────────────────
 

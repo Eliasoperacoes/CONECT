@@ -225,6 +225,15 @@ describe('a tela e o banco dizem o mesmo (cartoes-cruzamento.sql)', () => {
     expect([...doBanco!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual(TIPOS_DE_DIVERGENCIA);
   });
 
+  test('os deltas que trocam a lista de tipos trazem a mesma lista', () => {
+    // Rodar um deles de novo com a lista velha recusaria os tipos novos
+    for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
+      const doDelta = /add constraint cartoes_divergencias_tipo_check\s+check \(tipo in \(([^)]*)\)\)/.exec(lerSql(f))?.[1];
+      expect(doDelta).toBeTruthy();
+      expect([...doDelta!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual(TIPOS_DE_DIVERGENCIA);
+    }
+  });
+
   test('o motivo mínimo para fechar à mão é o mesmo', () => {
     const doBanco = /length\(btrim\(coalesce\(p_justificativa, ''\)\)\) < (\d+)/.exec(sql)?.[1];
     expect(Number(doBanco)).toBe(MOTIVO_MINIMO);

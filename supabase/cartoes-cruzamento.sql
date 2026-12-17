@@ -149,7 +149,7 @@ create table if not exists public.cartoes_divergencias (
   id               bigint generated always as identity primary key,
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
   tipo             text not null check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
-                                                 'so_extrato', 'so_rsys', 'confirmar_par')),
+                                                 'so_extrato', 'so_rsys', 'confirmar_par', 'cancelada_na_maquininha')),
   -- O que ela é, pelo conteúdo: o cruzamento refeito acha a mesma
   chave            text not null,
   maquininha       text,
@@ -270,13 +270,21 @@ begin
          public.cartoes_faixa_do_valor(l.valor_bruto, l.valor_liquido) as faixa,
          l.parcela, l.parcelas, l.valor_bruto, l.valor_liquido,
          n.maquininha, coalesce(n.nome, l.estabelecimento) as maquininha_nome,
+         m.marca,
+         -- A marca entra na chave só quando há: a das linhas comuns não muda
+         -- (é por ela que o par confirmado e a divergência são achados de novo)
          concat_ws('|', public.cartoes_nome(l.estabelecimento), to_char(l.data_venda, 'YYYY-MM-DD'),
                    coalesce(l.nsu, ''), coalesce(public.cartoes_autorizacao(l.autorizacao), ''),
                    coalesce(l.parcela::text, '') || '/' || coalesce(l.parcelas::text, ''),
-                   coalesce(l.valor_bruto, l.valor_liquido)::text) as chave,
+                   coalesce(l.valor_bruto, l.valor_liquido)::text, m.marca) as chave,
          null::text as situacao
     from public.cartoes_extrato_linhas l
     join public.cartoes_extratos e on e.id = l.extrato_id
+    -- A LINHA QUE NÃO É DINHEIRO ENTRANDO (extratosCartao.ts, EVENTO_*): a
+    -- cancelada (o relatório de cancelamentos do Concil, o débito da Sipag)
+    -- e a recusada (o Pronto não creditou)
+    cross join lateral (select case when e.cobre = 'cancelamentos' or upper(btrim(l.evento)) = 'CANCELAMENTO' then 'cancelada'
+                                    when upper(btrim(l.evento)) = 'RECUSADO' then 'recusada' end as marca) m
     left join cz_nomes n on n.lado = 'extrato' and n.nome_norm = public.cartoes_nome(l.estabelecimento)
    where l.loja = p_loja;
 
@@ -319,6 +327,20 @@ begin
   create temp table cz_achados (extrato_id uuid, ordem integer, venda text, tipo text, parcela_id text) on commit drop;
   create temp table cz_confirmar (extrato_id uuid, ordem integer, parcela_id text) on commit drop;
 
+  -- A cancelada e a recusada não casam com nada nem são "só no extrato".
+  -- A parcela da recusada, sem par, fica "só no RSYS": o dinheiro não veio.
+  update cz_linhas set situacao = marca where marca is not null;
+  -- O crédito que um cancelamento desfez: a Sipag põe a parcela paga (C) e,
+  -- no mesmo arquivo, o débito dela (D). Os dois juntos não são dinheiro.
+  update cz_linhas l set situacao = 'cancelada'
+    from cz_linhas c
+   where c.marca = 'cancelada' and l.marca is null and l.situacao is null
+     and c.aut is not null and l.aut = c.aut
+     and public.cartoes_nome(l.estabelecimento) = public.cartoes_nome(c.estabelecimento)
+     and l.data_venda = c.data_venda
+     and l.parcela is not distinct from c.parcela and l.parcelas is not distinct from c.parcelas
+     and coalesce(l.valor_bruto, l.valor_liquido) = coalesce(c.valor_bruto, c.valor_liquido);
+
   -- 0. Os pares que alguém já confirmou
   insert into public.cartoes_pares (loja, extrato_id, ordem, parcela_id, como)
   select distinct p_loja, l.extrato_id, l.ordem, p.id, 'confirmado'
@@ -331,6 +353,27 @@ begin
    where exists (select 1 from public.cartoes_pares x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
   update cz_parcelas p set usada = true
     from public.cartoes_pares x where x.loja = p_loja and x.parcela_id = p.id and not p.usada;
+
+  -- C. A VENDA QUE A MAQUININHA CANCELOU e o RSYS ainda tem: "Cancelada na
+  --    maquininha" — cancelar no RSYS (Elias, 16/12/2026). A linha cancelada
+  --    procura a parcela de mesmo número pela autorização, como a regra 1,
+  --    e só quando acha uma venda só. Sem autorização não procura: pelo
+  --    valor, um débito qualquer da maquininha apontaria a venda errada.
+  --    O RSYS sem a parcela: nada — os dois lados cancelaram.
+  insert into cz_achados (extrato_id, ordem, venda, tipo, parcela_id)
+  with achadas as (
+    select distinct l.extrato_id, l.ordem, p.venda, p.id as parcela_id
+      from cz_linhas l
+      join cz_parcelas p on p.aut = l.aut or (p.aut6 = l.aut6 and (length(p.aut) > 6 or length(l.aut) > 6))
+     where l.marca = 'cancelada' and l.aut is not null and not p.usada
+       and (l.maquininha is null or p.maquininha is not distinct from l.maquininha)
+       and (l.parcela is null or p.parcela = l.parcela)
+       and abs(p.data_venda - l.data_venda) <= 60
+  ), uma_venda as (
+    select extrato_id, ordem from achadas group by extrato_id, ordem having count(distinct venda) = 1
+  )
+  select a.extrato_id, a.ordem, a.venda, 'cancelada_na_maquininha', a.parcela_id
+    from achadas a join uma_venda u on u.extrato_id = a.extrato_id and u.ordem = a.ordem;
 
   -- 1. PELA AUTORIZAÇÃO. Cada (linha, venda) achada recebe um resultado:
   --    casa · valor diferente · parcelas diferentes · maquininha trocada,

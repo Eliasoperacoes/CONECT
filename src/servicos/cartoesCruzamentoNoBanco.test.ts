@@ -484,7 +484,129 @@ test('duas linhas com a mesma autorização disputando uma parcela: não escolhe
   expect((await pares()).some((p) => p.parcela_id === '1-10151')).toBe(false);
 });
 
-test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; o dos avisos, já rodado, não traz cruzamento nenhum', () => {
+describe('a venda cancelada na maquininha (Elias, 16/12/2026)', () => {
+  const cancelamentos = (linhas: LinhaDoExtrato[], inicio: string, fim: string) =>
+    extrato(
+      linhas.map((l) => ({ ...l, evento: 'CANCELAMENTO' })),
+      { formato: 'concil_cancelamentos', cobre: 'cancelamentos', inicio, fim }
+    );
+  /** As abertas que mostram a venda */
+  const daVenda = async (lancamento: number, onde?: string) =>
+    (await divergencias(onde)).filter((d) => d.rsys.some((p) => p.lancamento_caixa === lancamento));
+
+  test('o RSYS ainda tem a venda: "Cancelada na maquininha", com as parcelas — e elas não viram "só no RSYS"', async () => {
+    // Vence dentro do extrato de pagamentos de dezembro: sem o cancelamento, seria "só no RSYS"
+    await receber(venda(3101, { parcelas: 2, valor: 216, vencimento: '2026-12-10', autorizacao: '4V5ECX' }));
+    await gravar(
+      'fin',
+      'Pirassununga',
+      cancelamentos(
+        [
+          linha({ autorizacao: '4V5ECX', parcela: 1, parcelas: 2, valorBruto: 216, valorLiquido: 211.14, dataPagamento: '2026-11-10' }),
+          linha({ autorizacao: '4V5ECX', parcela: 2, parcelas: 2, valorBruto: 216, valorLiquido: 211.14, dataPagamento: '2026-11-10' }),
+        ],
+        '2026-11-01',
+        '2026-11-30'
+      )
+    );
+    const ds = await daVenda(3101);
+    expect(ds.map((d) => [d.tipo, d.rsys.length, d.extrato.map((l) => `${l.parcela}/${l.parcelas}=${l.valor_bruto}`).join(' ')])).toEqual([
+      ['cancelada_na_maquininha', 2, '1/2=216 2/2=216'],
+    ]);
+    // O "só no RSYS" que abriu quando as parcelas chegaram fechou sozinho
+    expect((await daVenda(3101, 'fechada_em is not null')).map((d) => [d.tipo, d.fechada_como])).toEqual([['so_rsys', 'corrigida']]);
+  });
+
+  test('cancelada também no RSYS: a divergência fecha sozinha', async () => {
+    await receber([], ['1-31011', '1-31012']);
+    const [d] = await divergencias(`tipo = 'cancelada_na_maquininha'`);
+    expect(d.fechada_como).toBe('corrigida');
+  });
+
+  test('o RSYS sem a venda: nada — nem "só no extrato"', async () => {
+    await gravar('fin', 'Pirassununga', cancelamentos([linha({ autorizacao: 'ZZZ999', valorBruto: 31, dataPagamento: '2026-12-10' })], '2026-12-10', '2026-12-10'));
+    expect((await divergencias()).some((d) => d.extrato.some((l) => l.autorizacao === 'ZZZ999'))).toBe(false);
+  });
+
+  test('sem autorização não procura a venda pelo valor: um débito qualquer apontaria a venda errada', async () => {
+    await receber(venda(3102, { valor: 64.9, vencimento: '2026-12-11', data_venda: '2026-12-11' }));
+    await gravar('fin', 'Pirassununga', cancelamentos([linha({ dataVenda: '2026-12-11', valorBruto: 64.9, dataPagamento: '2026-12-11' })], '2026-12-11', '2026-12-11'));
+    const ds = await divergencias();
+    expect(ds.some((d) => d.tipo === 'cancelada_na_maquininha')).toBe(false);
+    expect(ds.some((d) => d.extrato.some((l) => l.valor_bruto === 64.9))).toBe(false);
+  });
+
+  test('na dúvida não aponta: a autorização em duas vendas, ou a venda de outra maquininha, não é "Cancelada na maquininha"', async () => {
+    await receber([
+      ...venda(3106, { valor: 70, vencimento: '2026-12-12', autorizacao: 'DUP001' }),
+      ...venda(3107, { valor: 70, vencimento: '2026-12-13', autorizacao: 'DUP001' }),
+      ...venda(3108, { valor: 80, vencimento: '2026-12-14', autorizacao: 'OUT001', maquininha_rsys: 'CIELO 1006601942' }),
+    ]);
+    await gravar(
+      'fin',
+      'Pirassununga',
+      cancelamentos([linha({ autorizacao: 'DUP001', valorBruto: 70 }), linha({ autorizacao: 'OUT001', valorBruto: 80 })], '2026-10-01', '2026-10-31')
+    );
+    expect((await divergencias()).filter((d) => d.tipo === 'cancelada_na_maquininha')).toEqual([]);
+  });
+
+  test('o cancelamento num arquivo e o mesmo pagamento em outro, subido depois: não é "a mesma linha em dois extratos"', async () => {
+    await receber(venda(3109, { valor: 216, vencimento: '2026-12-18', autorizacao: 'CXP001' }));
+    const l = { autorizacao: 'CXP001', valorBruto: 216, dataPagamento: '2026-12-18' };
+    await gravar('fin', 'Pirassununga', cancelamentos([linha(l)], '2026-09-01', '2026-09-30'));
+    await gravar('fin', 'Pirassununga', extrato([linha(l)], { inicio: '2026-12-18', fim: '2026-12-18' }));
+    expect((await daVenda(3109)).map((d) => d.tipo)).toEqual(['cancelada_na_maquininha']);
+    expect((await pares()).some((p) => p.parcela_id === '1-31091')).toBe(false);
+  });
+
+  test('o crédito e o débito da mesma parcela no mesmo extrato (Sipag) se anulam: a parcela do RSYS é a cancelada', async () => {
+    await receber(venda(3103, { parcelas: 10, primeira: 8, valor: 165.14, data_venda: '2026-03-21', vencimento: '2026-12-16', autorizacao: '946861' }));
+    const parcela = { dataVenda: '2026-03-21', autorizacao: '946861', parcela: 8, parcelas: 10, valorBruto: 165.14, dataPagamento: '2026-12-16' };
+    await gravar('fin', 'Pirassununga', extrato([linha(parcela), linha({ ...parcela, evento: 'CANCELAMENTO' })], { inicio: '2026-12-16', fim: '2026-12-16' }));
+    const ds = await daVenda(3103);
+    expect(ds.map((d) => [d.tipo, d.rsys.map((p) => p.parcela), d.extrato.length])).toEqual([['cancelada_na_maquininha', [8], 1]]);
+    expect((await pares()).some((p) => p.parcela_id.startsWith('1-3103'))).toBe(false);
+    expect((await divergencias()).some((d) => d.tipo === 'so_extrato' && d.extrato.some((l) => l.valor_bruto === 165.14))).toBe(false);
+  });
+
+  test('o pagamento recusado (Pronto) não casa: a parcela fica "só no RSYS", e a linha não é "só no extrato"', async () => {
+    await receber(venda(3104, { valor: 47.5, vencimento: '2026-12-17', autorizacao: 'RC0001' }));
+    await gravar(
+      'fin',
+      'Pirassununga',
+      extrato([linha({ autorizacao: 'RC0001', valorBruto: 47.5, dataPagamento: '2026-12-17', evento: 'RECUSADO' })], { inicio: '2026-12-17', fim: '2026-12-17' })
+    );
+    expect((await pares()).some((p) => p.parcela_id === '1-31041')).toBe(false);
+    expect((await daVenda(3104)).map((d) => [d.tipo, d.fechada_como])).toEqual([['so_rsys', null]]);
+    expect((await divergencias()).some((d) => d.tipo === 'so_extrato' && d.extrato.some((l) => l.valor_bruto === 47.5))).toBe(false);
+  });
+
+  test('o delta: aceita os formatos novos, cadastra o nome do Pronto e a Sipag com os nomes do RSYS que têm "SIPAG"', async () => {
+    await receber(venda(3105, { valor: 12, vencimento: '2026-12-20', maquininha_rsys: '1-SIPAG TESTE' }));
+    await banco.db.exec(lerSql('cartoes-cancelamentos-pronto-sipag.sql'));
+    await banco.db.exec(lerSql('cartoes-cancelamentos-pronto-sipag.sql')); // de novo: não duplica
+    expect(
+      await consulta(`select nome, no_extrato, no_rsys from public.cartoes_maquininhas where loja = 'Pirassununga' and nome in ('Pronto 8', 'Sipag') order by nome`)
+    ).toEqual([
+      { nome: 'Pronto 8', no_extrato: ['PRONTO 8 - MALACHIAS E PAVA', 'PRONTO 8 - MALACHIAS E PAVAN LTDA EPP'], no_rsys: ['8 PRONTO PAVAN', 'PRONTO'] },
+      { nome: 'Sipag', no_extrato: ['SIPAG CB-114903170001'], no_rsys: ['1-SIPAG TESTE'] },
+    ]);
+    // O extrato da Sipag entra e casa com a parcela da maquininha nova
+    await gravar(
+      'fin',
+      'Pirassununga',
+      extrato([linha({ estabelecimento: 'SIPAG CB-114903170001', valorBruto: 12, dataPagamento: '2026-12-20' })], {
+        formato: 'sipag',
+        adquirente: 'SIPAG',
+        inicio: '2026-12-20',
+        fim: '2026-12-20',
+      })
+    );
+    expect((await pares()).filter((p) => p.parcela_id === '1-31051')).toEqual([{ valor: '12.00', parcela_id: '1-31051', como: 'valor' }]);
+  });
+});
+
+test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os já rodados não trazem cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
   const trecho = (sql: string) => {
@@ -494,9 +616,12 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; o dos
   const origem = trecho(lerSql('cartoes-cruzamento.sql'));
   expect(origem.length).toBeGreaterThan(5000);
   expect(origem).not.toContain("'aviso_rsys'");
-  expect(trecho(lerSql('cartoes-pagamento-pelo-vencimento.sql'))).toBe(origem);
-  // Rodar o dos avisos de novo não pode voltar a regra velha
-  expect(lerSql('cartoes-avisos-so-na-divergencia.sql')).not.toContain('create or replace function public.cartoes_cruzar');
+  expect(origem).toContain("'cancelada_na_maquininha'");
+  expect(trecho(lerSql('cartoes-cancelamentos-pronto-sipag.sql'))).toBe(origem);
+  // Rodar um delta já rodado de novo não pode voltar a regra velha
+  for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-pagamento-pelo-vencimento.sql']) {
+    expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
+  }
 });
 
 test('o delta dos avisos apaga as divergências "aviso do RSYS" de antes e tira o tipo da lista', async () => {

@@ -16,7 +16,8 @@ export type TipoDeDivergencia =
   | 'maquininha_trocada'
   | 'so_extrato'
   | 'so_rsys'
-  | 'confirmar_par';
+  | 'confirmar_par'
+  | 'cancelada_na_maquininha';
 
 /** Os tipos na ordem da seção 6 da especificação: é a ordem dos filtros. */
 export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
@@ -26,6 +27,7 @@ export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
   'so_extrato',
   'so_rsys',
   'confirmar_par',
+  'cancelada_na_maquininha',
 ];
 
 export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
@@ -35,6 +37,7 @@ export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
   so_extrato: 'Só no extrato',
   so_rsys: 'Só no RSYS',
   confirmar_par: 'Confirmar par',
+  cancelada_na_maquininha: 'Cancelada na maquininha',
 };
 
 /** O que a divergência quer dizer, e o que a loja faz com ela. */
@@ -45,6 +48,7 @@ export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
   so_extrato: 'A maquininha registrou e o RSYS não tem a parcela. Procure a venda no caixa do dia.',
   so_rsys: 'O RSYS espera esta parcela nesta maquininha, e o extrato do período não trouxe. Confira em que maquininha a venda passou.',
   confirmar_par: 'Mais de uma venda do RSYS combina com esta linha do extrato. Escolha qual é.',
+  cancelada_na_maquininha: 'A maquininha cancelou esta venda e o RSYS ainda tem as parcelas. Cancele a venda no RSYS.',
 };
 
 /** A parcela do RSYS como a divergência guardou (com os números de registro). */

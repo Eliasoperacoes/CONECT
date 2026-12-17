@@ -14,8 +14,12 @@ import { cartoesPeloSupabase } from '../servicos/conferenciaCartoes';
 import {
   extratosPeloSupabase,
   extratosSubstituidos,
+  conferirOBotao,
+  EVENTO_CANCELAMENTO,
+  EVENTO_RECUSADO,
   lerArquivoDeExtrato,
-  somaDe,
+  linhasMarcadas,
+  totalDoExtrato,
   NOME_DO_FORMATO,
   NOME_DA_COBERTURA,
   type ExtratoEnviado,
@@ -90,8 +94,20 @@ const Previa: React.FC<{
   // A loja certa, quando o arquivo inteiro é de uma só e a pessoa confere ela
   const lojaCerta =
     nadaConfere && semCadastro.length === 0 && new Set(deOutraLoja.flatMap((m) => m.lojas)).size === 1 ? deOutraLoja[0].lojas[0] : null;
-  const bruto = somaDe(extrato.linhas, 'valorBruto');
-  const liquido = somaDe(extrato.linhas, 'valorLiquido');
+  const bruto = totalDoExtrato(extrato, 'valorBruto');
+  const liquido = totalDoExtrato(extrato, 'valorLiquido');
+  const cancelamentos = extrato.cobre === 'cancelamentos';
+  const marcadas = linhasMarcadas(extrato.linhas);
+  const comMarcadas = !cancelamentos && marcadas.canceladas + marcadas.recusadas > 0;
+  const comoSomou = cancelamentos ? 'soma do cancelado' : comMarcadas ? 'pagas menos canceladas' : 'soma das linhas';
+  const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+  // A linha que não é dinheiro entrando leva a etiqueta na tabela
+  const marca = (l: { evento: string | null }) =>
+    !cancelamentos && (l.evento === EVENTO_CANCELAMENTO || l.evento === EVENTO_RECUSADO) ? (
+      <span className="ml-1.5 rounded-full bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)] px-1.5 py-0.5 text-[9px] font-extrabold text-[var(--c-atencao)]">
+        {l.evento === EVENTO_CANCELAMENTO ? 'cancelada' : 'recusado'}
+      </span>
+    ) : null;
   return (
     <div className="flex flex-col gap-3 p-4">
       <p className="text-xs text-[var(--c-texto-2)]">
@@ -100,9 +116,32 @@ const Previa: React.FC<{
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <CartaoNumero rotulo={extrato.porVenda ? 'Vendas' : 'Parcelas'} valor={extrato.linhas.length} detalhe={`lidas do arquivo`} />
         <CartaoNumero rotulo="Período" valor={<span className="text-base">{periodo(extrato)}</span>} detalhe={NOME_DA_COBERTURA[extrato.cobre]} />
-        <CartaoNumero rotulo="Bruto" valor={<span className="text-base">{reais(bruto)}</span>} detalhe={bruto === null ? 'o arquivo não traz' : 'soma das linhas'} />
-        <CartaoNumero rotulo="Líquido" valor={<span className="text-base">{reais(liquido)}</span>} detalhe={liquido === null ? 'o arquivo não traz' : 'soma das linhas'} />
+        <CartaoNumero rotulo="Bruto" valor={<span className="text-base">{reais(bruto)}</span>} detalhe={bruto === null ? 'o arquivo não traz' : comoSomou} />
+        <CartaoNumero rotulo="Líquido" valor={<span className="text-base">{reais(liquido)}</span>} detalhe={liquido === null ? 'o arquivo não traz' : comoSomou} />
       </div>
+
+      {(cancelamentos || comMarcadas) && (
+        <p className="flex items-start gap-2 rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-texto-2)]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--c-atencao)]" />
+          <span>
+            {cancelamentos ? (
+              <>São vendas que a maquininha <b>cancelou</b>.</>
+            ) : (
+              <>
+                {[
+                  marcadas.canceladas ? plural(marcadas.canceladas, 'linha cancelada', 'linhas canceladas') : '',
+                  marcadas.recusadas ? plural(marcadas.recusadas, 'pagamento recusado', 'pagamentos recusados') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' e ')}{' '}
+                neste arquivo: {marcadas.canceladas + marcadas.recusadas === 1 ? 'não conta' : 'não contam'} como pagamento.
+              </>
+            )}{' '}
+            {marcadas.canceladas > 0 && 'A venda cancelada que o RSYS ainda tiver aparece em Divergências como "Cancelada na maquininha", para cancelar no RSYS. '}
+            {marcadas.recusadas > 0 && 'A parcela do pagamento recusado fica "Só no RSYS": o dinheiro não veio.'}
+          </span>
+        </p>
+      )}
 
       {substitui.length > 0 && (
         <p className="flex items-start gap-2 rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-atencao)]">
@@ -156,6 +195,7 @@ const Previa: React.FC<{
             <span className="min-w-0">
               <span className="block text-[11px] font-bold text-[var(--c-texto)]">
                 {dia(l.dataVenda)} · {l.bandeira ?? '—'} · {l.parcela ? `${l.parcela}/${l.parcelas}` : `${l.parcelas}x`}
+                {marca(l)}
               </span>
               <span className="block truncate text-[10px] text-[var(--c-texto-3)]">
                 {extrato.cobre === 'vendas' ? l.estabelecimento : `paga em ${dia(l.dataPagamento)}`} · aut. {l.autorizacao ?? 'sem'}
@@ -195,7 +235,10 @@ const Previa: React.FC<{
                 <td className="px-3 py-1.5">{dia(l.dataVenda)}</td>
                 <td className="px-3 py-1.5">{extrato.cobre === 'vendas' ? l.estabelecimento.replace(/^CREDMOURA /, '') : dia(l.dataPagamento)}</td>
                 <td className="px-3 py-1.5">{l.bandeira ?? '—'}</td>
-                <td className="px-3 py-1.5">{l.parcela ? `${l.parcela}/${l.parcelas}` : `${l.parcelas}x`}</td>
+                <td className="px-3 py-1.5">
+                  {l.parcela ? `${l.parcela}/${l.parcelas}` : `${l.parcelas}x`}
+                  {marca(l)}
+                </td>
                 <td className="px-3 py-1.5">{l.autorizacao ?? <span className="text-[var(--c-texto-3)]">sem</span>}</td>
                 <td className="px-3 py-1.5 text-right">{reais(l.valorBruto)}</td>
                 <td className="px-3 py-1.5 text-right">{reais(l.valorLiquido)}</td>
@@ -222,7 +265,9 @@ const Previa: React.FC<{
         >
           {gravando
             ? 'Gravando…'
-            : `Gravar ${deOutraLoja.length || nadaConfere ? 'mesmo assim ' : ''}${extrato.linhas.length} ${extrato.porVenda ? 'vendas' : 'parcelas'} em ${loja}`}
+            : `Gravar ${deOutraLoja.length || nadaConfere ? 'mesmo assim ' : ''}${extrato.linhas.length} ${
+                extrato.porVenda ? 'vendas' : cancelamentos ? 'cancelamentos' : 'parcelas'
+              } em ${loja}`}
         </button>
       </div>
     </div>
@@ -239,6 +284,7 @@ const servicosDoSupabase = (s: NonNullable<typeof supabase>) => ({
 export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servicosDoSupabase> }> = ({ servicos: deFora }) => {
   const servicos = useMemo(() => deFora ?? (supabase ? servicosDoSupabase(supabase) : null), [deFora]);
   const entrada = useRef<HTMLInputElement>(null);
+  const entradaCancelados = useRef<HTMLInputElement>(null);
   const [lojas, setLojas] = useState<string[]>([]);
   const [loja, setLoja] = useState('');
   const [enviados, setEnviados] = useState<ExtratoEnviado[]>([]);
@@ -284,7 +330,8 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
     );
   }
 
-  const abrir = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  /** Cada botão com o seu arquivo: o trocado é recusado com o caminho certo (conferirOBotao). */
+  const abrir = (cancelados: boolean) => async (e: React.ChangeEvent<HTMLInputElement>) => {
     const escolhido = e.target.files?.[0];
     e.target.value = '';
     if (!escolhido) return;
@@ -293,7 +340,7 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
     setPrevia(null);
     setEstado('lendo');
     try {
-      const r = await lerArquivoDeExtrato(escolhido.name, await escolhido.arrayBuffer());
+      const r = conferirOBotao(await lerArquivoDeExtrato(escolhido.name, await escolhido.arrayBuffer()), cancelados);
       if (r.ok) setPrevia({ arquivo: escolhido.name, extrato: r.extrato });
       else setErro(r.erro);
     } finally {
@@ -336,7 +383,9 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
               <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--c-acento)]" />
               <span className="min-w-0">
                 <span className="block text-sm font-extrabold text-[var(--c-texto)]">Subir extrato</span>
-                <span className="block text-[10px] text-[var(--c-texto-3)]">Concil Card e Credmoura (.xlsx) · Pronto, Saldo Detalhado (.csv)</span>
+                <span className="block text-[10px] text-[var(--c-texto-3)]">
+                  Concil Card e Credmoura (.xlsx) · Pronto e Sipag (.csv) · os cancelados do Concil Card, no botão próprio
+                </span>
               </span>
             </span>
             <span className="flex flex-wrap items-center gap-2">
@@ -355,7 +404,24 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
                   ))}
                 </select>
               )}
-              <input ref={entrada} type="file" accept=".xlsx,.csv" className="hidden" onChange={abrir} aria-label="Arquivo do extrato" />
+              <input ref={entrada} type="file" accept=".xlsx,.csv" className="hidden" onChange={abrir(false)} aria-label="Arquivo do extrato" />
+              <input
+                ref={entradaCancelados}
+                type="file"
+                accept=".xlsx"
+                className="hidden"
+                onChange={abrir(true)}
+                aria-label="Relatório de cancelamentos do Concil Card"
+              />
+              <button
+                type="button"
+                disabled={estado !== '' || !loja}
+                onClick={() => entradaCancelados.current?.click()}
+                title="Relatório de Cancelamentos e Estornos do Concil Card (.xlsx)"
+                className={classeDoBotao.secundario}
+              >
+                <FileUp className="h-3.5 w-3.5" /> Subir cancelados
+              </button>
               <button
                 type="button"
                 disabled={estado !== '' || !loja}

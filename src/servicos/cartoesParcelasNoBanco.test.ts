@@ -92,7 +92,7 @@ beforeAll(async () => {
       ('ger', '${UID.ger}', 'Gil Gerente',      'ger', 'Gerência',   'Palmeiras',    3, true);
     insert into public.cartoes_responsaveis (colaborador_id, loja) values ('pal', 'Palmeiras'), ('fin', 'Todas as lojas');
   `);
-});
+}, 120_000); // montar o banco local passa do limite padrão com a máquina ocupada
 
 describe('o recebimento', () => {
   test('grava pelo id; o mesmo lote de novo não duplica', async () => {
