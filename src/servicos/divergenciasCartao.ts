@@ -60,6 +60,41 @@ export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
   cancelada_na_maquininha: 'A maquininha cancelou esta venda e o RSYS ainda tem as parcelas. Cancele a venda no RSYS.',
 };
 
+/**
+ * A TELA PELO QUE A LOJA FAZ (Elias, 17/12/2026: "talvez não pareça tão
+ * intuitivo"). Nove tipos viram quatro ações: quem abre a tela quer saber
+ * o que fazer, não como o cruzamento classificou. Cada tipo está em uma
+ * ação só (um teste confere). Em ordem: o que é rápido primeiro.
+ */
+export type AcaoDaLoja = 'corrigir_no_rsys' | 'escolher_a_venda' | 'nao_achei_no_rsys' | 'nao_veio_no_extrato';
+export const ACOES_DA_LOJA: readonly { id: AcaoDaLoja; nome: string; explica: string; tipos: readonly TipoDeDivergencia[] }[] = [
+  {
+    id: 'corrigir_no_rsys',
+    nome: 'Corrigir no RSYS',
+    explica: 'É a mesma venda, mas o RSYS está diferente do extrato. Faça no RSYS o que a ordem diz; no próximo cruzamento ela fecha sozinha.',
+    tipos: ['autorizacao_divergente', 'parcelas_diferentes', 'valor_diferente', 'maquininha_trocada', 'cancelada_na_maquininha'],
+  },
+  {
+    id: 'escolher_a_venda',
+    nome: 'Escolher a venda',
+    explica: 'O sistema achou uma venda parecida, ou mais de uma. Diga qual é — ou que não é.',
+    tipos: ['mesma_venda', 'confirmar_par'],
+  },
+  {
+    id: 'nao_achei_no_rsys',
+    nome: 'Não achei no RSYS',
+    explica: 'O dinheiro entrou na maquininha e o RSYS não tem a venda. Procure no caixa do dia — pode estar em outra forma de pagamento.',
+    tipos: ['so_extrato'],
+  },
+  {
+    id: 'nao_veio_no_extrato',
+    nome: 'Não veio no extrato',
+    explica: 'O RSYS tem a venda e o extrato do período não trouxe o pagamento. Confira em que maquininha ela passou, ou se foi cancelada.',
+    tipos: ['so_rsys'],
+  },
+];
+export const acaoDoTipo = (t: TipoDeDivergencia): AcaoDaLoja => ACOES_DA_LOJA.find((a) => a.tipos.includes(t))!.id;
+
 export const emReais = (n: number | null | undefined) =>
   n === null || n === undefined ? '—' : Number(n).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const emDia = (iso: string | null) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '—');

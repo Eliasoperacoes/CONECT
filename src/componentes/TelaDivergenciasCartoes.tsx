@@ -27,7 +27,6 @@ import {
   vendasDasParcelas,
   NOME_DO_TIPO,
   O_QUE_FAZER,
-  TIPOS_DE_DIVERGENCIA,
   MOTIVO_MINIMO,
   type Cruzamento,
   type Divergencia,
@@ -40,6 +39,9 @@ import {
   emReais,
   ordemDaDivergencia,
   podeApagar,
+  acaoDoTipo,
+  ACOES_DA_LOJA,
+  type AcaoDaLoja,
 } from '../servicos/divergenciasCartao';
 import { EstadoVazio, FiltroSegmentado, classeDoBotao } from './PadraoWeb';
 import { BotaoApagar } from './TelaExtratosCartoes';
@@ -475,6 +477,7 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   const [cruzamentos, setCruzamentos] = useState<Cruzamento[]>([]);
   // Linhas de extrato que não entram no cruzamento: a maquininha não está cadastrada na loja
   const [foraDaConferencia, setForaDaConferencia] = useState<NomeSemMaquininha[]>([]);
+  const [acao, setAcao] = useState<AcaoDaLoja | ''>('');
   const [tipo, setTipo] = useState<TipoDeDivergencia | ''>('');
   const [loja, setLoja] = useState('');
   const [maquininha, setMaquininha] = useState('');
@@ -527,7 +530,7 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
       .catch((e) => setErro(`As fechadas não carregaram: ${(e as Error).message}`));
   }, [situacao, fechadas, servico]);
 
-  useEffect(() => setPagina(0), [situacao, tipo, loja, maquininha, busca]);
+  useEffect(() => setPagina(0), [situacao, acao, tipo, loja, maquininha, busca]);
 
   const daSituacao = situacao === 'abertas' ? abertas : fechadas ?? [];
   const lojas = useMemo(() => [...new Set([...cruzamentos.map((c) => c.loja), ...abertas.map((d) => d.loja)])].sort(), [cruzamentos, abertas]);
@@ -538,7 +541,11 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
     [daLoja, maquininha, busca]
   );
   const conta = useMemo(() => contarPorTipo(filtradas), [filtradas]);
-  const visiveis = useMemo(() => (tipo ? filtradas.filter((d) => d.tipo === tipo) : filtradas), [filtradas, tipo]);
+  const daAcao = useMemo(() => (acao ? filtradas.filter((d) => acaoDoTipo(d.tipo) === acao) : filtradas), [filtradas, acao]);
+  const visiveis = useMemo(() => (tipo ? daAcao.filter((d) => d.tipo === tipo) : daAcao), [daAcao, tipo]);
+  const acaoEscolhida = ACOES_DA_LOJA.find((a) => a.id === acao) ?? null;
+  // Dentro da ação, os tipos que têm alguma (só aparecem se forem mais de um)
+  const tiposDaAcao = acaoEscolhida ? acaoEscolhida.tipos.filter((t) => conta[t] > 0 || tipo === t) : [];
   const paginas = Math.max(1, Math.ceil(visiveis.length / POR_PAGINA));
   const daPagina = visiveis.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
 
@@ -704,28 +711,56 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
             </button>
           </span>
         </div>
-        {/* Os tipos rolam de lado no celular, em vez de quebrar em três linhas */}
+        {/* O que a loja faz: quatro ações em vez de nove tipos. Rolam de lado no celular */}
         <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] md:mx-0 md:px-0">
-          {(['', ...TIPOS_DE_DIVERGENCIA] as const).map((t) => {
-            const n = t ? conta[t] : filtradas.length;
-            if (t && n === 0 && tipo !== t) return null;
+          {(['', ...ACOES_DA_LOJA.map((a) => a.id)] as const).map((a) => {
+            const n = a ? ACOES_DA_LOJA.find((x) => x.id === a)!.tipos.reduce((t, x) => t + conta[x], 0) : filtradas.length;
+            if (a && n === 0 && acao !== a) return null;
             return (
               <button
-                key={t || 'todos'}
+                key={a || 'todas'}
                 type="button"
-                onClick={() => setTipo(t)}
-                aria-pressed={tipo === t}
-                className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors ${
-                  tipo === t
+                onClick={() => {
+                  setAcao(a);
+                  setTipo('');
+                }}
+                aria-pressed={acao === a}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ${
+                  acao === a
                     ? 'border-[var(--c-acento)] bg-[var(--c-acento-suave)] text-[var(--c-acento)]'
                     : 'border-[var(--c-borda)] text-[var(--c-texto-2)] hover:text-[var(--c-texto)]'
                 }`}
               >
-                {t ? NOME_DO_TIPO[t] : 'Todos'} <span className="tabular-nums opacity-70">{n}</span>
+                {a ? ACOES_DA_LOJA.find((x) => x.id === a)!.nome : 'Todas'} <span className="tabular-nums opacity-70">{n}</span>
               </button>
             );
           })}
         </div>
+        {acaoEscolhida && (
+          <div className="flex flex-col gap-2 rounded-xl bg-[var(--c-superficie-2)] px-3 py-2">
+            <p className="text-[11px] text-[var(--c-texto-2)]">{acaoEscolhida.explica}</p>
+            {tiposDaAcao.length > 1 && (
+              <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none]">
+                {(['', ...tiposDaAcao] as const).map((t) => (
+                  <button
+                    key={t || 'todos'}
+                    type="button"
+                    onClick={() => setTipo(t)}
+                    aria-pressed={tipo === t}
+                    className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold transition-colors ${
+                      tipo === t
+                        ? 'border-[var(--c-acento)] text-[var(--c-acento)]'
+                        : 'border-[var(--c-borda)] text-[var(--c-texto-3)] hover:text-[var(--c-texto)]'
+                    }`}
+                  >
+                    {t ? NOME_DO_TIPO[t] : 'Todos'}{' '}
+                    <span className="tabular-nums opacity-70">{t ? conta[t] : daAcao.length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {erro && <p className="rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-erro)]">{erro}</p>}

@@ -23,6 +23,8 @@ import {
   NOME_DO_TIPO,
   O_QUE_FAZER,
   TIPOS_DE_DIVERGENCIA,
+  ACOES_DA_LOJA,
+  acaoDoTipo,
   type Divergencia,
   type LinhaNaDivergencia,
   type ParcelaNaDivergencia,
@@ -232,6 +234,22 @@ describe('o que a loja lê', () => {
       expect(NOME_DO_TIPO[t]).toBeTruthy();
       expect(O_QUE_FAZER[t]).toBeTruthy();
     }
+  });
+});
+
+describe('a tela pelo que a loja faz (Elias, 17/12/2026)', () => {
+  test('todo tipo está em exatamente uma ação — tipo novo sem ação sumiria da tela', () => {
+    const dasAcoes = ACOES_DA_LOJA.flatMap((a) => a.tipos);
+    expect([...dasAcoes].sort()).toEqual([...TIPOS_DE_DIVERGENCIA].sort());
+  });
+
+  test('o que se corrige no RSYS, o que se escolhe, e o que falta de um lado', () => {
+    expect(acaoDoTipo('autorizacao_divergente')).toBe('corrigir_no_rsys');
+    expect(acaoDoTipo('cancelada_na_maquininha')).toBe('corrigir_no_rsys');
+    expect(acaoDoTipo('mesma_venda')).toBe('escolher_a_venda');
+    expect(acaoDoTipo('confirmar_par')).toBe('escolher_a_venda');
+    expect(acaoDoTipo('so_extrato')).toBe('nao_achei_no_rsys');
+    expect(acaoDoTipo('so_rsys')).toBe('nao_veio_no_extrato');
   });
 });
 
