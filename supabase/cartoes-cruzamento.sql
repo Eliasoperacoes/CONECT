@@ -149,7 +149,8 @@ create table if not exists public.cartoes_divergencias (
   id               bigint generated always as identity primary key,
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
   tipo             text not null check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
-                                                 'so_extrato', 'so_rsys', 'confirmar_par', 'cancelada_na_maquininha')),
+                                                 'autorizacao_divergente', 'so_extrato', 'so_rsys', 'confirmar_par',
+                                                 'cancelada_na_maquininha')),
   -- O que ela é, pelo conteúdo: o cruzamento refeito acha a mesma
   chave            text not null,
   maquininha       text,
@@ -537,6 +538,50 @@ begin
   update cz_parcelas p set usada = true
     from (select distinct q.venda from cz_confirmar x join cz_parcelas q on q.id = x.parcela_id) v
    where p.venda = v.venda and not p.usada;
+
+  -- 4. A MESMA VENDA COM OUTRA AUTORIZAÇÃO. Sobrou a linha com autorização
+  --    e, do lado do RSYS, a parcela de mesma maquininha, parcelas, valor e
+  --    vencimento — com outra autorização: digitada errada no RSYS (um
+  --    dígito trocado, a letra O no lugar do zero — Pirassununga, 17/12/2026). Não é par: é
+  --    "Autorização divergente", para corrigir no RSYS. Só sobre as sobras,
+  --    para não tirar o par de ninguém; só com um candidato de cada lado —
+  --    na dúvida, ficam "só no extrato" e "só no RSYS", como antes.
+  insert into cz_achados (extrato_id, ordem, venda, tipo, parcela_id)
+  with achadas as (
+    select l.extrato_id, l.ordem, p.venda, p.id as parcela_id, (p.parcela = l.parcela) as mesmo_numero
+      from cz_linhas l
+      join cz_parcelas p on p.maquininha = l.maquininha and p.parcelas = l.parcelas
+                        and p.valor_parcela between lower(l.faixa) and upper(l.faixa)
+     where l.situacao is null and not l.por_venda and not p.usada
+       and l.aut is not null and p.aut is not null and p.aut6 <> l.aut6
+       and case when l.data_pagamento is not null then abs(l.data_pagamento - p.vencimento) <= 5
+                else abs(p.data_venda - l.data_venda) <= 3 end
+    union all
+    select distinct l.extrato_id, l.ordem, p.venda, null, true
+      from cz_linhas l
+      join cz_parcelas p on p.maquininha = l.maquininha and p.parcelas = l.parcelas
+     where l.situacao is null and l.por_venda and not p.usada
+       and l.aut is not null and p.aut is not null and p.aut6 <> l.aut6
+       and p.valor_venda <@ l.faixa
+       and abs(p.data_venda - l.data_venda) <= 3
+  ), desempate as (
+    select distinct a.extrato_id, a.ordem, a.venda, a.parcela_id, a.mesmo_numero,
+           bool_or(a.mesmo_numero) over (partition by a.extrato_id, a.ordem) as algum_mesmo
+      from achadas a
+  ), contadas as (
+    select extrato_id, ordem, venda, parcela_id,
+           count(*) over (partition by extrato_id, ordem) as n_linha,
+           count(*) over (partition by coalesce(parcela_id, venda)) as n_alvo
+      from desempate where mesmo_numero or not algum_mesmo
+  )
+  select c.extrato_id, c.ordem, c.venda, 'autorizacao_divergente', coalesce(c.parcela_id, p.id)
+    from contadas c
+    left join cz_parcelas p on c.parcela_id is null and p.venda = c.venda and not p.usada
+   where c.n_linha = 1 and c.n_alvo = 1;
+  update cz_linhas l set situacao = 'divergencia'
+   where l.situacao is null and exists (select 1 from cz_achados x where x.extrato_id = l.extrato_id and x.ordem = l.ordem);
+  update cz_parcelas p set usada = true
+    from cz_achados x where x.parcela_id = p.id and not p.usada;
 
   -- ─── As divergências desta volta, pelo conteúdo ───
   create temp table cz_div (chave text primary key, tipo text, maquininha text, dia date,

@@ -631,6 +631,77 @@ describe('a venda cancelada na maquininha (Elias, 16/12/2026)', () => {
   });
 });
 
+describe('a autorização digitada errada no RSYS (Elias, 17/12/2026)', () => {
+  /** As divergências abertas em que a venda (lançamento) ou a linha (valor) aparece. */
+  const tocam = async (lancamento: number, valor: number) =>
+    (await divergencias()).filter(
+      (d) => d.rsys.some((p) => p.lancamento_caixa === lancamento) || d.extrato.some((l) => (l.valor_bruto ?? l.valor_liquido) === valor)
+    );
+  const pagamento = (autorizacao: string | null, valorBruto: number, dataPagamento: string) =>
+    linha({ autorizacao, valorBruto, dataPagamento, dataVenda: '2026-11-10' });
+
+  test('mesma maquininha, parcela, valor e vencimento, outra autorização: uma "Autorização divergente" com as duas — não "só no extrato" e "só no RSYS"', async () => {
+    await receber(venda(4001, { valor: 61.37, vencimento: '2026-12-10', autorizacao: '731905' }));
+    await gravar('fin', 'Pirassununga', extrato([pagamento('731906', 61.37, '2026-12-11')], { inicio: '2026-12-11', fim: '2026-12-11' }));
+    const ds = await tocam(4001, 61.37);
+    expect(ds.map((d) => [d.tipo, d.extrato.map((l) => l.autorizacao), d.rsys.map((p) => p.autorizacao)])).toEqual([
+      ['autorizacao_divergente', ['731906'], ['731905']],
+    ]);
+    expect((await pares()).some((p) => p.parcela_id === '1-40011')).toBe(false);
+  });
+
+  test('a loja corrige a autorização no RSYS: casa pela autorização e a divergência fecha como "corrigida"', async () => {
+    const [aberta] = await tocam(4001, 61.37);
+    await receber(venda(4001, { valor: 61.37, vencimento: '2026-12-10', autorizacao: '731906' }));
+    expect(await tocam(4001, 61.37)).toEqual([]);
+    expect((await pares()).filter((p) => p.parcela_id === '1-40011')).toEqual([{ valor: '61.37', parcela_id: '1-40011', como: 'autorizacao' }]);
+    expect((await divergencias(`id = ${aberta.id}`))[0].fechada_como).toBe('corrigida');
+  });
+
+  test('só pega a sobra: não tira o par de quem casa pelo valor sem autorização', async () => {
+    // A linha sem autorização casa com a 4002 pelo valor; a de autorização
+    // desconhecida, com o mesmo valor, sobra — e "só no extrato" como antes
+    await receber(venda(4002, { valor: 52.1, vencimento: '2026-12-12', autorizacao: 'P40020' }));
+    await gravar(
+      'fin',
+      'Pirassununga',
+      extrato([pagamento(null, 52.1, '2026-12-12'), pagamento('XX9999', 52.1, '2026-12-12')], { inicio: '2026-12-12', fim: '2026-12-12' })
+    );
+    expect((await pares()).filter((p) => p.parcela_id === '1-40021')).toEqual([{ valor: '52.10', parcela_id: '1-40021', como: 'valor' }]);
+    expect((await tocam(4002, 52.1)).map((d) => [d.tipo, d.extrato.map((l) => l.autorizacao)])).toEqual([['so_extrato', ['XX9999']]]);
+  });
+
+  test('na dúvida não aponta: duas vendas do RSYS servem — "só no extrato" e "só no RSYS", como antes', async () => {
+    await receber([
+      ...venda(4003, { valor: 47.77, vencimento: '2026-12-14', autorizacao: 'AA0001' }),
+      ...venda(4004, { valor: 47.77, vencimento: '2026-12-14', autorizacao: 'BB0002' }),
+    ]);
+    await gravar('fin', 'Pirassununga', extrato([pagamento('CC0003', 47.77, '2026-12-14')], { inicio: '2026-12-14', fim: '2026-12-14' }));
+    const tipos = [...(await tocam(4003, 47.77)), ...(await tocam(4004, 0))].map((d) => d.tipo).sort();
+    expect(tipos).toEqual(['so_extrato', 'so_rsys', 'so_rsys']);
+  });
+
+  test('o delta apaga a "só no extrato" que virou "Autorização divergente" — e só ela', async () => {
+    await receber(venda(4005, { valor: 38.9, vencimento: '2026-12-16', autorizacao: '482070' }));
+    await gravar('fin', 'Pirassununga', extrato([pagamento('482170', 38.9, '2026-12-16')], { inicio: '2026-12-16', fim: '2026-12-16' }));
+    const [nova] = await tocam(4005, 38.9);
+    expect(nova.tipo).toBe('autorizacao_divergente');
+    // Como a produção está: a mesma linha aberta como "só no extrato"; e outra, de controle
+    const [velha] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, extrato)
+      select loja, 'so_extrato', 'so_extrato:velha', extrato from public.cartoes_divergencias where id = ${nova.id}
+      returning id::text`);
+    const [controle] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, extrato)
+      values ('Pirassununga', 'so_extrato', 'so_extrato:controle', ${json([{ estabelecimento: PAGSEGURO, autorizacao: 'NADA02', valor_bruto: 38.9 }])})
+      returning id::text`);
+    await banco.db.exec(lerSql('cartoes-autorizacao-divergente.sql'));
+    expect(await divergencias(`id = ${velha.id}`)).toEqual([]);
+    expect((await divergencias(`id = ${controle.id}`))[0].fechada_como).toBe('corrigida');
+    expect((await divergencias(`id = ${nova.id}`))[0].fechada_como).toBeNull();
+  });
+});
+
 test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os já rodados não trazem cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
@@ -643,9 +714,15 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
   expect(origem).not.toContain("'aviso_rsys'");
   expect(origem).toContain("'cancelada_na_maquininha'");
   expect(origem).toContain("then 'cancelada' else 'corrigida'");
-  expect(trecho(lerSql('cartoes-fechada-cancelada.sql'))).toBe(origem);
+  expect(origem).toContain("'autorizacao_divergente'");
+  expect(trecho(lerSql('cartoes-autorizacao-divergente.sql'))).toBe(origem);
   // Rodar um delta já rodado de novo não pode voltar a regra velha
-  for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-pagamento-pelo-vencimento.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
+  for (const f of [
+    'cartoes-avisos-so-na-divergencia.sql',
+    'cartoes-pagamento-pelo-vencimento.sql',
+    'cartoes-cancelamentos-pronto-sipag.sql',
+    'cartoes-fechada-cancelada.sql',
+  ]) {
     expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
   }
 });

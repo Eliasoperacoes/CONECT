@@ -36,7 +36,7 @@ alter table public.cartoes_extratos add constraint cartoes_extratos_cobre_check
   check (cobre in ('pagamentos', 'a_receber', 'vendas', 'cancelamentos'));
 alter table public.cartoes_divergencias drop constraint if exists cartoes_divergencias_tipo_check;
 alter table public.cartoes_divergencias add constraint cartoes_divergencias_tipo_check
-  check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada',
+  check (tipo in ('parcelas_diferentes', 'valor_diferente', 'maquininha_trocada', 'autorizacao_divergente',
                   'so_extrato', 'so_rsys', 'confirmar_par', 'cancelada_na_maquininha'));
 
 -- O Pronto escreve o nome inteiro no relatório de pagamento (no saldo, cortado)
@@ -60,7 +60,7 @@ select 'Pirassununga', 'Sipag', array['SIPAG CB-114903170001'],
 -- A função do cruzamento com o cancelamento ia aqui; saiu em 17/12/2026,
 -- depois de rodado, para que rodar este arquivo de novo não volte a regra
 -- velha. A versão atual está em cartoes-cruzamento.sql e no delta mais
--- novo (cartoes-fechada-cancelada.sql).
+-- novo (cartoes-autorizacao-divergente.sql).
 
 revoke all on function public.cartoes_cruzar(text) from public, anon, authenticated;
 

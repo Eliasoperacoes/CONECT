@@ -102,6 +102,14 @@ describe('a linha da tabela', () => {
     });
   });
 
+  test('a autorização divergente mostra as duas, a do extrato primeiro; nos outros tipos, só uma', () => {
+    const lados = { extrato: [linha({ autorizacao: '731906' })], rsys: [parcela({ parcela: 5, autorizacao: '731905' })] };
+    expect(resumoDaDivergencia(divergencia({ tipo: 'autorizacao_divergente', ...lados })).referencia).toBe('Aut. 731906 × 731905');
+    expect(resumoDaDivergencia(divergencia({ tipo: 'valor_diferente', ...lados })).referencia).toBe('Aut. 731906');
+    expect(NOME_DO_TIPO.autorizacao_divergente).toBe('Autorização divergente');
+    expect(NOME_DO_TIPO.parcelas_diferentes).toBe('Parcelas divergentes');
+  });
+
   test('"só no RSYS" não tem extrato; "confirmar par" conta as vendas candidatas; sem autorização, o NSU ou o lançamento', () => {
     const soRsys = resumoDaDivergencia(divergencia({ rsys: [parcela({ autorizacao: null })] }));
     expect(soRsys.extrato).toBeNull();
@@ -230,7 +238,7 @@ describe('a tela e o banco dizem o mesmo (cartoes-cruzamento.sql)', () => {
 
   test('os deltas que trocam a lista de tipos trazem a mesma lista', () => {
     // Rodar um deles de novo com a lista velha recusaria os tipos novos
-    for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
+    for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-cancelamentos-pronto-sipag.sql', 'cartoes-autorizacao-divergente.sql']) {
       const doDelta = /add constraint cartoes_divergencias_tipo_check\s+check \(tipo in \(([^)]*)\)\)/.exec(lerSql(f))?.[1];
       expect(doDelta).toBeTruthy();
       expect([...doDelta!.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual(TIPOS_DE_DIVERGENCIA);

@@ -52,6 +52,7 @@ const COR_DO_TIPO: Record<TipoDeDivergencia, string> = {
   parcelas_diferentes: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
   valor_diferente: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
   maquininha_trocada: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
+  autorizacao_divergente: 'text-[var(--c-erro)] bg-[color-mix(in_srgb,var(--c-erro)_12%,transparent)]',
   so_extrato: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   so_rsys: 'text-[var(--c-atencao)] bg-[color-mix(in_srgb,var(--c-atencao)_14%,transparent)]',
   confirmar_par: 'text-[var(--c-info)] bg-[color-mix(in_srgb,var(--c-info)_14%,transparent)]',
@@ -155,11 +156,12 @@ const LinhaDaTabela: React.FC<{
 // ─── O detalhe ───────────────────────────────────────────────────────────
 
 /** Uma venda do RSYS: o total, as parcelas que importam aqui, e onde achar o lançamento. */
-const VendaDoRsys: React.FC<{ parcelas: ParcelaNaDivergencia[]; acao?: React.ReactNode; destacarMaquininha?: boolean }> = ({
-  parcelas,
-  acao,
-  destacarMaquininha,
-}) => {
+const VendaDoRsys: React.FC<{
+  parcelas: ParcelaNaDivergencia[];
+  acao?: React.ReactNode;
+  destacarMaquininha?: boolean;
+  destacarAutorizacao?: boolean;
+}> = ({ parcelas, acao, destacarMaquininha, destacarAutorizacao }) => {
   const p = parcelas[0];
   return (
     <div className="min-w-0 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie-2)] p-3">
@@ -173,7 +175,11 @@ const VendaDoRsys: React.FC<{ parcelas: ParcelaNaDivergencia[]; acao?: React.Rea
             {p.forma_pagamento ?? '—'} ·{' '}
             <span className={destacarMaquininha ? 'font-extrabold text-[var(--c-erro)]' : ''}>{p.maquininha ?? 'sem maquininha'}</span>
           </span>
-          {p.autorizacao && <span className="block text-[11px] text-[var(--c-texto-3)]">Autorização {p.autorizacao}</span>}
+          {p.autorizacao && (
+            <span className={`block text-[11px] ${destacarAutorizacao ? 'font-extrabold text-[var(--c-erro)]' : 'text-[var(--c-texto-3)]'}`}>
+              Autorização {p.autorizacao}
+            </span>
+          )}
           {p.aviso_rsys && <span className="block text-[11px] font-bold text-[var(--c-atencao)]">Aviso do RSYS: {p.aviso_rsys}</span>}
         </span>
         {acao}
@@ -195,7 +201,7 @@ const VendaDoRsys: React.FC<{ parcelas: ParcelaNaDivergencia[]; acao?: React.Rea
   );
 };
 
-const LinhaDoExtrato: React.FC<{ l: LinhaNaDivergencia }> = ({ l }) => (
+const LinhaDoExtrato: React.FC<{ l: LinhaNaDivergencia; destacarAutorizacao?: boolean }> = ({ l, destacarAutorizacao }) => (
   <div className="min-w-0 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie-2)] p-3">
     <span className="flex justify-between gap-3 text-xs tabular-nums">
       <span className="font-extrabold text-[var(--c-texto)]">{l.parcela ? `Parcela ${l.parcela}/${l.parcelas}` : `Venda em ${l.parcelas}x`}</span>
@@ -209,7 +215,9 @@ const LinhaDoExtrato: React.FC<{ l: LinhaNaDivergencia }> = ({ l }) => (
     </span>
     {(l.autorizacao || l.nsu) && (
       <span className="block text-[11px] text-[var(--c-texto-3)]">
-        {l.autorizacao && <>Autorização {l.autorizacao}</>}
+        {l.autorizacao && (
+          <span className={destacarAutorizacao ? 'font-extrabold text-[var(--c-texto)]' : ''}>Autorização {l.autorizacao}</span>
+        )}
         {l.autorizacao && l.nsu && ' · '}
         {l.nsu && <>NSU {l.nsu}</>}
       </span>
@@ -299,7 +307,7 @@ const DetalheDaDivergencia: React.FC<{
               <Rotulo>No extrato</Rotulo>
               <div className="flex flex-col gap-2">
                 {d.extrato.map((l, i) => (
-                  <LinhaDoExtrato key={i} l={l} />
+                  <LinhaDoExtrato key={i} l={l} destacarAutorizacao={d.tipo === 'autorizacao_divergente'} />
                 ))}
               </div>
             </section>
@@ -309,7 +317,12 @@ const DetalheDaDivergencia: React.FC<{
               <Rotulo>No RSYS</Rotulo>
               <div className="flex flex-col gap-2">
                 {vendas.map((v) => (
-                  <VendaDoRsys key={v[0].id} parcelas={v} destacarMaquininha={d.tipo === 'maquininha_trocada'} />
+                  <VendaDoRsys
+                    key={v[0].id}
+                    parcelas={v}
+                    destacarMaquininha={d.tipo === 'maquininha_trocada'}
+                    destacarAutorizacao={d.tipo === 'autorizacao_divergente'}
+                  />
                 ))}
               </div>
             </section>

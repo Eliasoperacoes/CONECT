@@ -14,6 +14,7 @@ export type TipoDeDivergencia =
   | 'parcelas_diferentes'
   | 'valor_diferente'
   | 'maquininha_trocada'
+  | 'autorizacao_divergente'
   | 'so_extrato'
   | 'so_rsys'
   | 'confirmar_par'
@@ -24,6 +25,7 @@ export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
   'parcelas_diferentes',
   'valor_diferente',
   'maquininha_trocada',
+  'autorizacao_divergente',
   'so_extrato',
   'so_rsys',
   'confirmar_par',
@@ -31,9 +33,10 @@ export const TIPOS_DE_DIVERGENCIA: TipoDeDivergencia[] = [
 ];
 
 export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
-  parcelas_diferentes: 'Parcelas diferentes',
+  parcelas_diferentes: 'Parcelas divergentes',
   valor_diferente: 'Valor diferente',
   maquininha_trocada: 'Maquininha trocada',
+  autorizacao_divergente: 'Autorização divergente',
   so_extrato: 'Só no extrato',
   so_rsys: 'Só no RSYS',
   confirmar_par: 'Confirmar par',
@@ -45,6 +48,7 @@ export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
   parcelas_diferentes: 'A mesma venda tem um número de parcelas no RSYS e outro no extrato. Corrija as parcelas no RSYS.',
   valor_diferente: 'A mesma venda tem um valor no RSYS e outro no extrato. Corrija no RSYS — ou feche explicando, se o erro é do extrato.',
   maquininha_trocada: 'A venda passou nesta maquininha, mas está no RSYS em outra. Corrija a forma de pagamento no RSYS.',
+  autorizacao_divergente: 'A mesma venda — maquininha, parcela, valor e vencimento iguais — está no RSYS com outra autorização. Corrija a autorização no RSYS.',
   so_extrato: 'A maquininha registrou e o RSYS não tem a parcela. Procure a venda no caixa do dia.',
   so_rsys: 'O RSYS espera esta parcela nesta maquininha, e o extrato do período não trouxe. Confira em que maquininha a venda passou.',
   confirmar_par: 'Mais de uma venda do RSYS combina com esta linha do extrato. Escolha qual é.',
@@ -157,7 +161,7 @@ export interface ResumoDaDivergencia {
  * Lado a lado, a linha do extrato e a parcela do RSYS que corresponde a ela
  * (a de mesmo número, quando há): "3/8 R$ 78,75" contra "3/6 R$ 105,00".
  */
-export const resumoDaDivergencia = (d: Pick<Divergencia, 'extrato' | 'rsys' | 'candidatos'>): ResumoDaDivergencia => {
+export const resumoDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'rsys' | 'candidatos'>): ResumoDaDivergencia => {
   const l = d.extrato[0];
   const porVenda = !!l && l.parcela === null;
   const p = (l && l.parcela !== null && d.rsys.find((q) => q.parcela === l.parcela)) || d.rsys[0];
@@ -182,6 +186,8 @@ export const resumoDaDivergencia = (d: Pick<Divergencia, 'extrato' | 'rsys' | 'c
       : null,
     candidatas: vendasDasParcelas(d.candidatos).length,
     referencia:
+      // A autorização divergente: as duas, a do extrato primeiro — é a certa
+      (d.tipo === 'autorizacao_divergente' && l?.autorizacao && p?.autorizacao && `Aut. ${l.autorizacao} × ${p.autorizacao}`) ||
       (l?.autorizacao && `Aut. ${l.autorizacao}`) ||
       (p?.autorizacao && `Aut. ${p.autorizacao}`) ||
       (l?.nsu && `NSU ${l.nsu}`) ||
