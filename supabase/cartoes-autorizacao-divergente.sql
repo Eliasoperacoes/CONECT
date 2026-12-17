@@ -18,6 +18,8 @@
 --      "Autorização divergente" nesta rodada são apagadas: ninguém as
 --      corrigiu, e fechadas como "corrigida" diriam que sim.
 --
+-- Rodado na produção em 17/12/2026: 92 abertas em Pirassununga.
+--
 -- O MESMO TEXTO da função está em cartoes-cruzamento.sql (um teste
 -- confere). Depende de cartoes-fechada-cancelada.sql. Pode rodar de novo.
 -- ============================================================
