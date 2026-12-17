@@ -49,7 +49,7 @@ export const NOME_DO_TIPO: Record<TipoDeDivergencia, string> = {
 /** O que a divergência quer dizer, e o que a loja faz com ela. */
 export const O_QUE_FAZER: Record<TipoDeDivergencia, string> = {
   parcelas_diferentes: 'A mesma venda tem um número de parcelas no RSYS e outro no extrato. Corrija as parcelas no RSYS.',
-  valor_diferente: 'A mesma venda tem um valor no RSYS e outro no extrato. Corrija no RSYS — ou feche explicando, se o erro é do extrato.',
+  valor_diferente: 'A mesma venda tem um valor no RSYS e outro no extrato. Corrija no RSYS — ou dê ciência, se o erro é do extrato.',
   maquininha_trocada: 'A venda passou nesta maquininha, mas está no RSYS em outra. Corrija a forma de pagamento no RSYS.',
   autorizacao_divergente: 'A mesma venda — maquininha, parcela, valor e vencimento iguais — está no RSYS com outra autorização. Corrija a autorização no RSYS.',
   so_extrato: 'A maquininha registrou e o RSYS não tem a parcela. Procure a venda no caixa do dia.',
@@ -266,8 +266,8 @@ export const ordemDaDivergencia = (d: Pick<Divergencia, 'tipo' | 'extrato' | 'rs
       // Só com o bruto: o líquido (Pronto, Credmoura) não é o valor que o RSYS guarda
       if (!l || l.valor_bruto === null) return null;
       return porVenda
-        ? `Troque o total de ${emReais(p.valor_venda)} por ${emReais(l.valor_bruto)} ${onde} — ou feche explicando, se o erro é do extrato.`
-        : `Troque ${emReais(p.valor_parcela)} por ${emReais(l.valor_bruto)} na parcela ${p.parcela}/${p.parcelas} ${onde} — ou feche explicando, se o erro é do extrato.`;
+        ? `Troque o total de ${emReais(p.valor_venda)} por ${emReais(l.valor_bruto)} ${onde} — ou dê ciência, se o erro é do extrato.`
+        : `Troque ${emReais(p.valor_parcela)} por ${emReais(l.valor_bruto)} na parcela ${p.parcela}/${p.parcelas} ${onde} — ou dê ciência, se o erro é do extrato.`;
     case 'maquininha_trocada':
       return d.maquininha && p.forma_pagamento ? `Troque a forma de pagamento ${p.forma_pagamento} por uma da ${d.maquininha} ${onde}.` : null;
     case 'cancelada_na_maquininha':
@@ -319,14 +319,15 @@ export const contarPorTipo = (ds: Pick<Divergencia, 'tipo'>[]): Record<TipoDeDiv
 const quando = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 
-/** "Corrigida em 12/12/2026, 14:30" · "Fechada por Ana em …: motivo" · "Par confirmado por Ana em …". */
+/** "Corrigida em 12/12/2026, 14:30" · "Ciente: Ana em …: observação" · "Par confirmado por Ana em …". */
 export const comoFechou = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo' | 'fechadaPorNome' | 'justificativa'>): string => {
   if (!d.fechadaEm || !d.fechadaComo) return '';
   const por = d.fechadaPorNome ? ` por ${d.fechadaPorNome}` : '';
   if (d.fechadaComo === 'corrigida') return `Corrigida em ${quando(d.fechadaEm)}`;
   if (d.fechadaComo === 'cancelada') return `A maquininha cancelou a venda · fechou em ${quando(d.fechadaEm)}`;
   if (d.fechadaComo === 'par_confirmado') return `Par confirmado${por} em ${quando(d.fechadaEm)}`;
-  return `Fechada à mão${por} em ${quando(d.fechadaEm)}${d.justificativa ? `: ${d.justificativa}` : ''}`;
+  // A ciência (Elias, 17/12/2026): fechada à mão, com ou sem observação
+  return `Ciente${d.fechadaPorNome ? `: ${d.fechadaPorNome}` : ''} em ${quando(d.fechadaEm)}${d.justificativa ? ` · ${d.justificativa}` : ''}`;
 };
 
 /**
@@ -338,10 +339,6 @@ export const comoFechou = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo' | 'f
 export const FECHADAS_QUE_SE_APAGAM: readonly ComoFechou[] = ['corrigida', 'cancelada', 'par_confirmado'];
 export const podeApagar = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo'>): boolean =>
   !!d.fechadaEm && !!d.fechadaComo && FECHADAS_QUE_SE_APAGAM.includes(d.fechadaComo);
-
-/** O motivo de fechar à mão: o banco recusa menos de 5 letras (cartoes_fechar_divergencia). */
-export const MOTIVO_MINIMO = 5;
-export const motivoServe = (motivo: string): boolean => motivo.trim().length >= MOTIVO_MINIMO;
 
 const lista = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
@@ -408,9 +405,16 @@ export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
       erroEm: (r.erro_em as string | null) ?? null,
     }));
   },
-  async fechar(id: number, motivo: string): Promise<void> {
-    const { error } = await supabase.rpc('cartoes_fechar_divergencia', { p_divergencia: id, p_justificativa: motivo.trim() });
+  /** "Ciente": fecha à mão; a observação é opcional (Elias, 17/12/2026). */
+  async fechar(id: number, observacao = ''): Promise<void> {
+    const { error } = await supabase.rpc('cartoes_fechar_divergencia', { p_divergencia: id, p_justificativa: observacao.trim() || null });
     if (error) throw error;
+  },
+  /** Ciência em lote: as selecionadas (o filtro inteiro, por exemplo). Devolve quantas fecharam. */
+  async darCiencia(ids: number[], observacao = ''): Promise<number> {
+    const { data, error } = await supabase.rpc('cartoes_dar_ciencia', { p_ids: ids, p_justificativa: observacao.trim() || null });
+    if (error) throw error;
+    return Number(data ?? 0);
   },
   async confirmarPar(id: number, parcela: string): Promise<void> {
     const { error } = await supabase.rpc('cartoes_confirmar_par', { p_divergencia: id, p_parcela: parcela });

@@ -2,16 +2,16 @@
  * CONFERÊNCIA DE CARTÕES · DIVERGÊNCIAS — o apontamento (seção 6 da
  * especificação), feito para volume: uma tabela densa à esquerda, uma linha
  * por divergência, e o detalhe da escolhida num painel à direita. No
- * celular, a linha abre o detalhe em tela cheia. Fechar ou confirmar o par
- * já passa para a próxima.
+ * celular, a linha abre o detalhe em tela cheia. "Ciente" ou confirmar o
+ * par já passa para a próxima; selecionando, dá-se ciência a várias de uma vez.
  *
  * Quem abre e fecha é o banco (cartoes-cruzamento.sql): a loja corrige no
  * RSYS e, no envio seguinte do Painel, a divergência fecha sozinha. Daqui só
- * se fecha à mão, com o motivo, e se escolhe o par quando há mais de um
+ * se dá ciência (fecha à mão; a observação é opcional) e se escolhe o par quando há mais de um
  * candidato. Cada um vê só as lojas que confere (a RLS filtra).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, CreditCard, RefreshCw, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight, CreditCard, MessageSquare, RefreshCw, Search, X } from 'lucide-react';
 import { supabase } from '../servicos/supabase';
 import { useVoltar } from '../servicos/voltar';
 import {
@@ -21,13 +21,11 @@ import {
   contarPorTipo,
   comoFechou,
   maquininhasDaLista,
-  motivoServe,
   registroDaParcela,
   resumoDaDivergencia,
   vendasDasParcelas,
   NOME_DO_TIPO,
   O_QUE_FAZER,
-  MOTIVO_MINIMO,
   type Cruzamento,
   type Divergencia,
   type LadoNoResumo,
@@ -110,19 +108,33 @@ const LinhaDaTabela: React.FC<{
   mostrarLoja: boolean;
   escolhida: boolean;
   aoEscolher: () => void;
-}> = ({ d, mostrarLoja, escolhida, aoEscolher }) => {
+  /** Nas abertas: a caixa para dar ciência a várias de uma vez */
+  marcada?: boolean;
+  aoMarcar?: () => void;
+}> = ({ d, mostrarLoja, escolhida, aoEscolher, marcada = false, aoMarcar }) => {
   const r = resumoDaDivergencia(d);
   const valorDifere = d.tipo === 'valor_diferente';
   const parcelaDifere = d.tipo === 'parcelas_diferentes';
   const semRsys = d.tipo === 'confirmar_par' ? `${r.candidatas} candidata${r.candidatas === 1 ? '' : 's'}` : 'não tem';
   return (
-    <li>
+    <li className={`flex border-b border-[var(--c-borda)] ${marcada ? 'bg-[var(--c-acento-suave)]' : ''}`}>
+      {aoMarcar && (
+        <label className="flex shrink-0 cursor-pointer items-center pl-3" title="Selecionar">
+          <input
+            type="checkbox"
+            checked={marcada}
+            onChange={aoMarcar}
+            aria-label={`Selecionar: ${NOME_DO_TIPO[d.tipo]}, ${d.maquininha ?? 'sem maquininha'}, venda de ${diaCurto(d.dia)}`}
+            className="h-4 w-4 cursor-pointer accent-[var(--c-acento)]"
+          />
+        </label>
+      )}
       <button
         type="button"
         onClick={aoEscolher}
         aria-current={escolhida ? 'true' : undefined}
         data-divergencia={d.id}
-        className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-l-2 border-[var(--c-borda)] px-4 py-2.5 text-left text-xs transition-colors lg:gap-y-0 lg:py-2 ${COLUNAS} ${
+        className={`grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-l-2 px-4 py-2.5 text-left text-xs transition-colors lg:gap-y-0 lg:py-2 ${COLUNAS} ${
           // No celular não há "escolhida" à vista: a linha abre o detalhe por cima
           escolhida
             ? 'border-l-transparent lg:border-l-[var(--c-acento)] lg:bg-[var(--c-acento-suave)]'
@@ -238,7 +250,7 @@ const LinhaDoExtrato: React.FC<{ l: LinhaNaDivergencia; destacarAutorizacao?: bo
 const DetalheDaDivergencia: React.FC<{
   d: Divergencia;
   posicao: string;
-  aoFechar: (motivo: string) => Promise<void>;
+  aoFechar: (observacao: string) => Promise<void>;
   aoConfirmar: (parcela: string) => Promise<void>;
   aoRecusar: (parcela: string) => Promise<void>;
   /** Só para quem pode apagar; a fechada à mão não mostra o botão (podeApagar) */
@@ -247,8 +259,9 @@ const DetalheDaDivergencia: React.FC<{
   aoProxima?: () => void;
   aoSair?: () => void;
 }> = ({ d, posicao, aoFechar, aoConfirmar, aoRecusar, aoApagar, aoAnterior, aoProxima, aoSair }) => {
-  const [fechando, setFechando] = useState(false);
-  const [motivo, setMotivo] = useState('');
+  // A observação é opcional (Elias, 17/12/2026): "Ciente" fecha sem escrever nada
+  const [comObservacao, setComObservacao] = useState(false);
+  const [observacao, setObservacao] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
 
@@ -412,41 +425,46 @@ const DetalheDaDivergencia: React.FC<{
 
       <footer className="flex flex-col gap-2 border-t border-[var(--c-borda)] px-4 py-3">
         {aberta ? (
-          fechando ? (
-            <>
+          <>
+            {comObservacao && (
               <textarea
-                value={motivo}
-                onChange={(e) => setMotivo(e.target.value)}
+                value={observacao}
+                onChange={(e) => setObservacao(e.target.value)}
                 rows={2}
                 maxLength={500}
                 autoFocus
-                placeholder="Por que fechar sem corrigir? (ex.: o erro está no extrato)"
-                aria-label="Motivo para fechar"
+                placeholder="Observação (opcional): o que foi visto, por que não precisa corrigir…"
+                aria-label="Observação"
                 className="rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie)] px-3 py-2 text-xs text-[var(--c-texto)]"
               />
-              <span className="flex justify-end gap-2">
-                <button type="button" onClick={() => setFechando(false)} disabled={ocupado} className={`${classeDoBotao.secundario} h-9`}>
-                  Voltar
-                </button>
-                <button
-                  type="button"
-                  disabled={ocupado || !motivoServe(motivo)}
-                  onClick={() => fazer(() => aoFechar(motivo))}
-                  className={`${classeDoBotao.principal} h-9`}
-                  title={motivoServe(motivo) ? undefined : `Escreva o motivo (ao menos ${MOTIVO_MINIMO} letras)`}
-                >
-                  Fechar e ir para a próxima
-                </button>
-              </span>
-            </>
-          ) : (
+            )}
             <div className="flex items-center justify-between gap-3">
               <span className="text-[10px] text-[var(--c-texto-3)]">Aberta em {quando(d.abertaEm)}</span>
-              <button type="button" onClick={() => setFechando(true)} className={`${classeDoBotao.secundario} h-9`}>
-                Fechar à mão
-              </button>
+              <span className="flex gap-2">
+                {!comObservacao && (
+                  <button
+                    type="button"
+                    onClick={() => setComObservacao(true)}
+                    disabled={ocupado}
+                    className={`${classeDoBotao.secundario} h-9 px-3`}
+                    aria-label="Escrever uma observação"
+                    title="Escrever uma observação (opcional)"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => fazer(() => aoFechar(observacao))}
+                  className={`${classeDoBotao.principal} h-9 px-4`}
+                  title="Fecha esta divergência e vai para a próxima. O cruzamento não a abre de novo."
+                >
+                  <Check className="h-4 w-4" /> Ciente
+                </button>
+              </span>
             </div>
-          )
+          </>
         ) : (
           <div className="flex items-center justify-between gap-3">
             <p className={`flex items-start gap-1.5 text-[11px] ${d.fechadaComo === 'corrigida' || d.fechadaComo === 'cancelada' ? 'text-[var(--c-ok)]' : 'text-[var(--c-texto-2)]'}`}>
@@ -458,6 +476,94 @@ const DetalheDaDivergencia: React.FC<{
         {erro && <p className="text-[11px] text-[var(--c-erro)]">{erro}</p>}
       </footer>
     </article>
+  );
+};
+
+// ─── A ciência em lote ───────────────────────────────────────────────────
+
+/**
+ * "CONCLUIR TODO" PELO FILTRO (Elias, 17/12/2026): há divergência que não
+ * precisa de conserto, e dar ciência uma a uma seria moroso. Marca-se na
+ * lista (ou todas as do filtro de uma vez) e confirma-se — com a
+ * observação, opcional, valendo para todas.
+ */
+/** O botão do padrão, na altura da barra (o h-10 dele venceria um h-8 somado). */
+const baixo = (classe: string) => classe.replace('h-10', 'h-8');
+
+const BarraDeSelecao: React.FC<{
+  total: number;
+  marcadas: number;
+  aoMarcarTodas: () => void;
+  aoLimpar: () => void;
+  aoDarCiencia: (observacao: string) => Promise<void>;
+}> = ({ total, marcadas, aoMarcarTodas, aoLimpar, aoDarCiencia }) => {
+  const [confirmando, setConfirmando] = useState(false);
+  const [observacao, setObservacao] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const todas = marcadas > 0 && marcadas === total;
+  const asN = marcadas === 1 ? 'a 1' : `as ${marcadas}`;
+  useEffect(() => {
+    if (marcadas === 0) setConfirmando(false);
+  }, [marcadas]);
+  const confirmar = async () => {
+    setOcupado(true);
+    try {
+      await aoDarCiencia(observacao);
+      setObservacao('');
+      setConfirmando(false);
+    } finally {
+      setOcupado(false);
+    }
+  };
+  return (
+    <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--c-borda)] bg-[var(--c-superficie-2)] py-2 pl-3 pr-4 text-xs">
+      <label className="flex cursor-pointer items-center gap-2 font-bold text-[var(--c-texto)]">
+        <input
+          type="checkbox"
+          checked={todas}
+          ref={(el) => {
+            if (el) el.indeterminate = marcadas > 0 && !todas;
+          }}
+          onChange={aoMarcarTodas}
+          disabled={ocupado}
+          className="h-4 w-4 cursor-pointer accent-[var(--c-acento)]"
+        />
+        {marcadas === 0 ? `Selecionar as ${total} da lista` : `${marcadas} de ${total} selecionada${marcadas === 1 ? '' : 's'}`}
+      </label>
+      {marcadas > 0 && !confirmando && (
+        <>
+          <button type="button" onClick={aoLimpar} className="font-bold text-[var(--c-texto-3)] hover:text-[var(--c-texto)]">
+            Limpar
+          </button>
+          <button type="button" onClick={() => setConfirmando(true)} className={`${baixo(classeDoBotao.principal)} ml-auto px-3`}>
+            <Check className="h-3.5 w-3.5" /> Dar ciência {marcadas === 1 ? 'à 1' : `às ${marcadas}`}
+          </button>
+        </>
+      )}
+      {confirmando && (
+        <div className="flex w-full flex-col gap-2 rounded-xl border border-[var(--c-acento)] bg-[var(--c-superficie)] p-2.5 sm:flex-row sm:items-center">
+          <span className="text-[var(--c-texto)]">
+            <b>Fechar {asN} de uma vez?</b> <span className="text-[var(--c-texto-2)]">O cruzamento não as abre de novo.</span>
+          </span>
+          <input
+            value={observacao}
+            onChange={(e) => setObservacao(e.target.value)}
+            maxLength={500}
+            placeholder="Observação (opcional)"
+            aria-label="Observação para todas"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--c-borda)] bg-[var(--c-superficie)] px-2.5 text-xs text-[var(--c-texto)]"
+          />
+          <span className="flex shrink-0 justify-end gap-2">
+            <button type="button" onClick={() => setConfirmando(false)} disabled={ocupado} className={baixo(classeDoBotao.secundario)}>
+              Cancelar
+            </button>
+            <button type="button" onClick={() => void confirmar()} disabled={ocupado} className={`${baixo(classeDoBotao.principal)} px-3`}>
+              {ocupado ? 'Fechando…' : `Confirmar ${marcadas === 1 ? '' : `as ${marcadas}`}`.trim()}
+            </button>
+          </span>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -489,6 +595,8 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
   const [erro, setErro] = useState('');
   // Apagar fechadas: só quem confere todas as lojas (o banco confere de novo)
   const [possoApagar, setPossoApagar] = useState(false);
+  // Ciência em lote: as marcadas na lista (só nas abertas)
+  const [marcadas, setMarcadas] = useState<Set<number>>(() => new Set());
   const lista = useRef<HTMLUListElement>(null);
   // No celular, o voltar do aparelho fecha o detalhe aberto por cima, e não a tela
   useVoltar(folhaAberta, () => setFolhaAberta(false));
@@ -530,7 +638,11 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
       .catch((e) => setErro(`As fechadas não carregaram: ${(e as Error).message}`));
   }, [situacao, fechadas, servico]);
 
-  useEffect(() => setPagina(0), [situacao, acao, tipo, loja, maquininha, busca]);
+  // Trocou o filtro: volta à primeira página, e a seleção recomeça (marca-se o que se vê)
+  useEffect(() => {
+    setPagina(0);
+    setMarcadas(new Set());
+  }, [situacao, acao, tipo, loja, maquininha, busca]);
 
   const daSituacao = situacao === 'abertas' ? abertas : fechadas ?? [];
   const lojas = useMemo(() => [...new Set([...cruzamentos.map((c) => c.loja), ...abertas.map((d) => d.loja)])].sort(), [cruzamentos, abertas]);
@@ -628,6 +740,29 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
       if (n < apagaveis.length) setErro(`${apagaveis.length - n} não puderam ser apagadas; atualize a lista.`);
     } catch (e) {
       setErro(`Não apagou: ${(e as Error).message}`);
+    }
+  };
+
+  const marcando = situacao === 'abertas';
+  const marcadasNaLista = marcando ? visiveis.filter((d) => marcadas.has(d.id)) : [];
+  const marcar = (id: number) =>
+    setMarcadas((m) => {
+      const n = new Set(m);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const marcarTodas = () => setMarcadas(marcadasNaLista.length === visiveis.length ? new Set() : new Set(visiveis.map((d) => d.id)));
+  const darCienciaNasMarcadas = async (observacao: string) => {
+    const ids = marcadasNaLista.map((d) => d.id);
+    try {
+      const n = await servico.darCiencia(ids, observacao);
+      setMarcadas(new Set());
+      setEscolhida(null);
+      await carregar();
+      if (n < ids.length) setErro(`${ids.length - n} não fecharam (já estavam fechadas ou são de loja que você não confere); a lista foi atualizada.`);
+    } catch (e) {
+      setErro(`Não deu ciência: ${(e as Error).message}`);
     }
   };
 
@@ -775,7 +910,7 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
                 ? 'Limpe a busca ou escolha outra maquininha.'
                 : situacao === 'abertas'
                   ? 'O RSYS e os extratos enviados batem. Suba o extrato do período na aba Extratos para conferir mais.'
-                  : 'As divergências corrigidas ou fechadas à mão aparecem aqui.'
+                  : 'As divergências corrigidas ou com ciência aparecem aqui.'
             }
           />
         </section>
@@ -783,8 +918,19 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)]">
           {/* A tabela */}
           <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)] shadow-[var(--s-1)]">
+            {marcando && visiveis.length > 0 && (
+              <BarraDeSelecao
+                total={visiveis.length}
+                marcadas={marcadasNaLista.length}
+                aoMarcarTodas={marcarTodas}
+                aoLimpar={() => setMarcadas(new Set())}
+                aoDarCiencia={darCienciaNasMarcadas}
+              />
+            )}
             <div
-              className={`hidden gap-x-3 border-b border-[var(--c-borda)] bg-[var(--c-superficie-2)] px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-[var(--c-texto-3)] lg:grid ${COLUNAS}`}
+              className={`hidden gap-x-3 border-b border-[var(--c-borda)] bg-[var(--c-superficie-2)] py-2 pr-4 text-[10px] font-bold uppercase tracking-wider text-[var(--c-texto-3)] lg:grid ${
+                marcando ? 'pl-11' : 'pl-4'
+              } ${COLUNAS}`}
             >
               <span>Tipo</span>
               <span>{mostrarLoja ? 'Loja · maquininha' : 'Maquininha'}</span>
@@ -809,6 +955,8 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
                       setEscolhida(d.id);
                       setFolhaAberta(true);
                     }}
+                    marcada={marcadas.has(d.id)}
+                    aoMarcar={marcando ? () => marcar(d.id) : undefined}
                   />
                 ))}
               </ul>
@@ -823,14 +971,14 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
                 {apagaveis.length > 0 && (
                   <span
                     className="flex items-center gap-2"
-                    title="Apaga as corrigidas, canceladas e de par confirmado que estão na lista, com o filtro de agora. As fechadas à mão ficam: apagadas, voltariam a abrir."
+                    title="Apaga as corrigidas, canceladas e de par confirmado que estão na lista, com o filtro de agora. As com ciência ficam: apagadas, voltariam a abrir."
                   >
                     <BotaoApagar
                       rotulo={`Apagar ${apagaveis.length === 1 ? 'a 1' : `as ${apagaveis.length}`} da lista`}
                       aoApagar={apagarDaLista}
                     />
                     {apagaveis.length < visiveis.length && (
-                      <span className="hidden sm:inline">à mão ficam ({visiveis.length - apagaveis.length})</span>
+                      <span className="hidden sm:inline">com ciência ficam ({visiveis.length - apagaveis.length})</span>
                     )}
                   </span>
                 )}

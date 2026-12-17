@@ -13,13 +13,11 @@ import {
   contarPorTipo,
   maquininhasDaLista,
   resumoDaDivergencia,
-  motivoServe,
   nomesDoTexto,
   ordemDaDivergencia,
   paraDivergencia,
   registroDaParcela,
   vendasDasParcelas,
-  MOTIVO_MINIMO,
   NOME_DO_TIPO,
   O_QUE_FAZER,
   TIPOS_DE_DIVERGENCIA,
@@ -202,15 +200,16 @@ describe('o que a loja lê', () => {
     expect(Object.keys(conta)).toEqual(TIPOS_DE_DIVERGENCIA);
   });
 
-  test('como fechou: corrigida, à mão com o motivo, par confirmado', () => {
+  test('como fechou: corrigida, a ciência (com ou sem observação), par confirmado', () => {
     const em = '2026-12-12T17:30:00Z';
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'corrigida', fechadaPorNome: null, justificativa: null })).toBe('Corrigida em 12/12/2026, 14:30');
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'cancelada', fechadaPorNome: null, justificativa: null })).toBe(
       'A maquininha cancelou a venda · fechou em 12/12/2026, 14:30'
     );
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'a_mao', fechadaPorNome: 'Ana Teste', justificativa: 'Estorno' })).toBe(
-      'Fechada à mão por Ana Teste em 12/12/2026, 14:30: Estorno'
+      'Ciente: Ana Teste em 12/12/2026, 14:30 · Estorno'
     );
+    expect(comoFechou({ fechadaEm: em, fechadaComo: 'a_mao', fechadaPorNome: 'Ana Teste', justificativa: null })).toBe('Ciente: Ana Teste em 12/12/2026, 14:30');
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'par_confirmado', fechadaPorNome: 'Ana Teste', justificativa: null })).toBe(
       'Par confirmado por Ana Teste em 12/12/2026, 14:30'
     );
@@ -263,7 +262,7 @@ describe('a ordem com os números (Elias, 17/12/2026)', () => {
     );
     expect(ordem('parcelas_diferentes', {}, {})).toBe('Troque 6 parcelas por 8 no lançamento 111111.');
     expect(ordem('valor_diferente', { valor_bruto: 50 }, { valor_parcela: 66.67 })).toBe(
-      'Troque R$\u00a066,67 por R$\u00a050,00 na parcela 5/6 no lançamento 111111 — ou feche explicando, se o erro é do extrato.'
+      'Troque R$\u00a066,67 por R$\u00a050,00 na parcela 5/6 no lançamento 111111 — ou dê ciência, se o erro é do extrato.'
     );
     expect(ordem('maquininha_trocada', {}, { forma_pagamento: 'CIELO VISA CREDITO' })).toBe(
       'Troque a forma de pagamento CIELO VISA CREDITO por uma da PagSeguro 1 no lançamento 111111.'
@@ -314,10 +313,25 @@ describe('a tela e o banco dizem o mesmo (cartoes-cruzamento.sql)', () => {
     }
   });
 
-  test('o motivo mínimo para fechar à mão é o mesmo', () => {
-    const doBanco = /length\(btrim\(coalesce\(p_justificativa, ''\)\)\) < (\d+)/.exec(sql)?.[1];
-    expect(Number(doBanco)).toBe(MOTIVO_MINIMO);
-    expect(motivoServe('a'.repeat(MOTIVO_MINIMO))).toBe(true);
-    expect(motivoServe(`  ${'a'.repeat(MOTIVO_MINIMO - 1)}   `)).toBe(false);
+});
+
+describe('a ciência na tela (Elias, 17/12/2026)', () => {
+  const tela = () => require('fs').readFileSync(require('path').join(import.meta.dir, '../componentes/TelaDivergenciasCartoes.tsx'), 'utf8') as string;
+
+  test('"Ciente" fecha sem exigir texto: o botão não depende da observação', () => {
+    const fonte = tela();
+    expect(fonte).toContain('onClick={() => fazer(() => aoFechar(observacao))}');
+    expect(fonte).not.toMatch(/disabled=\{[^}]*observacao/);
+    expect(fonte).not.toContain('motivoServe');
+  });
+
+  test('a seleção só existe nas abertas, e o lote vai só com as marcadas da lista à vista', () => {
+    const fonte = tela();
+    expect(fonte).toContain("const marcando = situacao === 'abertas';");
+    expect(fonte).toContain('aoMarcar={marcando ? () => marcar(d.id) : undefined}');
+    expect(fonte).toContain('const marcadasNaLista = marcando ? visiveis.filter((d) => marcadas.has(d.id)) : [];');
+    expect(fonte).toContain('servico.darCiencia(ids, observacao)');
+    // Trocou o filtro, a seleção recomeça: não se fecha o que saiu da vista
+    expect(fonte).toMatch(/setMarcadas\(new Set\(\)\);\n {2}\}, \[situacao, acao, tipo, loja, maquininha, busca\]\);/);
   });
 });

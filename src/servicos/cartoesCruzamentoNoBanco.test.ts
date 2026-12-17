@@ -335,9 +335,46 @@ describe('fechar', () => {
     await expect(como('fin', () => consulta(`select public.cartoes_confirmar_par(${d.id}, '1-10051')`))).rejects.toThrow(/não é um dos candidatos/);
   });
 
-  test('à mão, só com o motivo — e o cruzamento seguinte não reabre', async () => {
+  test('a ciência fecha sem motivo (Elias, 17/12/2026); a observação, se vier, fica', async () => {
+    // Uma divergência inventada, aberta, para não mexer nas do cruzamento
+    const [{ id }] = await consulta<{ id: number }>(
+      `insert into public.cartoes_divergencias (loja, tipo, chave) values ('Pirassununga', 'so_rsys', 'ciencia:sem-motivo') returning id`
+    );
+    await como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${id}, null)`));
+    expect(await consulta(`select fechada_como, fechada_por, justificativa from public.cartoes_divergencias where id = ${id}`)).toEqual([
+      { fechada_como: 'a_mao', fechada_por: 'fin', justificativa: null },
+    ]);
+    // Já fechada: avisa, e não fecha de novo
+    await expect(como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${id}, '  ')`))).rejects.toThrow(/já fechada/);
+    await consulta(`delete from public.cartoes_divergencias where chave like 'ciencia:%'`);
+  });
+
+  test('ciência em lote: só as abertas das lojas que a pessoa confere, e diz quantas', async () => {
+    const ids = await consulta<{ id: number; chave: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, fechada_em, fechada_como) values
+        ('Pirassununga', 'so_rsys', 'ciencia:a', null, null),
+        ('Pirassununga', 'so_extrato', 'ciencia:b', null, null),
+        ('Pirassununga', 'so_rsys', 'ciencia:ja-fechada', now(), 'corrigida'),
+        ('Palmeiras', 'so_rsys', 'ciencia:palmeiras', null, null)
+      returning id, chave`);
+    const lista = `array[${ids.map((x) => x.id).join(',')}]::bigint[]`;
+    // Quem confere só Palmeiras: só a de Palmeiras
+    expect(await como('pal', () => consulta<{ n: number }>(`select public.cartoes_dar_ciencia(${lista}) as n`))).toEqual([{ n: 1 }]);
+    // Quem confere todas: as duas abertas de Pirassununga; a já fechada não muda
+    expect(await como('fin', () => consulta<{ n: number }>(`select public.cartoes_dar_ciencia(${lista}, ' Taxa da maquininha ') as n`))).toEqual([{ n: 2 }]);
+    expect(await consulta(`select chave, fechada_como, fechada_por, justificativa from public.cartoes_divergencias where chave like 'ciencia:%' order by chave`)).toEqual([
+      { chave: 'ciencia:a', fechada_como: 'a_mao', fechada_por: 'fin', justificativa: 'Taxa da maquininha' },
+      { chave: 'ciencia:b', fechada_como: 'a_mao', fechada_por: 'fin', justificativa: 'Taxa da maquininha' },
+      { chave: 'ciencia:ja-fechada', fechada_como: 'corrigida', fechada_por: null, justificativa: null },
+      { chave: 'ciencia:palmeiras', fechada_como: 'a_mao', fechada_por: 'pal', justificativa: null },
+    ]);
+    // Quem não confere nada não fecha nada
+    expect(await como('ger', () => consulta<{ n: number }>(`select public.cartoes_dar_ciencia(${lista}) as n`))).toEqual([{ n: 0 }]);
+    await consulta(`delete from public.cartoes_divergencias where chave like 'ciencia:%'`);
+  });
+
+  test('à mão, com observação — e o cruzamento seguinte não reabre', async () => {
     const [d] = await divergencias(`tipo = 'so_extrato'`);
-    await expect(como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, '  ')`))).rejects.toThrow(/motivo/);
     await como('fin', () => consulta(`select public.cartoes_fechar_divergencia(${d.id}, 'Estorno do extrato, venda cancelada')`));
     await consulta(`select public.cartoes_cruzar('Pirassununga')`);
     expect((await resumo()).some((r) => r.startsWith('so_extrato'))).toBe(false);
@@ -900,6 +937,13 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
   const apagar = trecho(lerSql('cartoes-cruzamento.sql'), 'cartoes_apagar_fechadas');
   expect(apagar.length).toBeGreaterThan(300);
   expect(trecho(lerSql('cartoes-apagar-fechadas.sql'), 'cartoes_apagar_fechadas')).toBe(apagar);
+  // A ciência: a origem e o delta que a criou
+  for (const nome of ['cartoes_dar_ciencia', 'cartoes_fechar_divergencia']) {
+    const daOrigem = trecho(lerSql('cartoes-cruzamento.sql'), nome);
+    expect(daOrigem.length).toBeGreaterThan(200);
+    expect([nome, trecho(lerSql('cartoes-ciencia.sql'), nome)]).toEqual([nome, daOrigem]);
+  }
+  expect(trecho(lerSql('cartoes-cruzamento.sql'), 'cartoes_fechar_divergencia')).not.toContain('Escreva o motivo');
   // Rodar um delta já rodado de novo não pode voltar a regra velha
   for (const f of [
     'cartoes-avisos-so-na-divergencia.sql',
