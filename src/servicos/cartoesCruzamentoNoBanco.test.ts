@@ -784,6 +784,58 @@ describe('a autorização digitada errada no RSYS (Elias, 17/12/2026)', () => {
   });
 });
 
+describe('Pirassununga são duas empresas (Elias, 17/12/2026)', () => {
+  /* Empresa 1 e empresa 7, CNPJs diferentes, numa loja do CONECTA. As duas
+     lançaram o PagSeguro como "PAGBANK"; cada uma tem a sua conta. */
+  const maquininhas = () =>
+    consulta<{ nome: string; empresa: number | null; no_rsys: string[] }>(
+      `select nome, empresa, no_rsys from public.cartoes_maquininhas where loja = 'Pirassununga' and nome like 'PagSeguro%' order by nome`
+    );
+  const salvar = (nome: string, extrato: string, rsys: string[], empresa: number | null, id: string | null = null) =>
+    como('fin', () =>
+      consulta(`select public.cartoes_salvar_maquininha(${id ?? 'null'}, 'Pirassununga', '${nome}', array['${extrato}'],
+                  array[${rsys.map((n) => `'${n}'`)}]::text[], ${empresa ?? 'null'})`)
+    );
+
+  test('o delta dá a empresa 1 à PagSeguro 793499785 e cadastra a 793499823 da empresa 7; rodar de novo não muda', async () => {
+    await banco.db.exec(lerSql('cartoes-empresa-da-maquininha.sql'));
+    await banco.db.exec(lerSql('cartoes-empresa-da-maquininha.sql'));
+    expect(await maquininhas()).toEqual([
+      { nome: 'PagSeguro 793499785', empresa: 1, no_rsys: ['793499785 PAG B PAVA', 'PAGBANK'] },
+      { nome: 'PagSeguro 793499823', empresa: 7, no_rsys: ['793499823 PAG B RT', 'PAGBANK'] },
+    ]);
+  });
+
+  test('o mesmo nome do RSYS em duas maquininhas só quando cada uma tem a sua empresa', async () => {
+    const [m] = await consulta<{ id: string }>(`select id::text from public.cartoes_maquininhas where nome = 'PagSeguro 793499823'`);
+    const rsys = ['793499823 PAG B RT', 'PAGBANK'];
+    const ext = 'PAGSEGURO 793499823';
+    await expect(salvar('PagSeguro 793499823', ext, rsys, 1, m.id)).rejects.toThrow(/PagSeguro 793499785/);
+    await expect(salvar('PagSeguro 793499823', ext, rsys, null, m.id)).rejects.toThrow(/PagSeguro 793499785/);
+    await expect(salvar('Outra da loja 7', 'OUTRA 7', ['PAGBANK'], 7)).rejects.toThrow(/PagSeguro 793499823/);
+    await expect(salvar('PagSeguro 793499823', ext, rsys, 0, m.id)).rejects.toThrow(/Empresa inválida/);
+    await salvar('PagSeguro 793499823', ext, rsys, 7, m.id);
+    expect((await maquininhas()).map((x) => x.empresa)).toEqual([1, 7]);
+  });
+
+  test('"PAGBANK" da empresa 7 vai para a PagSeguro da loja 7; o da empresa 1 segue na da loja 1', async () => {
+    await receber([
+      // empresa 1: casa com o extrato da 793499785
+      ...venda(5001, { valor: 51.13, vencimento: '2027-02-10', autorizacao: 'AB5001', maquininha_rsys: 'PAGBANK' }),
+      // empresa 7: é da 793499823, que não tem extrato — não é procurada no da loja 1
+      ...venda(5002, { valor: 52.13, vencimento: '2027-02-12', autorizacao: 'AB5002', maquininha_rsys: 'PAGBANK', empresa: 7, departamento: '04' }),
+      // empresa 1, fora do extrato: "só no RSYS" (o controle)
+      ...venda(5003, { valor: 53.13, vencimento: '2027-02-14', autorizacao: 'AB5003', maquininha_rsys: 'PAGBANK' }),
+      // empresa 7 com o nome que só a 793499785 tem: o RSYS disse que foi nela
+      ...venda(5004, { valor: 54.13, vencimento: '2027-02-16', autorizacao: 'AB5004', maquininha_rsys: '793499785 PAG B PAVA', empresa: 7, departamento: '04' }),
+    ]);
+    await gravar('fin', 'Pirassununga', extrato([linha({ autorizacao: 'AB5001', valorBruto: 51.13, dataPagamento: '2027-02-10' })], { inicio: '2027-02-01', fim: '2027-02-28' }));
+    const minhas = (await divergencias()).filter((d) => d.rsys.some((p) => Number(p.lancamento_caixa) >= 5001 && Number(p.lancamento_caixa) <= 5004));
+    expect(minhas.map((d) => `${d.tipo} · ${d.rsys.map((p) => p.lancamento_caixa).join('+')}`).sort()).toEqual(['so_rsys · 5003', 'so_rsys · 5004']);
+    expect((await pares()).filter((p) => p.parcela_id === '1-50011')).toHaveLength(1);
+  });
+});
+
 test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os já rodados não trazem cruzamento nenhum', () => {
   /* A função mora nos dois arquivos: o delta é o que se roda, a origem é a
      que monta o banco do zero. Texto diferente e vence o último rodado. */
@@ -798,8 +850,9 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
   expect(origem).toContain("then 'cancelada' else 'corrigida'");
   expect(origem).toContain("'autorizacao_divergente'");
   expect(origem).toContain("'mesma_venda'");
-  const delta = lerSql('cartoes-mesma-venda.sql');
-  for (const nome of ['cartoes_cruzar', 'cartoes_distancia', 'cartoes_confirmar_par', 'cartoes_recusar_par']) {
+  expect(origem).toContain('k.empresa is not distinct from x.empresa');
+  const delta = lerSql('cartoes-empresa-da-maquininha.sql');
+  for (const nome of ['cartoes_cruzar', 'cartoes_distancia', 'cartoes_confirmar_par', 'cartoes_recusar_par', 'cartoes_salvar_maquininha']) {
     const daOrigem = trecho(lerSql('cartoes-cruzamento.sql'), nome);
     expect(daOrigem.length).toBeGreaterThan(300);
     expect([nome, trecho(delta, nome)]).toEqual([nome, daOrigem]);
@@ -811,6 +864,7 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
     'cartoes-cancelamentos-pronto-sipag.sql',
     'cartoes-fechada-cancelada.sql',
     'cartoes-autorizacao-divergente.sql',
+    'cartoes-mesma-venda.sql',
   ]) {
     expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
   }

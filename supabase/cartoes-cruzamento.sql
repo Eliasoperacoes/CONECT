@@ -124,6 +124,10 @@ create table if not exists public.cartoes_maquininhas (
   nome                text not null check (btrim(nome) <> ''),
   no_extrato          text[] not null default '{}',  -- como aparece no extrato
   no_rsys             text[] not null default '{}',  -- `maquininha_rsys` das parcelas
+  -- A empresa do RSYS, só onde a loja tem mais de uma (Pirassununga: 1 e 7,
+  -- CNPJs diferentes, e as duas usaram "PAGBANK"). Desempata o nome do RSYS
+  -- que é de duas maquininhas; vazia, vale para qualquer empresa.
+  empresa             integer check (empresa > 0),
   atualizado_por      text references public.colaboradores(id) on delete set null,
   atualizado_por_nome text,
   atualizado_em       timestamptz not null default now(),
@@ -295,16 +299,17 @@ begin
   delete from public.cartoes_pares where loja = p_loja;
   drop table if exists cz_nomes, cz_linhas, cz_cobertura, cz_parcelas, cz_cand, cz_achados, cz_confirmar, cz_conf, cz_cand4, cz_div;
 
-  -- Os apelidos da loja, já no formato de comparar
+  -- Os apelidos da loja, já no formato de comparar. No RSYS, o mesmo nome
+  -- pode ser de duas maquininhas, cada uma de uma empresa: uma linha por empresa
   create temp table cz_nomes on commit drop as
-  select distinct on (lado, nome_norm) maquininha, nome, lado, nome_norm
-    from (select m.id as maquininha, m.nome, 'extrato'::text as lado, public.cartoes_nome(n) as nome_norm
+  select distinct on (lado, nome_norm, empresa) maquininha, nome, lado, nome_norm, empresa
+    from (select m.id as maquininha, m.nome, 'extrato'::text as lado, public.cartoes_nome(n) as nome_norm, null::integer as empresa
             from public.cartoes_maquininhas m, unnest(m.no_extrato) n where m.loja = p_loja
           union all
-          select m.id, m.nome, 'rsys', public.cartoes_nome(n)
+          select m.id, m.nome, 'rsys', public.cartoes_nome(n), m.empresa
             from public.cartoes_maquininhas m, unnest(m.no_rsys) n where m.loja = p_loja) x
    where nome_norm is not null
-   order by lado, nome_norm, maquininha;
+   order by lado, nome_norm, empresa, maquininha;
 
   -- As linhas dos extratos da loja
   create temp table cz_linhas on commit drop as
@@ -345,10 +350,15 @@ begin
   -- As parcelas da loja. Vencimento absurdo (ano 5202) não entra (seção 3.3).
   -- (o nome do RSYS é comparado uma vez por nome, e não uma vez por parcela)
   create temp table cz_parcelas on commit drop as
+  -- O nome que é de duas maquininhas: vence a da empresa da parcela, depois
+  -- a sem empresa, depois a cadastrada antes
   with nomes_rsys as (
-    select x.maquininha_rsys, n.maquininha, n.nome
-      from (select distinct q.maquininha_rsys from public.cartoes_parcelas q where q.loja = p_loja) x
-      left join cz_nomes n on n.lado = 'rsys' and n.nome_norm = public.cartoes_nome(x.maquininha_rsys)
+    select x.maquininha_rsys, x.empresa, n.maquininha, n.nome
+      from (select distinct q.maquininha_rsys, q.empresa from public.cartoes_parcelas q where q.loja = p_loja) x
+      left join lateral (select k.maquininha, k.nome from cz_nomes k
+                          where k.lado = 'rsys' and k.nome_norm = public.cartoes_nome(x.maquininha_rsys)
+                          order by k.empresa is not distinct from x.empresa desc, k.empresa is null desc, k.maquininha
+                          limit 1) n on true
   )
   select p.id, p.empresa::text || '-' || coalesce(p.lancamento_caixa::text, p.id) as venda,
          a.aut, right(a.aut, 6) as aut6,
@@ -357,7 +367,7 @@ begin
          false as usada
     from public.cartoes_parcelas p
     cross join lateral (select public.cartoes_autorizacao(p.autorizacao) as aut) a
-    left join nomes_rsys n on n.maquininha_rsys = p.maquininha_rsys
+    left join nomes_rsys n on n.maquininha_rsys = p.maquininha_rsys and n.empresa = p.empresa
    where p.loja = p_loja
      and coalesce(p.aviso_rsys, '') <> 'Vencimento inválido' and p.vencimento < date '2100-01-01';
   create index on cz_parcelas (venda);
@@ -935,8 +945,9 @@ end;
 $$;
 
 -- Incluir ou mudar uma maquininha — só quem confere "Todas as lojas"
+drop function if exists public.cartoes_salvar_maquininha(bigint, text, text, text[], text[]);
 create or replace function public.cartoes_salvar_maquininha(
-  p_id bigint, p_loja text, p_nome text, p_no_extrato text[], p_no_rsys text[]
+  p_id bigint, p_loja text, p_nome text, p_no_extrato text[], p_no_rsys text[], p_empresa integer default null
 ) returns bigint language plpgsql security definer set search_path = public as $$
 declare
   v_extrato text[] := array(select distinct public.cartoes_nome(x) from unnest(coalesce(p_no_extrato, '{}')) x
@@ -958,26 +969,31 @@ begin
   if cardinality(v_extrato) = 0 or cardinality(v_rsys) = 0 then
     raise exception 'Informe ao menos um nome no extrato e um no RSYS';
   end if;
+  if p_empresa is not null and p_empresa < 1 then
+    raise exception 'Empresa inválida: %', p_empresa;
+  end if;
 
-  -- O mesmo nome em duas maquininhas da loja: o cruzamento não saberia qual
+  -- O mesmo nome em duas maquininhas da loja: o cruzamento não saberia qual.
+  -- No RSYS pode, se as duas têm empresa e ela é outra (Pirassununga)
   select m.nome into v_outra
     from public.cartoes_maquininhas m
    where m.loja = p_loja and m.id is distinct from p_id
      and (exists (select 1 from unnest(m.no_extrato) n where public.cartoes_nome(n) = any (v_extrato))
-          or exists (select 1 from unnest(m.no_rsys) n where public.cartoes_nome(n) = any (v_rsys)))
+          or (exists (select 1 from unnest(m.no_rsys) n where public.cartoes_nome(n) = any (v_rsys))
+              and (m.empresa is null or p_empresa is null or m.empresa = p_empresa)))
    limit 1;
   if v_outra is not null then
     raise exception 'Um desses nomes já é da maquininha "%" nesta loja', v_outra;
   end if;
 
   if p_id is null then
-    insert into public.cartoes_maquininhas (loja, nome, no_extrato, no_rsys, atualizado_por, atualizado_por_nome)
-    values (p_loja, btrim(p_nome), v_extrato, v_rsys, public.meu_colaborador_id(),
+    insert into public.cartoes_maquininhas (loja, nome, no_extrato, no_rsys, empresa, atualizado_por, atualizado_por_nome)
+    values (p_loja, btrim(p_nome), v_extrato, v_rsys, p_empresa, public.meu_colaborador_id(),
             (select c.nome from public.colaboradores c where c.id = public.meu_colaborador_id()))
     returning id into v_id;
   else
     update public.cartoes_maquininhas
-       set loja = p_loja, nome = btrim(p_nome), no_extrato = v_extrato, no_rsys = v_rsys,
+       set loja = p_loja, nome = btrim(p_nome), no_extrato = v_extrato, no_rsys = v_rsys, empresa = p_empresa,
            atualizado_por = public.meu_colaborador_id(),
            atualizado_por_nome = (select c.nome from public.colaboradores c where c.id = public.meu_colaborador_id()),
            atualizado_em = now()
@@ -1050,14 +1066,14 @@ revoke all on function public.cartoes_confiro_todas() from public, anon;
 revoke all on function public.cartoes_fechar_divergencia(bigint, text) from public, anon;
 revoke all on function public.cartoes_confirmar_par(bigint, text) from public, anon;
 revoke all on function public.cartoes_recusar_par(bigint, text) from public, anon;
-revoke all on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[]) from public, anon;
+revoke all on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[], integer) from public, anon;
 revoke all on function public.cartoes_apagar_maquininha(bigint) from public, anon;
 revoke all on function public.cartoes_nomes_sem_maquininha() from public, anon;
 grant execute on function public.cartoes_confiro_todas() to authenticated;
 grant execute on function public.cartoes_fechar_divergencia(bigint, text) to authenticated;
 grant execute on function public.cartoes_confirmar_par(bigint, text) to authenticated;
 grant execute on function public.cartoes_recusar_par(bigint, text) to authenticated;
-grant execute on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[]) to authenticated;
+grant execute on function public.cartoes_salvar_maquininha(bigint, text, text, text[], text[], integer) to authenticated;
 grant execute on function public.cartoes_apagar_maquininha(bigint) to authenticated;
 grant execute on function public.cartoes_nomes_sem_maquininha() to authenticated;
 

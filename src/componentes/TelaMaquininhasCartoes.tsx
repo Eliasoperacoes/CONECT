@@ -25,6 +25,8 @@ interface Rascunho {
   nome: string;
   noExtrato: string;
   noRsys: string;
+  /** A empresa do RSYS, em texto; vazio = qualquer */
+  empresa: string;
 }
 
 const campo =
@@ -38,10 +40,11 @@ const Formulario: React.FC<{
 }> = ({ rascunho: r, aoMudar, aoSalvar, aoCancelar }) => {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const pronto = r.loja && r.nome.trim() && nomesDoTexto(r.noExtrato).length > 0 && nomesDoTexto(r.noRsys).length > 0;
+  const empresaValida = r.empresa.trim() === '' || /^[1-9]\d*$/.test(r.empresa.trim());
+  const pronto = r.loja && r.nome.trim() && nomesDoTexto(r.noExtrato).length > 0 && nomesDoTexto(r.noRsys).length > 0 && empresaValida;
   return (
     <div className="flex flex-col gap-3 p-4">
-      <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+      <div className="grid gap-3 sm:grid-cols-[12rem_1fr_10rem]">
         <label className="text-[11px] font-bold text-[var(--c-texto-2)]">
           Loja
           <select value={r.loja} onChange={(e) => aoMudar({ ...r, loja: e.target.value })} className={`${campo} mt-1 h-10`}>
@@ -60,7 +63,21 @@ const Formulario: React.FC<{
             className={`${campo} mt-1 h-10`}
           />
         </label>
+        <label className="text-[11px] font-bold text-[var(--c-texto-2)]">
+          Empresa no RSYS
+          <input
+            value={r.empresa}
+            onChange={(e) => aoMudar({ ...r, empresa: e.target.value })}
+            inputMode="numeric"
+            placeholder="Qualquer"
+            className={`${campo} mt-1 h-10 ${empresaValida ? '' : 'border-[var(--c-erro)]'}`}
+          />
+        </label>
       </div>
+      <p className="-mt-1 text-[11px] text-[var(--c-texto-3)]">
+        Empresa: só onde a loja tem mais de um CNPJ (Pirassununga: 1 e 7). Com ela, o mesmo nome do RSYS pode ser de duas
+        maquininhas — cada venda vai para a da empresa dela.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-[11px] font-bold text-[var(--c-texto-2)]">
           Como aparece no extrato <span className="font-normal text-[var(--c-texto-3)]">(um por linha)</span>
@@ -147,6 +164,7 @@ export const TelaMaquininhasCartoes: React.FC = () => {
       nome: rascunho.nome,
       noExtrato: nomesDoTexto(rascunho.noExtrato),
       noRsys: nomesDoTexto(rascunho.noRsys),
+      empresa: rascunho.empresa.trim() === '' ? null : Number(rascunho.empresa.trim()),
     });
     setRascunho(null);
     await carregar();
@@ -158,7 +176,7 @@ export const TelaMaquininhasCartoes: React.FC = () => {
     setRascunho((r) =>
       r && r.loja === f.loja
         ? { ...r, [lado]: nomesDoTexto(`${r[lado]}\n${f.nome}`).join('\n') }
-        : { id: null, loja: f.loja, nome: '', noExtrato: '', noRsys: '', [lado]: f.nome }
+        : { id: null, loja: f.loja, nome: '', noExtrato: '', noRsys: '', empresa: '', [lado]: f.nome }
     );
   };
 
@@ -182,7 +200,7 @@ export const TelaMaquininhasCartoes: React.FC = () => {
             {!rascunho && (
               <button
                 type="button"
-                onClick={() => setRascunho({ id: null, loja: '', nome: '', noExtrato: '', noRsys: '' })}
+                onClick={() => setRascunho({ id: null, loja: '', nome: '', noExtrato: '', noRsys: '', empresa: '' })}
                 className={classeDoBotao.principal}
               >
                 <Plus className="h-3.5 w-3.5" /> Nova
@@ -207,7 +225,11 @@ export const TelaMaquininhasCartoes: React.FC = () => {
                 <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--c-acento)]" />
                 <span className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="text-xs font-bold text-[var(--c-texto)]">
-                    {m.nome} <span className="font-normal text-[var(--c-texto-3)]">· {m.loja}</span>
+                    {m.nome}{' '}
+                    <span className="font-normal text-[var(--c-texto-3)]">
+                      · {m.loja}
+                      {m.empresa != null && ` · empresa ${m.empresa}`}
+                    </span>
                   </span>
                   <Nomes rotulo="Extrato" nomes={m.noExtrato} />
                   <Nomes rotulo="RSYS" nomes={m.noRsys} />
@@ -216,7 +238,14 @@ export const TelaMaquininhasCartoes: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      setRascunho({ id: m.id, loja: m.loja, nome: m.nome, noExtrato: m.noExtrato.join('\n'), noRsys: m.noRsys.join('\n') })
+                      setRascunho({
+                        id: m.id,
+                        loja: m.loja,
+                        nome: m.nome,
+                        noExtrato: m.noExtrato.join('\n'),
+                        noRsys: m.noRsys.join('\n'),
+                        empresa: m.empresa == null ? '' : String(m.empresa),
+                      })
                     }
                     className="rounded-lg border border-[var(--c-borda)] px-3 py-1.5 text-[10px] font-bold text-[var(--c-texto-2)] hover:text-[var(--c-texto)]"
                   >

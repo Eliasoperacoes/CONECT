@@ -388,6 +388,11 @@ export interface Maquininha {
   nome: string;
   noExtrato: string[];
   noRsys: string[];
+  /**
+   * A empresa do RSYS, só na loja que tem mais de uma (Pirassununga: 1 e 7).
+   * Desempata o nome do RSYS que é de duas maquininhas; vazia, vale para todas.
+   */
+  empresa: number | null;
   atualizadoPorNome: string | null;
   atualizadoEm: string;
 }
@@ -450,7 +455,7 @@ export const maquininhasPeloSupabase = (supabase: SupabaseClient) => ({
   async listar(): Promise<Maquininha[]> {
     const { data, error } = await supabase
       .from('cartoes_maquininhas')
-      .select('id, loja, nome, no_extrato, no_rsys, atualizado_por_nome, atualizado_em')
+      .select('id, loja, nome, no_extrato, no_rsys, empresa, atualizado_por_nome, atualizado_em')
       .order('loja')
       .order('nome');
     if (error) throw error;
@@ -460,17 +465,26 @@ export const maquininhasPeloSupabase = (supabase: SupabaseClient) => ({
       nome: String(r.nome),
       noExtrato: lista<string>(r.no_extrato),
       noRsys: lista<string>(r.no_rsys),
+      empresa: r.empresa == null ? null : Number(r.empresa),
       atualizadoPorNome: (r.atualizado_por_nome as string | null) ?? null,
       atualizadoEm: String(r.atualizado_em),
     }));
   },
-  async salvar(m: { id: number | null; loja: string; nome: string; noExtrato: string[]; noRsys: string[] }): Promise<number> {
+  async salvar(m: {
+    id: number | null;
+    loja: string;
+    nome: string;
+    noExtrato: string[];
+    noRsys: string[];
+    empresa: number | null;
+  }): Promise<number> {
     const { data, error } = await supabase.rpc('cartoes_salvar_maquininha', {
       p_id: m.id,
       p_loja: m.loja,
       p_nome: m.nome.trim(),
       p_no_extrato: m.noExtrato,
       p_no_rsys: m.noRsys,
+      p_empresa: m.empresa,
     });
     if (error) throw error;
     return Number(data);

@@ -66,6 +66,9 @@ test('TODA FUNÇÃO É CRIADA ANTES DE SER USADA, no mesmo arquivo', async () =>
         // A ocorrência dentro do `create function` dela mesma não conta
         if (Math.abs(onde - ondeFoiCriada) < nome.length + 40) continue;
 
+        // Nem o `drop function` da assinatura velha: apagar não é chamar
+        if (/drop\s+function\s+(?:if\s+exists\s+)?$/i.test(sql.slice(Math.max(0, onde - 40), onde))) continue;
+
         if (onde < ondeFoiCriada) {
           problemas.push(
             `${caminho}: public.${nome}() é usada antes de ser criada`
