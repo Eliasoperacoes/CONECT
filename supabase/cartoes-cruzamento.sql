@@ -160,7 +160,7 @@ create table if not exists public.cartoes_divergencias (
   aberta_em        timestamptz not null default now(),
   atualizada_em    timestamptz not null default now(),
   fechada_em       timestamptz,
-  fechada_como     text check (fechada_como in ('corrigida', 'a_mao', 'par_confirmado')),
+  fechada_como     text check (fechada_como in ('corrigida', 'a_mao', 'par_confirmado', 'cancelada')),
   fechada_por      text references public.colaboradores(id) on delete set null,
   fechada_por_nome text,
   justificativa    text,
@@ -630,9 +630,19 @@ begin
                       where d.loja = p_loja and d.chave = c.chave
                         and (d.fechada_em is null or d.fechada_como = 'a_mao'));
 
-  -- A aberta que sumiu: a causa foi corrigida
+  -- A aberta que sumiu: a causa foi corrigida — ou a maquininha cancelou a
+  -- venda. "Corrigida" diria que alguém corrigiu o RSYS (Elias, 17/12/2026):
+  -- é "cancelada" quando a linha dela foi anulada por um cancelamento, ou
+  -- quando a parcela dela virou "Cancelada na maquininha".
   update public.cartoes_divergencias d
-     set fechada_em = now(), fechada_como = 'corrigida'
+     set fechada_em = now(),
+         fechada_como = case when exists (select 1 from cz_linhas l
+                                           where l.situacao = 'cancelada'
+                                             and d.chave in ('so_extrato:' || l.chave, 'confirmar_par:' || l.chave))
+                               or exists (select 1 from cz_achados x
+                                           where x.tipo = 'cancelada_na_maquininha'
+                                             and d.chave in ('so_rsys:' || x.parcela_id, 'so_rsys:venda:' || x.venda))
+                             then 'cancelada' else 'corrigida' end
    where d.loja = p_loja and d.fechada_em is null
      and not exists (select 1 from cz_div c where c.chave = d.chave);
 

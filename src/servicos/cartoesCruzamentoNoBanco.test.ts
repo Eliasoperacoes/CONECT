@@ -514,13 +514,14 @@ describe('a venda cancelada na maquininha (Elias, 16/12/2026)', () => {
       ['cancelada_na_maquininha', 2, '1/2=216 2/2=216'],
     ]);
     // O "só no RSYS" que abriu quando as parcelas chegaram fechou sozinho
-    expect((await daVenda(3101, 'fechada_em is not null')).map((d) => [d.tipo, d.fechada_como])).toEqual([['so_rsys', 'corrigida']]);
+    // — como "cancelada": ninguém corrigiu o RSYS (Elias, 17/12/2026)
+    expect((await daVenda(3101, 'fechada_em is not null')).map((d) => [d.tipo, d.fechada_como])).toEqual([['so_rsys', 'cancelada']]);
   });
 
   test('cancelada também no RSYS: a divergência fecha sozinha', async () => {
     await receber([], ['1-31011', '1-31012']);
     const [d] = await divergencias(`tipo = 'cancelada_na_maquininha'`);
-    expect(d.fechada_como).toBe('corrigida');
+    expect(d.fechada_como).toBe('corrigida'); // aqui sim: o RSYS foi corrigido
   });
 
   test('o RSYS sem a venda: nada — nem "só no extrato"', async () => {
@@ -548,6 +549,30 @@ describe('a venda cancelada na maquininha (Elias, 16/12/2026)', () => {
       cancelamentos([linha({ autorizacao: 'DUP001', valorBruto: 70 }), linha({ autorizacao: 'OUT001', valorBruto: 80 })], '2026-10-01', '2026-10-31')
     );
     expect((await divergencias()).filter((d) => d.tipo === 'cancelada_na_maquininha')).toEqual([]);
+  });
+
+  test('o pagamento sem venda no RSYS ("só no extrato") que o cancelamento anula fecha como "cancelada", não "corrigida" (a 4V5ECU, 17/12/2026)', async () => {
+    const l = { autorizacao: 'CXP003', dataVenda: '2026-12-02', parcela: 1, parcelas: 2, valorBruto: 33.3, dataPagamento: '2026-12-02' };
+    await gravar('fin', 'Pirassununga', extrato([linha(l), linha({ ...l, parcela: 2 })], { inicio: '2026-12-02', fim: '2026-12-02' }));
+    const abertas = await divergencias(`tipo = 'so_extrato' and fechada_em is null and extrato->0->>'autorizacao' = 'CXP003'`);
+    expect(abertas).toHaveLength(2);
+    await gravar('fin', 'Pirassununga', cancelamentos([linha(l), linha({ ...l, parcela: 2 })], '2026-08-01', '2026-08-31'));
+    const fechadas = await divergencias(`id in (${abertas.map((d) => d.id).join(',')})`);
+    expect(fechadas.map((d) => d.fechada_como)).toEqual(['cancelada', 'cancelada']);
+  });
+
+  test('o delta do "cancelada" passa a "cancelada" a "só no extrato" que fechou antes como "corrigida" — e só ela', async () => {
+    const l = { autorizacao: 'CXP003', dataVenda: '2026-12-02', parcela: 1, parcelas: 2, valorBruto: 33.3, dataPagamento: '2026-12-02' };
+    // Como a produção ficou: fechadas como "corrigida" pelo cruzamento de antes
+    await banco.db.exec(`update public.cartoes_divergencias set fechada_como = 'corrigida' where fechada_como = 'cancelada'`);
+    // E uma que fechou corrigida de verdade: o pagamento sem cancelamento nenhum
+    const [outra] = await consulta<{ id: string }>(`
+      insert into public.cartoes_divergencias (loja, tipo, chave, extrato, fechada_em, fechada_como)
+      values ('Pirassununga', 'so_extrato', 'so_extrato:outra', ${json([{ estabelecimento: PAGSEGURO, autorizacao: 'NADA01', data_venda: l.dataVenda, parcela: 1, parcelas: 2, valor_bruto: 33.3 }])}, now(), 'corrigida')
+      returning id::text`);
+    await banco.db.exec(lerSql('cartoes-fechada-cancelada.sql'));
+    expect((await divergencias(`extrato->0->>'autorizacao' = '${l.autorizacao}'`)).map((d) => d.fechada_como)).toEqual(['cancelada', 'cancelada']);
+    expect((await divergencias(`id = ${outra.id}`))[0].fechada_como).toBe('corrigida');
   });
 
   test('o cancelamento num arquivo e o mesmo pagamento em outro, subido depois: não é "a mesma linha em dois extratos"', async () => {
@@ -617,9 +642,10 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j�
   expect(origem.length).toBeGreaterThan(5000);
   expect(origem).not.toContain("'aviso_rsys'");
   expect(origem).toContain("'cancelada_na_maquininha'");
-  expect(trecho(lerSql('cartoes-cancelamentos-pronto-sipag.sql'))).toBe(origem);
+  expect(origem).toContain("then 'cancelada' else 'corrigida'");
+  expect(trecho(lerSql('cartoes-fechada-cancelada.sql'))).toBe(origem);
   // Rodar um delta já rodado de novo não pode voltar a regra velha
-  for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-pagamento-pelo-vencimento.sql']) {
+  for (const f of ['cartoes-avisos-so-na-divergencia.sql', 'cartoes-pagamento-pelo-vencimento.sql', 'cartoes-cancelamentos-pronto-sipag.sql']) {
     expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
   }
 });

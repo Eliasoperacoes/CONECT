@@ -17,7 +17,7 @@
 -- A função do cruzamento sem o aviso ia aqui; saiu em 12/12/2026, depois
 -- de rodado, para que rodar este arquivo de novo não volte a regra velha.
 -- A versão atual está em cartoes-cruzamento.sql e no delta mais novo
--- (cartoes-cancelamentos-pronto-sipag.sql).
+-- (cartoes-fechada-cancelada.sql).
 --
 -- Depende de cartoes-cruzamento.sql. Pode rodar de novo.
 -- ============================================================

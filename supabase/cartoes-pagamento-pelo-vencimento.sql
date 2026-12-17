@@ -25,7 +25,7 @@
 -- 17/12/2026, depois de rodado, para que rodar este arquivo de novo não
 -- tire o cancelamento do cruzamento. A versão atual está em
 -- cartoes-cruzamento.sql e no delta mais novo
--- (cartoes-cancelamentos-pronto-sipag.sql).
+-- (cartoes-fechada-cancelada.sql).
 
 revoke all on function public.cartoes_cruzar(text) from public, anon, authenticated;
 

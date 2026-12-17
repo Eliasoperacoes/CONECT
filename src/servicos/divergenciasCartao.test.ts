@@ -187,6 +187,9 @@ describe('o que a loja lê', () => {
   test('como fechou: corrigida, à mão com o motivo, par confirmado', () => {
     const em = '2026-12-12T17:30:00Z';
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'corrigida', fechadaPorNome: null, justificativa: null })).toBe('Corrigida em 12/12/2026, 14:30');
+    expect(comoFechou({ fechadaEm: em, fechadaComo: 'cancelada', fechadaPorNome: null, justificativa: null })).toBe(
+      'A maquininha cancelou a venda · fechou em 12/12/2026, 14:30'
+    );
     expect(comoFechou({ fechadaEm: em, fechadaComo: 'a_mao', fechadaPorNome: 'Ana Teste', justificativa: 'Estorno' })).toBe(
       'Fechada à mão por Ana Teste em 12/12/2026, 14:30: Estorno'
     );

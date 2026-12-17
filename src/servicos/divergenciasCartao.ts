@@ -86,7 +86,7 @@ export interface LinhaNaDivergencia {
   valor_liquido: number | null;
 }
 
-export type ComoFechou = 'corrigida' | 'a_mao' | 'par_confirmado';
+export type ComoFechou = 'corrigida' | 'a_mao' | 'par_confirmado' | 'cancelada';
 
 export interface Divergencia {
   id: number;
@@ -237,6 +237,7 @@ export const comoFechou = (d: Pick<Divergencia, 'fechadaEm' | 'fechadaComo' | 'f
   if (!d.fechadaEm || !d.fechadaComo) return '';
   const por = d.fechadaPorNome ? ` por ${d.fechadaPorNome}` : '';
   if (d.fechadaComo === 'corrigida') return `Corrigida em ${quando(d.fechadaEm)}`;
+  if (d.fechadaComo === 'cancelada') return `A maquininha cancelou a venda · fechou em ${quando(d.fechadaEm)}`;
   if (d.fechadaComo === 'par_confirmado') return `Par confirmado${por} em ${quando(d.fechadaEm)}`;
   return `Fechada à mão${por} em ${quando(d.fechadaEm)}${d.justificativa ? `: ${d.justificativa}` : ''}`;
 };
