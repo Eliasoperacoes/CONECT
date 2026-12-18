@@ -14,7 +14,9 @@
  * quando entram na fila e quando são decididos (`avisosDePonto.ts`) —, a
  * PUBLICAÇÃO DIRIGIDA, que avisa só quem ela alcança, o DOCUMENTO DO RH
  * (holerite publicado, advertência registrada) e a ENTREGA AGENDADA dos
- * lembretes diários (`lembrar-pendencias`, com o segredo dos agendamentos).
+ * lembretes diários (`lembrar-pendencias`, com o segredo dos agendamentos)
+ * e os RECADOS DE ENCOMENDA que nascem no servidor, quando o sistema das
+ * notas conta que a peça chegou (`receber-situacao-encomendas`, mesmo segredo).
  * O ponto lê o pedido com a sessão de quem chama, então também usa a
  * chave pública (`SUPABASE_ANON_KEY`), que o Supabase já entrega.
  *
@@ -579,6 +581,17 @@ const MAXIMO_DA_PUBLICACAO = 150;
 const MAXIMO_DA_ENTREGA_AGENDADA = 500;
 const TIPOS_DA_ENTREGA_AGENDADA = ['secao', 'publicacao'];
 
+/**
+ * Os recados de um lote do sistema das notas: um por vendedor na chegada,
+ * um por encomenda no problema. Quem chama manda de 100 em 100.
+ */
+const MAXIMO_DE_RECADOS_DO_SERVIDOR = 100;
+/**
+ * O recado é avisado logo depois de nascer. Mais velho que isto, o
+ * segredo não faz tocar de novo um recado antigo.
+ */
+const RECADO_DO_SERVIDOR_VALE_MS = 10 * 60 * 1000;
+
 const MESES = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
@@ -685,6 +698,67 @@ Deno.serve(async (req) => {
       entregues += r.entregues;
     }
     return responder({ pedidos: itens.length, entregues, recusados });
+  }
+
+  // =============================================================
+  // CAMINHO 8 — O RECADO DE ENCOMENDA QUE NASCEU NO SERVIDOR (18/12/2026)
+  //
+  // O sistema das notas conta que a peça chegou (`receber-situacao-
+  // encomendas`), e o banco grava o recado ao vendedor na mesma transação,
+  // assinado por quem fez o pedido. Ninguém está logado para pedir o aviso
+  // pelo CAMINHO 2, então a função do servidor pede aqui, com o segredo
+  // dos agendamentos.
+  //
+  // Estreito de propósito, para o segredo não virar alto-falante: chegam
+  // só IDS. O texto, o remetente e a conversa saem do banco, e só vale
+  // recado de encomenda (`aviso_encomenda`, coluna que só o banco grava)
+  // criado há poucos minutos. O aviso é o mesmo do recado mandado pela
+  // tela de Compras (`avisarConversa`).
+  // =============================================================
+  if (Array.isArray(pedido.recadosDoServidor)) {
+    const segredo = Deno.env.get('APURAR_SEGREDO');
+    if (!segredo || req.headers.get('x-apurar-segredo') !== segredo) {
+      return responder({ erro: 'Sem autorização.' }, 401);
+    }
+
+    const ids = [...new Set((pedido.recadosDoServidor as unknown[]).map((id) => String(id ?? '')).filter(Boolean))].slice(
+      0,
+      MAXIMO_DE_RECADOS_DO_SERVIDOR
+    );
+    const { data: mensagens } = ids.length
+      ? await banco
+          .from('mensagens')
+          .select('id, conversa_id, remetente_id, texto, aviso_encomenda, criado_em')
+          .in('id', ids)
+      : { data: [] };
+
+    let entregues = 0;
+    let recusados = ids.length - (mensagens ?? []).length;
+    for (const m of mensagens ?? []) {
+      const idade = Date.now() - new Date(String(m.criado_em)).getTime();
+      if (!m.aviso_encomenda || !(idade >= -60_000 && idade <= RECADO_DO_SERVIDOR_VALE_MS)) {
+        recusados++;
+        continue;
+      }
+      const { data: remetente } = await banco
+        .from('colaboradores')
+        .select('id, nome, loja')
+        .eq('id', m.remetente_id)
+        .maybeSingle();
+      const { data: conversa } = await banco
+        .from('conversas')
+        .select(COLUNAS_DA_CONVERSA)
+        .eq('id', m.conversa_id)
+        .maybeSingle();
+      if (!remetente || !conversa) {
+        recusados++;
+        continue;
+      }
+      const r = await avisarConversa(banco, remetente, conversa, m.id, String(m.texto ?? '').slice(0, 240));
+      if (r.erro) return responder(r, 503);
+      entregues += r.entregues;
+    }
+    return responder({ pedidos: ids.length, entregues, recusados });
   }
 
   // =============================================================

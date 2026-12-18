@@ -11,6 +11,7 @@ import { gerarFuncaoEncomendasNotas, DESTINO_ENCOMENDAS_NOTAS } from '../../scri
 let tratar: (req: Request) => Promise<Response>;
 let ambiente: Record<string, string | undefined>;
 let respostaDoBanco: () => Response;
+let respostaDoAviso: () => Response;
 const pedidos: { url: string; headers: Record<string, string>; corpo: any }[] = [];
 
 const evento = { evento_id: 'ev-1', conecta_id: '00000000-0000-0000-0000-000000000001', situacao: 'em_conferencia', ocorrido_em: '2026-12-18T10:00:00-03:00' };
@@ -53,7 +54,7 @@ beforeAll(async () => {
   };
   (globalThis as any).fetch = async (url: string, init: RequestInit = {}) => {
     pedidos.push({ url, headers: init.headers as Record<string, string>, corpo: JSON.parse(String(init.body)) });
-    return respostaDoBanco();
+    return url.includes('/functions/v1/enviar-aviso') ? respostaDoAviso() : respostaDoBanco();
   };
   await import(`../../${DESTINO_ENCOMENDAS_NOTAS}`);
 });
@@ -66,6 +67,7 @@ beforeEach(() => {
   };
   respostaDoBanco = () =>
     new Response(JSON.stringify({ aplicadas: 1, repetidas: 0, recusadas: [], recados: ['rec-1'] }), { status: 200 });
+  respostaDoAviso = () => new Response(JSON.stringify({ pedidos: 1, entregues: 1, recusados: 0 }), { status: 200 });
   pedidos.length = 0;
 });
 
@@ -132,5 +134,76 @@ describe('o recebimento', () => {
     expect(registro.join('\n')).toContain('23502');
     expect(registro.join('\n')).not.toContain('Failing row');
     expect(registro.join('\n')).not.toContain('Cliente Teste');
+  });
+});
+
+describe('o aviso no celular', () => {
+  const comAviso = () => {
+    ambiente.APURAR_SEGREDO = 'segredo-dos-agendamentos';
+    ambiente.SUPABASE_ANON_KEY = 'chave-publica';
+  };
+  const avisos = () => pedidos.filter((p) => p.url.includes('/functions/v1/enviar-aviso'));
+
+  test('depois de gravar, os recados vão à enviar-aviso com o segredo dos agendamentos — só os ids', async () => {
+    comAviso();
+    const r = await enviar({ atualizacoes: [evento] });
+    expect(r).toEqual({ status: 200, corpo: { aplicadas: 1, repetidas: 0, recusadas: [] } });
+    expect(pedidos.map((p) => p.url)).toEqual([
+      'https://banco/rest/v1/rpc/encomendas_receber_das_notas',
+      'https://banco/functions/v1/enviar-aviso',
+    ]);
+    expect(avisos()[0].headers['x-apurar-segredo']).toBe('segredo-dos-agendamentos');
+    expect(avisos()[0].headers.apikey).toBe('chave-publica');
+    // Nem a chave das notas nem a de serviço viajam para o aviso
+    expect(JSON.stringify(avisos()[0].headers)).not.toContain('chave-das-notas');
+    expect(JSON.stringify(avisos()[0].headers)).not.toContain('chave-de-servico');
+    expect(avisos()[0].corpo).toEqual({ recadosDoServidor: ['rec-1'] });
+  });
+
+  test('sem recado, nada a avisar', async () => {
+    comAviso();
+    respostaDoBanco = () => new Response(JSON.stringify({ aplicadas: 1, repetidas: 0, recusadas: [], recados: [] }), { status: 200 });
+    expect((await enviar({ atualizacoes: [evento] })).status).toBe(200);
+    expect(avisos()).toEqual([]);
+    // Nem o alarme falso de "sem segredo" no registro, num lote sem recado
+    ambiente.APURAR_SEGREDO = undefined;
+    const registro: string[] = [];
+    const original = console.error;
+    console.error = (...a: unknown[]) => void registro.push(a.map(String).join(' '));
+    try {
+      expect((await enviar({ atualizacoes: [evento] })).status).toBe(200);
+    } finally {
+      console.error = original;
+    }
+    expect(registro).toEqual([]);
+  });
+
+  test('o aviso falhou, ou nem há segredo: a resposta é a mesma (a encomenda já mudou)', async () => {
+    comAviso();
+    respostaDoAviso = () => new Response('{}', { status: 503 });
+    const original = console.error;
+    console.error = () => {};
+    try {
+      expect(await enviar({ atualizacoes: [evento] })).toEqual({ status: 200, corpo: { aplicadas: 1, repetidas: 0, recusadas: [] } });
+      respostaDoAviso = () => {
+        throw new Error('rede caiu');
+      };
+      expect(await enviar({ atualizacoes: [evento] })).toEqual({ status: 200, corpo: { aplicadas: 1, repetidas: 0, recusadas: [] } });
+      pedidos.length = 0;
+      ambiente.APURAR_SEGREDO = undefined;
+      expect(await enviar({ atualizacoes: [evento] })).toEqual({ status: 200, corpo: { aplicadas: 1, repetidas: 0, recusadas: [] } });
+      expect(avisos()).toEqual([]);
+    } finally {
+      console.error = original;
+    }
+  });
+
+  test('muitos recados vão de 100 em 100 (o teto da enviar-aviso)', async () => {
+    comAviso();
+    const recados = Array.from({ length: 150 }, (_, i) => `rec-${i}`);
+    respostaDoBanco = () => new Response(JSON.stringify({ aplicadas: 150, repetidas: 0, recusadas: [], recados }), { status: 200 });
+    await enviar({ atualizacoes: [evento] });
+    expect(avisos().map((a) => a.corpo.recadosDoServidor.length)).toEqual([100, 50]);
+    expect(avisos().flatMap((a) => a.corpo.recadosDoServidor)).toEqual(recados);
   });
 });

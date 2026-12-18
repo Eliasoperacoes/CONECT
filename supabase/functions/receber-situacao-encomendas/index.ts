@@ -23,6 +23,7 @@ var chaveDoAmbiente = (antiga, novas, faltando) => {
   throw new Error(faltando);
 };
 var chaveDeServico = () => chaveDoAmbiente("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEYS", "Sem chave de serviço no ambiente da função.");
+var chavePublica = () => chaveDoAmbiente("SUPABASE_ANON_KEY", "SUPABASE_PUBLISHABLE_KEYS", "Sem chave pública no ambiente da função.");
 var responder = (corpo, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { "content-type": "application/json" } });
 
 // src/servidor/chaveDeFora.ts
@@ -37,6 +38,29 @@ var mesmaChave = (recebida, certa) => {
 
 // src/servidor/funcaoReceberSituacaoEncomendas.ts
 var MAXIMO_DO_LOTE = 500;
+var RECADOS_POR_AVISO = 100;
+var avisarNoCelular = async (recados) => {
+  const segredo = Deno.env.get("APURAR_SEGREDO");
+  if (recados.length === 0)
+    return;
+  if (!segredo) {
+    console.error("Aviso dos recados: sem APURAR_SEGREDO no ambiente; o recado ficou só no chat.");
+    return;
+  }
+  try {
+    for (let i = 0;i < recados.length; i += RECADOS_POR_AVISO) {
+      const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/enviar-aviso`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: chavePublica(), "x-apurar-segredo": segredo },
+        body: JSON.stringify({ recadosDoServidor: recados.slice(i, i + RECADOS_POR_AVISO) })
+      });
+      if (!r.ok)
+        console.error("Aviso dos recados: enviar-aviso respondeu", r.status);
+    }
+  } catch (e) {
+    console.error("Aviso dos recados falhou:", e instanceof Error ? e.message : e);
+  }
+};
 Deno.serve(async (req) => {
   if (req.method !== "POST")
     return responder({ erro: "Use POST." }, 405);
@@ -72,6 +96,7 @@ Deno.serve(async (req) => {
     const feito = await r.json();
     const resultado = { aplicadas: feito.aplicadas ?? 0, repetidas: feito.repetidas ?? 0, recusadas: feito.recusadas ?? [] };
     console.log("Encomendas recebidas:", JSON.stringify({ ...resultado, recusadas: resultado.recusadas.length, recados: feito.recados?.length ?? 0 }));
+    await avisarNoCelular(Array.isArray(feito.recados) ? feito.recados : []);
     return responder(resultado);
   } catch (e) {
     console.error("Recebimento das encomendas falhou:", e instanceof Error ? e.message : e);
@@ -79,5 +104,6 @@ Deno.serve(async (req) => {
   }
 });
 export {
-  MAXIMO_DO_LOTE
+  MAXIMO_DO_LOTE,
+  RECADOS_POR_AVISO
 };

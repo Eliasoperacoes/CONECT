@@ -604,13 +604,22 @@ desligada, responde 503 e nada muda.
 3. **Publicar.** *Deploy a new function* → *Via Editor*, nome
    **`receber-situacao-encomendas`**, colar o `index.ts` gerado. **Desligar
    "Verify JWT"**: quem chama é o sistema das notas, pela chave.
-4. **Ligar** (quando o envio do CONECTA para lá estiver pronto):
+4. **Publicar de novo a `enviar-aviso`** (ganhou o caminho "recados do
+   servidor"; ver abaixo).
+5. **Ligar** (quando o envio do CONECTA para lá estiver pronto):
    `update public.config_compras set integracao_notas_ligada = true;`.
    Desligar é o mesmo `update` com `false`, sem publicar nada.
 
-Ainda não faz: avisar no celular do vendedor (o recado aparece no chat,
-e o lembrete de hora em hora cobra o "Recebi"); mandar as encomendas
-para o sistema das notas (parte 2).
+**O aviso no celular.** Depois de gravar, a `receber-situacao-encomendas`
+pede à `enviar-aviso` (caminho "recados do servidor", com o
+`APURAR_SEGREDO` dos agendamentos, que já existe) o aviso de cada recado
+que nasceu. O caminho só aceita ids: o texto, quem assina e a conversa
+saem do banco, e só vale recado de encomenda (`aviso_encomenda`) criado há
+menos de 10 minutos. O aviso é igual ao do recado mandado pela tela de
+Compras. Se o aviso falhar, a encomenda já mudou e o recado está no chat:
+a resposta ao sistema das notas não muda, e o erro fica em *Logs*.
+
+Ainda não faz: mandar as encomendas para o sistema das notas (parte 2).
 
 ### A marcação original (`marcacao-original.sql`, 07/10/2026)
 
