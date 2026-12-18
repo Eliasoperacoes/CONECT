@@ -1,0 +1,251 @@
+/**
+ * ENCOMENDAS → SISTEMA DAS NOTAS, PARTE 2: O ENVIO
+ * (supabase/encomendas-envio-notas.sql). Banco de verdade (PGlite).
+ *
+ * O banco diz o que falta enviar: só com a integração ligada, só as
+ * pedidas depois da data de corte, sem custo e sem o cliente. O que lá
+ * aceitou não vai de novo; o que falhou espera e vai de novo. Os botões de
+ * Compras não mudam: não há gatilho na tabela. Dados INVENTADOS.
+ */
+import { test, expect, beforeAll, beforeEach, describe } from 'bun:test';
+import { montarBancoLocal, lerSql, type BancoLocal } from '../../scripts/bancoLocal';
+
+let banco: BancoLocal;
+const CAIO = '00000000-0000-0000-0000-0000000000f3'; // Compras
+const BIA = '00000000-0000-0000-0000-0000000000f1'; // Balcão
+
+beforeAll(async () => {
+  banco = await montarBancoLocal();
+  await banco.db.exec(`
+    alter default privileges in schema public grant all on tables to authenticated;
+    alter default privileges in schema public grant execute on functions to authenticated;
+  `);
+  await banco.db.exec(lerSql('cotador-banco.sql'));
+  await banco.db.exec(lerSql('cotador-precificacao.sql'));
+  await banco.db.exec(lerSql('cotador-encomendas.sql'));
+  await banco.db.exec(lerSql('encomendas-sistema-notas.sql'));
+  // Duas vezes: o delta pode rodar de novo
+  await banco.db.exec(lerSql('encomendas-envio-notas.sql'));
+  await banco.db.exec(lerSql('encomendas-envio-notas.sql'));
+  await banco.db.exec(`
+    alter table auth.users disable trigger all;
+    insert into auth.users (id) values ('${BIA}'), ('${CAIO}');
+    insert into public.colaboradores (id, auth_user_id, nome, login, setor, loja, nivel, ativo) values
+      ('bia', '${BIA}', 'Bia Balcão', 'bia', 'Balcão', 'Pirassununga', 1, true),
+      ('caio', '${CAIO}', 'Caio', 'caio', 'Compras', 'Pirassununga', 1, true);
+    update public.fornecedores_b2b set codigo_rsys = 'F123' where chave = 'dpk';
+  `);
+}, 120_000);
+
+beforeEach(async () => {
+  await banco.db.exec(`
+    delete from public.encomendas_envio_notas;
+    delete from public.encomendas;
+    update public.config_compras set integracao_notas_ligada = true, integracao_notas_desde = now() - interval '1 day';
+  `);
+});
+
+let numero = 0;
+/** Uma encomenda direto na tabela (por padrão, pedida agora por Compras). */
+const encomenda = async (mudar: Record<string, string> = {}): Promise<string> => {
+  numero++;
+  const campos: Record<string, string> = {
+    codigo: `'OC${numero}'`, codigo_cotado: `'OC${numero}'`, origem: `'b2b'`, fornecedor_chave: `'dpk'`, fornecedor_nome: `'DPK'`,
+    marca: `'MAHLE'`, descricao: `'FILTRO DE OLEO'`, quantidade: '2', observacao: `'Cliente Teste 99999-0000'`,
+    vendedor_id: `'bia'`, loja: `'Descalvado'`, situacao: `'pedido_realizado'`, cancelavel_ate: 'now()',
+    pedido_em: 'now()', pedido_por: `'caio'`, custo: '8.69', prazo: `'2 dias'`, previsao_chegada: `'2026-12-21'`, ...mudar,
+  };
+  const r = await banco.db.query<{ id: string }>(
+    `insert into public.encomendas (${Object.keys(campos).join(', ')}) values (${Object.values(campos).join(', ')}) returning id`
+  );
+  return r.rows[0].id;
+};
+
+type Lote = { encomendas: Record<string, unknown>[]; canceladas: string[] };
+
+/** Como a chave de serviço (o papel service_role do banco). */
+const comoServico = async <T,>(sql: string, args: unknown[] = []): Promise<T> => {
+  await banco.db.exec('set role service_role');
+  try {
+    return (await banco.db.query<{ r: T }>(sql, args)).rows[0].r;
+  } finally {
+    await banco.db.exec('reset role');
+  }
+};
+const lote = (limite = 200) => comoServico<Lote>(`select public.encomendas_envio_notas_lote($1) as r`, [limite]);
+const ids = (l: Lote) => l.encomendas.map((e) => e.conecta_id).sort();
+const resultado = (aceitas: string[], canceladas: string[], falhas: unknown[]) =>
+  comoServico<{ aceitas: number; canceladas: number; falhas: number }>(
+    `select public.encomendas_envio_notas_resultado($1::uuid[], $2::uuid[], $3::jsonb) as r`,
+    [aceitas, canceladas, JSON.stringify(falhas)]
+  );
+const temPendente = async () =>
+  (await banco.db.query<{ r: boolean }>(`select public.encomendas_envio_notas_tem_pendente() as r`)).rows[0].r;
+
+describe('a porta', () => {
+  test('desligada, ou ligada sem data de corte: nada sai', async () => {
+    await encomenda();
+    await banco.db.exec(`update public.config_compras set integracao_notas_ligada = false`);
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+    expect(await temPendente()).toBe(false);
+    await banco.db.exec(`update public.config_compras set integracao_notas_ligada = true, integracao_notas_desde = null`);
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+    expect(await temPendente()).toBe(false);
+  });
+
+  test('só a chave de serviço lê o lote e grava o resultado; ninguém logado — nem Compras — nem lê a tabela', async () => {
+    await encomenda();
+    for (const uid of [BIA, CAIO]) {
+      await banco.como(uid);
+      try {
+        for (const sql of [
+          `select public.encomendas_envio_notas_lote(10)`,
+          `select public.encomendas_envio_notas_resultado('{}'::uuid[], '{}'::uuid[], '[]'::jsonb)`,
+          `select * from public.encomendas_envio_notas_pendentes(10)`,
+          `select public.encomendas_envio_notas_tem_pendente()`,
+          `select * from public.encomendas_envio_notas`,
+        ]) {
+          await expect(banco.db.query(sql)).rejects.toThrow(/permission denied/);
+        }
+      } finally {
+        await banco.como(null);
+      }
+    }
+  });
+
+  test('o código RSYS do fornecedor só aceita letras maiúsculas e números', async () => {
+    for (const ruim of ["'f123'", "'F 123'", "''", "'F123456789012345678901'"]) {
+      await expect(banco.db.query(`update public.fornecedores_b2b set codigo_rsys = ${ruim} where chave = 'roles'`)).rejects.toThrow(/check/);
+    }
+  });
+});
+
+describe('o que vai', () => {
+  test('só as pedidas depois do corte; nem a ainda não pedida, nem a cancelada antes de ir', async () => {
+    const nova = await encomenda();
+    const jaChegou = await encomenda({ situacao: `'em_conferencia'`, conferencia_em: 'now()' });
+    await encomenda({ pedido_em: `now() - interval '2 days'` });
+    await encomenda({ situacao: `'encomendada'`, pedido_em: 'null', pedido_por: 'null' });
+    await encomenda({ situacao: `'cancelada'`, cancelada_em: 'now()' });
+    expect(ids(await lote())).toEqual([nova, jaChegou].sort());
+    expect(await temPendente()).toBe(true);
+  });
+
+  test('o pacote do contrato: com o código RSYS e o nome do vendedor; sem custo e sem o cliente', async () => {
+    const id = await encomenda();
+    const deFora = await encomenda({ fornecedor_chave: 'null', fornecedor_nome: `'Distribuidora de fora'` });
+    const l = await lote();
+    expect(l.encomendas.find((e) => e.conecta_id === id)).toEqual({
+      conecta_id: id,
+      codigo: expect.stringMatching(/^OC\d+$/),
+      descricao: 'FILTRO DE OLEO',
+      marca: 'MAHLE',
+      fornecedor_codigo: 'F123',
+      fornecedor_nome: 'DPK',
+      quantidade: 2,
+      loja: 'Descalvado',
+      vendedor_nome: 'Bia Balcão',
+      situacao: 'pedido_realizado',
+      pedido_em: expect.any(String),
+      prazo_texto: '2 dias',
+      previsao_chegada: '2026-12-21',
+    });
+    expect(l.encomendas.find((e) => e.conecta_id === deFora)).toMatchObject({ fornecedor_codigo: null, fornecedor_nome: 'Distribuidora de fora' });
+    const texto = JSON.stringify(l);
+    expect(texto).not.toContain('Cliente Teste');
+    expect(texto).not.toContain('99999');
+    expect(texto).not.toContain('8.69');
+    expect(texto).not.toContain('custo');
+    expect(texto).not.toContain('observacao');
+  });
+
+  test('o teto do lote: o resto vai no minuto seguinte', async () => {
+    for (let i = 0; i < 5; i++) await encomenda();
+    expect((await lote(3)).encomendas).toHaveLength(3);
+    expect((await lote(1000)).encomendas).toHaveLength(5);
+  });
+
+  test('nem pedindo mais, o lote passa de 500', async () => {
+    await banco.db.exec(`
+      insert into public.encomendas (codigo, codigo_cotado, origem, fornecedor_chave, fornecedor_nome, quantidade, vendedor_id, loja,
+                                     situacao, cancelavel_ate, pedido_em, pedido_por)
+      select 'LT' || n, 'LT' || n, 'b2b', 'dpk', 'DPK', 1, 'bia', 'Descalvado', 'pedido_realizado', now(), now(), 'caio'
+        from generate_series(1, 502) n`);
+    expect((await lote(1000)).encomendas).toHaveLength(500);
+  });
+
+  test('o botão de Compras continua igual, e o pedido feito por ele entra no envio', async () => {
+    const id = await encomenda({ situacao: `'encomendada'`, pedido_em: 'null', pedido_por: 'null' });
+    await banco.como(CAIO);
+    try {
+      const r = await banco.db.query<{ id: string; situacao: string }>(`select id, situacao from public.marcar_pedido_realizado(array['${id}']::uuid[])`);
+      expect(r.rows).toEqual([{ id, situacao: 'pedido_realizado' }]);
+    } finally {
+      await banco.como(null);
+    }
+    expect(ids(await lote())).toEqual([id]);
+  });
+});
+
+describe('o que volta', () => {
+  test('aceita lá não vai de novo; cancelada depois, vai o cancelamento, uma vez', async () => {
+    const id = await encomenda();
+    expect(await resultado([id], [], [])).toEqual({ aceitas: 1, canceladas: 0, falhas: 0 });
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+    expect(await temPendente()).toBe(false);
+
+    await banco.db.exec(`update public.encomendas set situacao = 'cancelada', cancelada_em = now() where id = '${id}'`);
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [id] });
+    expect(await resultado([], [id], [])).toEqual({ aceitas: 0, canceladas: 1, falhas: 0 });
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+  });
+
+  test('o cancelamento de quem nunca foi aceito lá não é marcado como enviado', async () => {
+    const id = await encomenda();
+    expect(await resultado([], [id], [])).toEqual({ aceitas: 0, canceladas: 0, falhas: 0 });
+    expect(ids(await lote())).toEqual([id]);
+    // Nem depois de uma falha, quando ela já tem linha no envio
+    await resultado([], [], [{ conecta_id: id, motivo: 'fora do ar' }]);
+    expect(await resultado([], [id], [])).toEqual({ aceitas: 0, canceladas: 0, falhas: 0 });
+    expect((await banco.db.query(`select cancelamento_enviado_em from public.encomendas_envio_notas`)).rows).toEqual([
+      { cancelamento_enviado_em: null },
+    ]);
+  });
+
+  test('falhou: espera 1 minuto por tentativa e vai de novo, com o motivo guardado', async () => {
+    const id = await encomenda();
+    expect(await resultado([], [], [{ conecta_id: id, motivo: 'o sistema das notas respondeu 500' }])).toEqual({ aceitas: 0, canceladas: 0, falhas: 1 });
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+    await banco.db.exec(`update public.encomendas_envio_notas set ultima_tentativa_em = now() - interval '61 seconds'`);
+    expect(ids(await lote())).toEqual([id]);
+
+    // Segunda falha: agora espera 2 minutos
+    await resultado([], [], [{ conecta_id: id, motivo: 'sem conexão' }]);
+    await banco.db.exec(`update public.encomendas_envio_notas set ultima_tentativa_em = now() - interval '61 seconds'`);
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
+    await banco.db.exec(`update public.encomendas_envio_notas set ultima_tentativa_em = now() - interval '121 seconds'`);
+    expect(ids(await lote())).toEqual([id]);
+    const linha = (await banco.db.query<{ tentativas: number; ultimo_erro: string }>(
+      `select tentativas, ultimo_erro from public.encomendas_envio_notas where encomenda_id = '${id}'`
+    )).rows[0];
+    expect(linha).toEqual({ tentativas: 2, ultimo_erro: 'sem conexão' });
+
+    // Aceita: zera as tentativas e apaga o erro
+    await resultado([id], [], []);
+    expect((await banco.db.query(`select tentativas, ultimo_erro from public.encomendas_envio_notas`)).rows).toEqual([{ tentativas: 0, ultimo_erro: null }]);
+  });
+
+  test('a espera tem teto de 30 minutos', async () => {
+    const id = await encomenda();
+    await resultado([], [], [{ conecta_id: id, motivo: 'fora do ar' }]);
+    await banco.db.exec(`update public.encomendas_envio_notas set tentativas = 500, ultima_tentativa_em = now() - interval '31 minutes'`);
+    expect(ids(await lote())).toEqual([id]);
+  });
+
+  test('o que volta torto não grava nada estranho', async () => {
+    const id = await encomenda();
+    expect(await resultado([], [], [{ conecta_id: 'nao-e-uuid', motivo: 'x' }, { motivo: 'sem id' }])).toEqual({ aceitas: 0, canceladas: 0, falhas: 0 });
+    await expect(resultado([], [], { conecta_id: id } as unknown as unknown[])).rejects.toThrow(/lista/);
+    expect(ids(await lote())).toEqual([id]);
+  });
+});
