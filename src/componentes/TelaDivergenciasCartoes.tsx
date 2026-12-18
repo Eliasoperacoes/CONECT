@@ -41,8 +41,10 @@ import {
   ACOES_DA_LOJA,
   type AcaoDaLoja,
 } from '../servicos/divergenciasCartao';
+import { conferenciasPeloSupabase, type ConferenciaNaLista, type ServicoDeConferencias } from '../servicos/conferenciasConcluidas';
 import { EstadoVazio, FiltroSegmentado, classeDoBotao } from './PadraoWeb';
 import { BotaoApagar } from './TelaExtratosCartoes';
+import { ConferenciasConcluidas } from './RelatorioDaConferencia';
 
 const quando = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
@@ -574,12 +576,21 @@ type Situacao = 'abertas' | 'fechadas';
 const classeDoCampo =
   'h-9 rounded-xl border border-[var(--c-borda)] bg-[var(--c-superficie)] px-3 text-xs font-bold text-[var(--c-texto)]';
 
-/** `servico` só para ver a tela com dados inventados; no app, o do Supabase. */
-export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias }> = ({ servico: deFora }) => {
+/** `servico` e `conferencias` só para ver a tela com dados inventados; no app, os do Supabase. */
+export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias; conferencias?: ServicoDeConferencias }> = ({
+  servico: deFora,
+  conferencias: conferenciasDeFora,
+}) => {
   const servico = useMemo(() => deFora ?? (supabase ? divergenciasPeloSupabase(supabase) : null), [deFora]);
+  const servicoDeConferencias = useMemo(
+    () => conferenciasDeFora ?? (supabase ? conferenciasPeloSupabase(supabase) : null),
+    [conferenciasDeFora]
+  );
   const [situacao, setSituacao] = useState<Situacao>('abertas');
   const [abertas, setAbertas] = useState<Divergencia[]>([]);
   const [fechadas, setFechadas] = useState<Divergencia[] | null>(null);
+  // As conferências concluídas: na aba Fechadas, em cima, uma linha cada (Elias, 17/12/2026)
+  const [concluidas, setConcluidas] = useState<ConferenciaNaLista[]>([]);
   const [cruzamentos, setCruzamentos] = useState<Cruzamento[]>([]);
   // Linhas de extrato que não entram no cruzamento: a maquininha não está cadastrada na loja
   const [foraDaConferencia, setForaDaConferencia] = useState<NomeSemMaquininha[]>([]);
@@ -636,7 +647,9 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
       .fechadas()
       .then(setFechadas)
       .catch((e) => setErro(`As fechadas não carregaram: ${(e as Error).message}`));
-  }, [situacao, fechadas, servico]);
+    // Sem a lista das conferências, as fechadas soltas aparecem do mesmo jeito
+    servicoDeConferencias?.listar().then(setConcluidas, () => setConcluidas([]));
+  }, [situacao, fechadas, servico, servicoDeConferencias]);
 
   // Trocou o filtro: volta à primeira página, e a seleção recomeça (marca-se o que se vê)
   useEffect(() => {
@@ -900,17 +913,25 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
 
       {erro && <p className="rounded-xl bg-[var(--c-superficie-2)] p-3 text-xs text-[var(--c-erro)]">{erro}</p>}
 
+      {situacao === 'fechadas' && servicoDeConferencias && (
+        <ConferenciasConcluidas
+          conferencias={loja ? concluidas.filter((c) => c.loja === loja) : concluidas}
+          servico={servicoDeConferencias}
+          aoErro={setErro}
+        />
+      )}
+
       {vazio ? (
         <section className="rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)]">
           <EstadoVazio
             icone={<CheckCircle2 className="h-6 w-6" />}
-            titulo={busca || maquininha ? 'Nada com esse filtro' : situacao === 'abertas' ? 'Nada em aberto' : 'Nenhuma fechada ainda'}
+            titulo={busca || maquininha ? 'Nada com esse filtro' : situacao === 'abertas' ? 'Nada em aberto' : 'Nenhuma fechada fora das conferências'}
             descricao={
               busca || maquininha
                 ? 'Limpe a busca ou escolha outra maquininha.'
                 : situacao === 'abertas'
                   ? 'O RSYS e os extratos enviados batem. Suba o extrato do período na aba Extratos para conferir mais.'
-                  : 'As divergências corrigidas ou com ciência aparecem aqui.'
+                  : 'As divergências corrigidas ou com ciência aparecem aqui até a conferência do extrato ser concluída, na aba Extratos.'
             }
           />
         </section>
@@ -918,6 +939,11 @@ export const TelaDivergenciasCartoes: React.FC<{ servico?: ServicoDeDivergencias
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)]">
           {/* A tabela */}
           <section className="min-w-0 overflow-hidden rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)] shadow-[var(--s-1)]">
+            {situacao === 'fechadas' && concluidas.length > 0 && (
+              <p className="border-b border-[var(--c-borda)] px-4 py-2 text-[11px] text-[var(--c-texto-2)]">
+                Fechadas que ainda não entraram numa conferência concluída
+              </p>
+            )}
             {marcando && visiveis.length > 0 && (
               <BarraDeSelecao
                 total={visiveis.length}

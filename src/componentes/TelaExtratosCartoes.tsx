@@ -8,18 +8,16 @@
  * (cartoes_gravar_extrato). O número do cartão não é lido.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileSpreadsheet, FileUp, AlertTriangle, CheckCircle2, CreditCard, Printer, Download, Hourglass } from 'lucide-react';
+import { FileSpreadsheet, FileUp, AlertTriangle, CheckCircle2, CreditCard, Hourglass } from 'lucide-react';
 import { supabase } from '../servicos/supabase';
 import { cartoesPeloSupabase } from '../servicos/conferenciaCartoes';
 import {
-  baixarRelatorioXlsx,
   conferenciasPeloSupabase,
-  htmlDoRelatorio,
   situacaoDaConferencia,
   type AndamentoDoExtrato,
   type ServicoDeConferencias,
 } from '../servicos/conferenciasConcluidas';
-import { imprimirDocumento } from '../servicos/visorDeDocumento';
+import { BotoesDoRelatorio } from './RelatorioDaConferencia';
 import {
   extratosPeloSupabase,
   extratosSubstituidos,
@@ -97,29 +95,20 @@ const ConferenciaDoExtrato: React.FC<{
 }> = ({ andamento, servico, aoMudar, aoErro }) => {
   const s = situacaoDaConferencia(andamento);
   const [confirmando, setConfirmando] = useState(false);
-  const [fazendo, setFazendo] = useState<'' | 'concluindo' | 'imprimindo' | 'baixando'>('');
+  const [concluindo, setConcluindo] = useState(false);
 
-  const fazer = async (qual: typeof fazendo, acao: () => Promise<void>) => {
-    setFazendo(qual);
+  const concluir = async () => {
+    setConcluindo(true);
     try {
-      await acao();
-    } catch (falha) {
-      aoErro((falha as Error).message);
-    } finally {
-      setFazendo('');
-    }
-  };
-  const imprimir = (id: number) =>
-    fazer('imprimindo', async () => {
-      if (!imprimirDocumento(htmlDoRelatorio(await servico.obter(id)))) aoErro('Permita as janelas pop-up para imprimir o relatório.');
-    });
-  const baixar = (id: number) => fazer('baixando', async () => baixarRelatorioXlsx(await servico.obter(id)));
-  const concluir = () =>
-    fazer('concluindo', async () => {
       await servico.concluir(andamento.extratoId);
       setConfirmando(false);
       await aoMudar();
-    });
+    } catch (falha) {
+      aoErro((falha as Error).message);
+    } finally {
+      setConcluindo(false);
+    }
+  };
 
   const etiqueta = 'flex min-w-0 items-center gap-1.5 text-[11px]';
   return (
@@ -137,13 +126,8 @@ const ConferenciaDoExtrato: React.FC<{
               · {s.novas === 1 ? '1 nova aberta depois' : `${s.novas} novas abertas depois`}
             </span>
           )}
-          <span className="ml-auto flex gap-2">
-            <button type="button" disabled={fazendo !== ''} onClick={() => imprimir(s.id)} className={baixo(classeDoBotao.secundario)}>
-              <Printer className="h-3.5 w-3.5" /> {fazendo === 'imprimindo' ? 'Abrindo…' : 'Imprimir'}
-            </button>
-            <button type="button" disabled={fazendo !== ''} onClick={() => baixar(s.id)} className={baixo(classeDoBotao.secundario)}>
-              <Download className="h-3.5 w-3.5" /> {fazendo === 'baixando' ? 'Gerando…' : 'Baixar .xlsx'}
-            </button>
+          <span className="ml-auto">
+            <BotoesDoRelatorio id={s.id} servico={servico} aoErro={aoErro} />
           </span>
         </>
       ) : s.tipo === 'aguardando_cruzamento' ? (
@@ -167,11 +151,11 @@ const ConferenciaDoExtrato: React.FC<{
           <span className="mr-auto text-[11px] text-[var(--c-texto-2)]">
             Concluir a conferência? O relatório fica guardado como está e <b>não muda mais</b>.
           </span>
-          <button type="button" disabled={fazendo !== ''} onClick={() => setConfirmando(false)} className={baixo(classeDoBotao.secundario)}>
+          <button type="button" disabled={concluindo} onClick={() => setConfirmando(false)} className={baixo(classeDoBotao.secundario)}>
             Voltar
           </button>
-          <button type="button" disabled={fazendo !== ''} onClick={concluir} className={baixo(classeDoBotao.principal)}>
-            {fazendo === 'concluindo' ? 'Concluindo…' : 'Concluir'}
+          <button type="button" disabled={concluindo} onClick={() => void concluir()} className={baixo(classeDoBotao.principal)}>
+            {concluindo ? 'Concluindo…' : 'Concluir'}
           </button>
         </span>
       ) : (

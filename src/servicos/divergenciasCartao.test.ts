@@ -335,3 +335,33 @@ describe('a ciência na tela (Elias, 17/12/2026)', () => {
     expect(fonte).toMatch(/setMarcadas\(new Set\(\)\);\n {2}\}, \[situacao, acao, tipo, loja, maquininha, busca\]\);/);
   });
 });
+
+describe('a aba Fechadas pelas conferências (Elias, 17/12/2026)', () => {
+  /** Um cliente falso que anota cada passo da consulta. */
+  const clienteQueAnota = () => {
+    const passos: string[] = [];
+    const consulta: Record<string, unknown> = {};
+    for (const m of ['select', 'not', 'is', 'eq', 'order', 'limit']) {
+      consulta[m] = (...args: unknown[]) => {
+        passos.push(`${m}(${args.map((a) => JSON.stringify(a)).join(', ')})`);
+        return consulta;
+      };
+    }
+    consulta.then = (ok: (r: unknown) => void) => ok({ data: [], error: null });
+    return { passos, cliente: { from: (t: string) => (passos.push(`from(${t})`), consulta) } };
+  };
+
+  test('a lista solta deixa de fora as divergências de conferência concluída', async () => {
+    const { divergenciasPeloSupabase } = await import('./divergenciasCartao');
+    const { passos, cliente } = clienteQueAnota();
+    await divergenciasPeloSupabase(cliente as never).fechadas();
+    expect(passos).toContain('is("conferencia_id", null)');
+    expect(passos).toContain('not("fechada_em", "is", null)');
+  });
+
+  test('a aba Fechadas mostra as conferências concluídas, filtradas pela loja', () => {
+    const fonte = require('fs').readFileSync(require('path').join(import.meta.dir, '../componentes/TelaDivergenciasCartoes.tsx'), 'utf8') as string;
+    expect(fonte).toContain("{situacao === 'fechadas' && servicoDeConferencias && (");
+    expect(fonte).toContain('conferencias={loja ? concluidas.filter((c) => c.loja === loja) : concluidas}');
+  });
+});

@@ -79,6 +79,12 @@ export interface ConferenciaConcluida {
   divergencias: Divergencia[];
 }
 
+/** A conferência na lista da aba Fechadas: só o cabeçalho. */
+export type ConferenciaNaLista = Pick<
+  ConferenciaConcluida,
+  'id' | 'loja' | 'estabelecimentos' | 'inicio' | 'fim' | 'arquivo' | 'concluidaEm' | 'concluidaPorNome'
+>;
+
 /** "Cielo 1006601942 · Pirassununga · 01/11/2026 a 30/11/2026" — o nome na lista. */
 export const nomeDaConferencia = (c: Pick<ConferenciaConcluida, 'estabelecimentos' | 'loja' | 'inicio' | 'fim'>): string =>
   `${c.estabelecimentos} · ${c.loja} · ${periodo(c)}`;
@@ -248,6 +254,25 @@ export const conferenciasPeloSupabase = (supabase: SupabaseClient) => ({
     const { data, error } = await supabase.rpc('cartoes_concluir_conferencia', { p_extrato: extratoId });
     if (error) throw error;
     return Number(data);
+  },
+  /** As concluídas das lojas que confiro, da mais nova para trás — só o cabeçalho: o relatório desce ao imprimir. */
+  async listar(limite = 100): Promise<ConferenciaNaLista[]> {
+    const { data, error } = await supabase
+      .from('cartoes_conferencias')
+      .select('id, loja, estabelecimentos, inicio, fim, arquivo, concluida_em, concluida_por_nome')
+      .order('concluida_em', { ascending: false })
+      .limit(limite);
+    if (error) throw error;
+    return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+      id: Number(r.id),
+      loja: String(r.loja),
+      estabelecimentos: String(r.estabelecimentos),
+      inicio: String(r.inicio),
+      fim: String(r.fim),
+      arquivo: String(r.arquivo),
+      concluidaEm: String(r.concluida_em),
+      concluidaPorNome: (r.concluida_por_nome as string | null) ?? null,
+    }));
   },
   /** Uma conferência, com o relatório inteiro. */
   async obter(id: number): Promise<ConferenciaConcluida> {

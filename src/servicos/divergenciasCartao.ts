@@ -391,12 +391,16 @@ export const divergenciasPeloSupabase = (supabase: SupabaseClient) => ({
     if (error) throw error;
     return ((data ?? []) as Record<string, unknown>[]).map(paraDivergencia);
   },
-  /** As últimas fechadas, da mais recente para trás. */
+  /**
+   * As últimas fechadas, da mais recente para trás — fora das conferências
+   * concluídas: essas aparecem pela conferência, com o relatório (Elias, 17/12/2026).
+   */
   async fechadas(limite = 200): Promise<Divergencia[]> {
     const { data, error } = await supabase
       .from('cartoes_divergencias')
       .select(COLUNAS_DA_DIVERGENCIA)
       .not('fechada_em', 'is', null)
+      .is('conferencia_id', null)
       .order('fechada_em', { ascending: false })
       .limit(limite);
     if (error) throw error;
