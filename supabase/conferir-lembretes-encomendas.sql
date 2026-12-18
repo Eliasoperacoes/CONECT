@@ -15,7 +15,9 @@ select created                                   as quando,
        status_code                               as status,
        (content::jsonb ->> 'encomendas')::int    as encomendas_abertas,
        (content::jsonb ->> 'lembretes')::int     as lembretes_planejados,
-       (content::jsonb ->> 'entregues')::int     as avisos_entregues
+       (content::jsonb ->> 'entregues')::int     as avisos_entregues,
+       -- Só nas rodadas depois da correção de 18/12 (antes, a resposta não dizia)
+       (content::jsonb ->> 'recusados')::int     as avisos_recusados
   from net._http_response
  where content like '{%"encomendas":%'
    and content not like '%"simulacao"%'
