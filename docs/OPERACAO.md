@@ -121,6 +121,7 @@ esquema.
 | `cartoes-ciencia.sql` | **Rodar uma vez, ANTES de publicar a tela da ciência** (a tela nova chama `cartoes_dar_ciencia` e fecha sem motivo; com o banco velho, dá erro). Pedido do Elias (17/12/2026): a conferência vai uma a uma, e "Ciente" fecha a divergência sem a obrigação de escrever nada; filtrando, dá ciência a várias de uma vez. Cria `cartoes_dar_ciencia(ids, observação)` (só as abertas das lojas que a pessoa confere; devolve quantas) e tira o motivo obrigatório de `cartoes_fechar_divergencia`. Continua fechando "à mão": dada a ciência, o cruzamento não reabre. As duas funções moram também em `cartoes-cruzamento.sql`, com o mesmo texto (um teste confere). Não mexe em dado. Pode rodar de novo. Conferência: true, true, true; por loja, as abertas e as com ciência |
 | `cartoes-maquininhas-cielo.sql` | **Rodar uma vez, depois de `cartoes-extratos-cielo.sql`.** A Cielo estava no RSYS das cinco lojas sem maquininha ligada (7.189 parcelas em Pirassununga). Cria uma por loja: no extrato, "CIELO" + o número do estabelecimento; no RSYS, o nome com o número ("CIELO 3002774881 DES"). O extrato de novembro é todo do 1006601942, o de Pirassununga; nas outras quatro, o nome no extrato segue o padrão — confirmar quando o arquivo subir. Sem empresa (uma Cielo por loja). O "CIELO 3002774563 PAL" lançado em Porto Ferreira (16 parcelas, estabelecimento de Palmeiras) fica de fora. Só cadastra, não cruza. Pode rodar de novo. Conferência: cada nome do RSYS com "CIELO", por loja, com a maquininha ligada e as parcelas |
 | `cartoes-conferencias.sql` | **Rodar uma vez, antes de publicar o "Concluir conferência"** (sem ele, a tela nova só não mostra a linha da conferência em cada extrato). Pedido do Elias (17/12/2026): a conferência é o extrato. Com todas as divergências dele fechadas, "Concluir conferência" guarda um relatório que não muda mais (quem deu ciência a cada uma, e quando), para imprimir ou baixar em .xlsx. Cria `cartoes_conferencias` (o cabeçalho do extrato copiado e o relatório; lê quem confere a loja, ninguém grava direto) e, na divergência, `extratos` (de que extratos ela é) e `conferencia_id`. Troca `cartoes_cruzar`, que passa a anotar os extratos: os das linhas; na "só no RSYS", os que cobrem o vencimento. Cria `cartoes_andamento_dos_extratos()` e `cartoes_concluir_conferencia(extrato)` (só com todas fechadas e o cruzamento em dia; uma vez por extrato). As três funções têm o mesmo texto de `cartoes-cruzamento.sql`, e um teste confere. No fim cruza as cinco lojas. Pode rodar de novo. Conferência, um bloco por linha: a estrutura (true); cada extrato com as divergências dele e as abertas; as abertas sem extrato por loja (devem ser zero); o cruzamento por loja |
+| `encomendas-sistema-notas.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (integração das encomendas com o sistema das notas, parte 1, 18/12/2026) — ver "As encomendas pelo sistema das notas" abaixo. Só acrescenta: na encomenda, a NF, as datas da nota e a `quantidade_recebida`; o interruptor `config_compras.integracao_notas_ligada`, **desligado**; a tabela `encomendas_eventos_notas` (cada evento uma vez; ninguém lê pela API); e `encomendas_receber_das_notas()`, que só a chave de serviço chama e que, desligada, recusa tudo. Separa a regra da chegada (`chegada_do_fornecedor`) e a do problema (`registrar_problema`) dos botões `marcar_em_conferencia` e `marcar_problema`, que continuam iguais; o recado sem login é assinado por quem fez o pedido (`autor_do_recado`). Essas sete funções têm o mesmo texto de `cotador-banco.sql` e `cotador-encomendas.sql`, e um teste confere. Pode rodar de novo. Conferência: tudo true (inclusive `integracao_desligada`) |
 | `conferir-encomendar-do-vendedor.sql` | **Consulta, quando o "Encomendar" não aparecer.** Só lê. O cartão esconde o botão em dois casos: cotação nos B2B de quem é do Callcenter, sem o fator digitado; e resposta do comprador sem opção. Com o nome completo, o setor e a loja de quem cotou em toda linha: quem é (e se monta o preço), as cotações nos B2B dos últimos 3 dias e o que pediu ao comprador nos últimos 7, com quantas opções vieram. Procura pelo começo do nome: trocar o filtro do `with` para outra pessoa |
 | `conferir-divergencias-por-tipo.sql` | **Consulta, quando quiser.** Só lê. As divergências abertas de cada loja por tipo e maquininha, com as que abriram na última hora separadas das de antes, e o primeiro e o último dia |
 | `conferir-extratos-novos.sql` | **Consulta, depois de subir extratos.** Só lê. (1) Os extratos subidos hoje; (2) as divergências que abriram ou fecharam nas últimas 3 horas, por tipo; (3) cada "Cancelada na maquininha" aberta, com o lançamento, a duplicata e a autorização |
@@ -560,6 +561,56 @@ as outras; o que vier a mais no envio (dado de cliente) é descartado.
    `gravadas` = parcelas lidas. Depois, só o que mudou: mandar tudo a
    cada 5 minutos seriam ~57 chamadas por vez, e as chamadas de função
    contam no plano.
+
+### As encomendas pelo sistema das notas (`receber-situacao-encomendas`, 18/12/2026)
+
+O sistema das notas (a conferência das notas de entrada) conta ao CONECTA
+o que aconteceu com a peça de cada encomenda. Parte 1: só o recebimento.
+**Nada disso está ligado.** Rodar o SQL, publicar e ligar, cada passo só
+com o OK do Elias. É rota pública, e passa pela revisão de segurança.
+
+| Peça | Onde |
+|---|---|
+| A fonte | `src/servidor/funcaoReceberSituacaoEncomendas.ts` (+ `chaveDeFora.ts`) |
+| O arquivo colado no Supabase | `supabase/functions/receber-situacao-encomendas/index.ts` — **gerado**, não edite |
+| O banco | `encomendas-sistema-notas.sql` |
+
+O contrato: `POST` com `x-chave: <NOTAS_API_CHAVE>` e
+`{ "atualizacoes": [...até 500] }`. Cada atualização:
+`{ evento_id, conecta_id, situacao, quantidade_recebida, problema,
+problema_detalhe, ocorrido_em, nota: { numero_nf, controle, loja,
+fornecedor_codigo, lancada_em, conferencia_iniciada_em,
+conferencia_concluida_em } }`. Responde
+`{ "aplicadas", "repetidas", "recusadas": [{ evento_id, motivo }] }`.
+
+| `situacao` | O que muda no CONECTA |
+|---|---|
+| `nota_lancada` | Só grava a NF e a data. A peça não "chega" por ela |
+| `em_conferencia` | A peça chegou: a mesma regra do botão de Compras (em conferência em Pirassununga, em transferência nas filiais), com o recado ao vendedor assinado por quem fez o pedido |
+| `conferida` | Grava a quantidade recebida (o total) e, se ainda não tinha chegado, chega. Com `problema` (`faltou`, `avariada`, `errada`), abre o Problema da encomenda com "Conferência da NF …" no detalhe, se não houver um aberto. **Não marca "Recebida"**: o "Recebi" continua do vendedor |
+
+A situação nunca volta atrás: só sai de "pedido realizado". Encomendada,
+recebida, entregue e cancelada não mudam, só guardam a nota. O mesmo
+`evento_id` duas vezes volta em `repetidas`. O evento torto volta em
+`recusadas`, com o motivo, sem derrubar os outros. Com a integração
+desligada, responde 503 e nada muda.
+
+1. **`encomendas-sistema-notas.sql`** (depois de `cotador-encomendas.sql`).
+   A integração nasce desligada.
+2. **Segredo.** Edge Functions → *Secrets* → `NOTAS_API_CHAVE` = um valor
+   aleatório longo, diferente do `CARTOES_API_CHAVE`. O mesmo valor vai
+   numa variável de ambiente do servidor do sistema das notas, e em
+   nenhum outro lugar. Sem ele configurado, a função recusa todos (401).
+3. **Publicar.** *Deploy a new function* → *Via Editor*, nome
+   **`receber-situacao-encomendas`**, colar o `index.ts` gerado. **Desligar
+   "Verify JWT"**: quem chama é o sistema das notas, pela chave.
+4. **Ligar** (quando o envio do CONECTA para lá estiver pronto):
+   `update public.config_compras set integracao_notas_ligada = true;`.
+   Desligar é o mesmo `update` com `false`, sem publicar nada.
+
+Ainda não faz: avisar no celular do vendedor (o recado aparece no chat,
+e o lembrete de hora em hora cobra o "Recebi"); mandar as encomendas
+para o sistema das notas (parte 2).
 
 ### A marcação original (`marcacao-original.sql`, 07/10/2026)
 

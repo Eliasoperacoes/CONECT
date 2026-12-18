@@ -524,24 +524,25 @@ grant execute on function public.marcar_pedido_realizado(uuid[]) to authenticate
 -- A peça chegou do fornecedor. Na loja que recebe direto: em conferência,
 -- até o vendedor confirmar. Nas outras: em transferência, até o comprador
 -- marcar "Chegou na loja". Devolve a situação nova de cada uma (os avisos).
-drop function if exists public.marcar_em_conferencia(uuid[]);
-create or replace function public.marcar_em_conferencia(ids uuid[])
+--
+-- A REGRA, sem a porta: o botão de Compras (marcar_em_conferencia) confere
+-- quem chama e passa a si mesmo em `quem`; o sistema das notas chega pela
+-- chave de serviço (encomendas_receber_das_notas, encomendas-sistema-notas.sql)
+-- e passa NULL. Uma regra só para os dois caminhos.
+create or replace function public.chegada_do_fornecedor(ids uuid[], quem text)
 returns table (id uuid, vendedor_id text, situacao text, mensagem_id text) language plpgsql security definer set search_path = public as $$
 declare
   diretas text[] := (select c.lojas_que_recebem from public.config_compras c);
   mudaram uuid[];
   ms text[];
 begin
-  if not public.posso_atender_fila() then
-    raise exception 'Só Compras ou TI marcam a chegada' using errcode = '42501';
-  end if;
   with u as (
     update public.encomendas e
        set situacao        = case when e.loja is null or e.loja = any(diretas) then 'em_conferencia' else 'em_transferencia' end,
            conferencia_em  = case when e.loja is null or e.loja = any(diretas) then now() end,
-           conferencia_por = case when e.loja is null or e.loja = any(diretas) then public.meu_colaborador_id() end,
+           conferencia_por = case when e.loja is null or e.loja = any(diretas) then quem end,
            transferencia_em  = case when e.loja is null or e.loja = any(diretas) then null else now() end,
-           transferencia_por = case when e.loja is null or e.loja = any(diretas) then null else public.meu_colaborador_id() end
+           transferencia_por = case when e.loja is null or e.loja = any(diretas) then null else quem end
      where e.id = any(ids) and e.situacao = 'pedido_realizado'
     returning e.id
   ) select array_agg(u.id) into mudaram from u;
@@ -553,6 +554,18 @@ begin
           select * from public.avisar_encomendas(
                           array(select x.id from public.encomendas x where x.id = any(mudaram) and x.situacao = 'em_transferencia'), 'em_transferencia')) a;
   return query select * from public.mudaram_e_avisos(mudaram, ms);
+end;
+$$;
+revoke all on function public.chegada_do_fornecedor(uuid[], text) from public, anon, authenticated;
+
+drop function if exists public.marcar_em_conferencia(uuid[]);
+create or replace function public.marcar_em_conferencia(ids uuid[])
+returns table (id uuid, vendedor_id text, situacao text, mensagem_id text) language plpgsql security definer set search_path = public as $$
+begin
+  if not public.posso_atender_fila() then
+    raise exception 'Só Compras ou TI marcam a chegada' using errcode = '42501';
+  end if;
+  return query select * from public.chegada_do_fornecedor(ids, public.meu_colaborador_id());
 end;
 $$;
 revoke all on function public.marcar_em_conferencia(uuid[]) from public, anon;
@@ -651,13 +664,17 @@ grant execute on function public.marcar_entregue(uuid) to authenticated;
 -- "Problema": peça errada, faltou, avariada, preço diferente. O vendedor
 -- (a dele) ou Compras, depois do pedido. Não muda a situação: marca e espera
 -- Compras resolver (trocar, devolver, aceitar) — ou cancelar.
-create or replace function public.marcar_problema(encomenda uuid, tipo text, detalhe text)
+--
+-- A REGRA, sem a porta: marcar_problema confere quem chama e passa a si
+-- mesmo em `quem`; a divergência da conferência da nota chega pela chave de
+-- serviço (encomendas_receber_das_notas) e passa NULL.
+create or replace function public.registrar_problema(encomenda uuid, tipo text, detalhe text, quem text)
 returns text language plpgsql security definer set search_path = public as $$
 declare
   e public.encomendas%rowtype;
 begin
   select * into e from public.encomendas where id = encomenda for update;
-  if e.id is null or (e.vendedor_id is distinct from public.meu_colaborador_id() and not public.posso_atender_fila()) then
+  if e.id is null then
     raise exception 'Encomenda não encontrada';
   end if;
   if e.situacao not in ('pedido_realizado', 'em_transferencia', 'em_conferencia', 'recebida') then
@@ -670,13 +687,27 @@ begin
     raise exception 'Descreva o problema';
   end if;
   update public.encomendas
-     set problema = tipo, problema_detalhe = nullif(btrim(detalhe), ''), problema_em = now(), problema_por = public.meu_colaborador_id(),
+     set problema = tipo, problema_detalhe = nullif(btrim(detalhe), ''), problema_em = now(), problema_por = quem,
          problema_resolvido_em = null, problema_resolvido_por = null, problema_resolucao = null
    where id = e.id;
   return public.avisar_encomenda(e.id, 'problema',
             (select case tipo when 'errada' then 'Peça errada' when 'faltou' then 'Faltou peça' when 'avariada' then 'Avariada'
                               when 'preco' then 'Preço diferente' else 'Outro' end)
             || coalesce(' — ' || nullif(btrim(detalhe), ''), ''));
+end;
+$$;
+revoke all on function public.registrar_problema(uuid, text, text, text) from public, anon, authenticated;
+
+create or replace function public.marcar_problema(encomenda uuid, tipo text, detalhe text)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  e public.encomendas%rowtype;
+begin
+  select * into e from public.encomendas where id = encomenda for update;
+  if e.id is null or (e.vendedor_id is distinct from public.meu_colaborador_id() and not public.posso_atender_fila()) then
+    raise exception 'Encomenda não encontrada';
+  end if;
+  return public.registrar_problema(e.id, tipo, detalhe, public.meu_colaborador_id());
 end;
 $$;
 revoke all on function public.marcar_problema(uuid, text, text) from public, anon;

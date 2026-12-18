@@ -560,6 +560,17 @@ alter table public.mensagens
 create index if not exists mensagens_recado_da_encomenda on public.mensagens (encomenda_id, aviso_encomenda)
   where encomenda_id is not null;
 
+-- QUEM ASSINA O RECADO: quem está logado. Sem login — o sistema das notas,
+-- que entra pela chave de serviço —, quem a própria transação indicou em
+-- `conecta.recado_em_nome_de` (o comprador que fez o pedido). Só o banco
+-- grava essa variável, dentro de encomendas_receber_das_notas
+-- (encomendas-sistema-notas.sql); logado, ela nunca vale.
+create or replace function public.autor_do_recado()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(public.meu_colaborador_id(), nullif(current_setting('conecta.recado_em_nome_de', true), ''));
+$$;
+revoke all on function public.autor_do_recado() from public, anon, authenticated;
+
 create or replace function public.conversa_com_compras(vendedor text)
 returns text language plpgsql security definer set search_path = public as $$
 declare
@@ -573,7 +584,7 @@ begin
   select alvo, c.id from public.colaboradores c
    -- E quem está fazendo o passo (TI também atende a fila): o recado sai
    -- com o nome dele, e sem participar ele nem leria o recado para a notificação
-   where c.id = vendedor or (c.setor = 'Compras' and c.ativo) or c.id = public.meu_colaborador_id()
+   where c.id = vendedor or (c.setor = 'Compras' and c.ativo) or c.id = public.autor_do_recado()
   on conflict do nothing;
   return alvo;
 end;
@@ -591,7 +602,7 @@ begin
   -- Só daqui as colunas do recado passam (recado_so_pelo_banco)
   perform set_config('conecta.escrevendo_recado', 'sim', true);
   insert into public.mensagens (id, conversa_id, remetente_id, tipo, texto, cotacao_codigo, encomenda_id, encomenda_ids, aviso_encomenda)
-  values (novo, alvo, public.meu_colaborador_id(), 'texto', texto, cotacao, ids[1], ids, aviso);
+  values (novo, alvo, public.autor_do_recado(), 'texto', texto, cotacao, ids[1], ids, aviso);
   perform set_config('conecta.escrevendo_recado', '', true);
   update public.conversas set atualizado_em = now() where id = alvo;
   return novo;
