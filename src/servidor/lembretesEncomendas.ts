@@ -18,6 +18,7 @@
  */
 import type { Lembrete } from './lembretes';
 import { conversaComCompras } from '../servicos/conversaComCompras';
+import type { SecaoDestino } from '../servicos/destinoDoAviso';
 import { hojeEmBrasilia } from '../servicos/apuracaoDoDia';
 
 export const HORAS_PARA_O_RECEBI = 4;
@@ -108,7 +109,14 @@ export const planejarLembretesDeEncomendas = (encomendas: EncomendaParaLembrar[]
     colaboradorId,
     dados: { mensagemId: `lembrete-encomenda-${assunto}-${colaboradorId}`, ehGrupo: 'true', remetente: 'Encomendas', ...dados },
   });
+  /*
+    O DESTINO DO TOQUE, que a enviar-aviso confere: o vendedor vai à conversa
+    dele com Compras (a única conversa que um lembrete abre); o Gerente e
+    Compras, à aba do cotador. Sem destino aceito, o lembrete é recusado
+    lá, calado. Foi assim de 27/10 a 18/12/2026.
+  */
   const naConversaDele = (vendedor: string) => ({ tipo: 'conversa', conversaId: conversaComCompras(vendedor) });
+  const naSecao = (secao: SecaoDestino) => ({ tipo: 'secao', conversaId: secao });
 
   // VENDEDOR: o "Recebi" esquecido
   const semRecebi = encomendas.filter((e) => e.situacao === 'em_conferencia' && naJanela(e.conferenciaEm, HORAS_PARA_O_RECEBI, agora));
@@ -131,6 +139,7 @@ export const planejarLembretesDeEncomendas = (encomendas: EncomendaParaLembrar[]
       if (!deOutros.length) continue;
       lembretes.push(
         aviso(g.id, 'gerente', {
+          ...naSecao('encomendas'),
           conversa: 'Peça parada na loja',
           texto: `${pecas(deOutros)} em conferência há mais de 1 dia sem o "Recebi" do vendedor. Você pode confirmar em Encomendas.`,
         })
@@ -166,7 +175,7 @@ export const planejarLembretesDeEncomendas = (encomendas: EncomendaParaLembrar[]
     ].filter(Boolean);
     if (partes.length) {
       for (const c of ativas.filter((p) => p.setor === 'Compras')) {
-        lembretes.push(aviso(c.id, 'compras', { conversa: 'Encomendas do dia', texto: `Encomendas: ${partes.join(' · ')}.` }));
+        lembretes.push(aviso(c.id, 'compras', { ...naSecao('painel_compras'), conversa: 'Encomendas do dia', texto: `Encomendas: ${partes.join(' · ')}.` }));
       }
     }
   }

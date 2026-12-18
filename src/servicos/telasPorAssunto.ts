@@ -398,6 +398,9 @@ export const TELA_DO_DESTINO: Record<string, TelaId> = {
   meus_holerites: 'meus_documentos',
   minhas_advertencias: 'meus_documentos',
   meus_espelhos: 'meus_documentos',
+  // A aba certa do cotador quem escolhe é o App (PARTE_DO_COTADOR_DA_SECAO)
+  encomendas: 'ferramentas',
+  painel_compras: 'ferramentas',
 };
 
 /** Os atalhos do painel do RH ("Assinar →", "Ver quem →"), pela seção de lá. */

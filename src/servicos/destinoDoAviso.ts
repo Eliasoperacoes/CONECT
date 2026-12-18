@@ -18,6 +18,8 @@ export const SECOES_DESTINO = [
   'meus_holerites',
   'minhas_advertencias',
   'meus_espelhos',
+  'encomendas',
+  'painel_compras',
 ] as const;
 
 /**
@@ -26,10 +28,18 @@ export const SECOES_DESTINO = [
  * abrem a aba Eu com a folha certa: o holerite publicado, o documento
  * para dar ciência, e os lembretes diários de cada um. `meus_espelhos`
  * abre o espelho de ponto do mês fechado, para conferir e assinar.
+ * `encomendas` e `painel_compras` abrem essas abas do cotador: o lembrete
+ * do Gerente (peça parada na loja) e o resumo das 9h de Compras.
  */
 export type SecaoDestino = (typeof SECOES_DESTINO)[number];
 
-export const ehSecaoDestino = (valor: unknown): valor is SecaoDestino =>
+/** A aba do cotador que cada seção das encomendas abre (`IdParteDaFerramenta`). */
+export const PARTE_DO_COTADOR_DA_SECAO: Partial<Record<SecaoDestino, 'encomendas' | 'painel'>> = {
+  encomendas: 'encomendas',
+  painel_compras: 'painel',
+};
+
+export const ehSecaoDestino =(valor: unknown): valor is SecaoDestino =>
   (SECOES_DESTINO as readonly unknown[]).includes(valor);
 
 export type DestinoNotificacao =

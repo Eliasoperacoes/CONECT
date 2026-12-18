@@ -605,7 +605,9 @@ desligada, responde 503 e nada muda.
    **`receber-situacao-encomendas`**, colar o `index.ts` gerado. **Desligar
    "Verify JWT"**: quem chama é o sistema das notas, pela chave.
 4. **Publicar de novo a `enviar-aviso`** (ganhou o caminho "recados do
-   servidor"; ver abaixo).
+   servidor"; ver abaixo) **e a `lembrar-pendencias`** (ver "Os lembretes
+   das encomendas não chegavam", abaixo). As duas podem ir antes do resto:
+   a correção dos lembretes não depende da integração.
 5. **Ligar** (quando o envio do CONECTA para lá estiver pronto):
    `update public.config_compras set integracao_notas_ligada = true;`.
    Desligar é o mesmo `update` com `false`, sem publicar nada.
@@ -620,6 +622,17 @@ Compras. Se o aviso falhar, a encomenda já mudou e o recado está no chat:
 a resposta ao sistema das notas não muda, e o erro fica em *Logs*.
 
 Ainda não faz: mandar as encomendas para o sistema das notas (parte 2).
+
+**Os lembretes das encomendas não chegavam (achado em 18/12/2026).** De
+27/10 a 18/12, os lembretes de hora em hora (vendedor sem o "Recebi",
+peça recebida sem "Entregue", gerente, resumo das 9h de Compras) iam à
+`enviar-aviso` com um destino que ela recusava, e a contagem só mostrava
+os entregues. A `conferir-lembretes-encomendas.sql` mostrou 1 planejado e
+0 entregue às 11h de 18/12. Agora o vendedor vai à conversa dele com
+Compras (a única conversa que um lembrete abre), o Gerente à aba
+Encomendas e Compras ao Painel; a resposta da `lembrar-pendencias` traz
+`recusados`, e recusa vira erro em *Logs*. Pede publicar de novo a
+`enviar-aviso` e a `lembrar-pendencias`.
 
 ### A marcação original (`marcacao-original.sql`, 07/10/2026)
 

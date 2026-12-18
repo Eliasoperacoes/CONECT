@@ -1,5 +1,12 @@
 /**
- * O AVISO DO RECADO QUE NASCEU NO SERVIDOR — executando a `enviar-aviso` de verdade
+ * OS AVISOS DAS ENCOMENDAS — executando a `enviar-aviso` de verdade
+ *
+ * Duas partes: o recado que nasceu no servidor (sistema das notas) e os
+ * lembretes de hora em hora (lembretesEncomendas.ts). Os lembretes saíam
+ * com um destino que a enviar-aviso recusava, calada, de 27/10 a
+ * 18/12/2026: o contrato abaixo planeja cada tipo e entrega de verdade.
+ *
+ * O RECADO QUE NASCEU NO SERVIDOR
  *
  * Mesma montagem de `avisoDoRh.test.ts`: o arquivo que o Elias cola no
  * painel, rodando no Bun com `Deno`, banco, Google e Firebase de mentira.
@@ -107,8 +114,9 @@ beforeEach(() => {
       { id: 'caio', nome: 'Caio Compras', loja: 'Pirassununga', auth_user_id: 'auth-caio', ativo: true },
       { id: 'vera', nome: 'Vera Vendas', loja: 'Porto Ferreira', auth_user_id: 'auth-vera', ativo: true },
       { id: 'iris', nome: 'Iris Compras', loja: 'Pirassununga', auth_user_id: 'auth-iris', ativo: true },
+      { id: 'gil', nome: 'Gil Gerente', loja: 'Pirassununga', auth_user_id: 'auth-gil', ativo: true },
     ],
-    aparelhos: ['caio', 'vera', 'iris'].map((c) => ({ token: `token-${c}`, colaborador_id: c })),
+    aparelhos: ['caio', 'vera', 'iris', 'gil'].map((c) => ({ token: `token-${c}`, colaborador_id: c })),
     conversas: [
       { id: 'compras-vera', tipo: 'grupo', nome: 'Compras · Vera', apenas_gestores_publicam: false },
       { id: 'grupo-balcao', tipo: 'grupo', nome: 'Balcão', apenas_gestores_publicam: false },
@@ -210,11 +218,81 @@ test('o mesmo id repetido toca uma vez; mais de 100 ids, só os 100 primeiros', 
   expect(await r2.json()).toEqual({ pedidos: 100, entregues: 0, recusados: 100 });
 });
 
-test('a entrega agendada continua sem abrir conversa (o caminho novo não afrouxou o velho)', async () => {
+test('a entrega agendada não abre uma conversa qualquer (o caminho novo não afrouxou o velho)', async () => {
   const r = await chamar(
-    { entregaAgendada: [{ colaboradorId: 'vera', dados: { tipo: 'conversa', conversaId: 'compras-vera', texto: 't' } }] },
+    { entregaAgendada: [{ colaboradorId: 'vera', dados: { tipo: 'conversa', conversaId: 'grupo-balcao', texto: 't' } }] },
     comSegredo
   );
   expect(await r.json()).toEqual({ pedidos: 1, entregues: 0, recusados: 1 });
   expect(entregas).toEqual([]);
+});
+
+// ------------------------------------------------------------------
+// OS LEMBRETES DE HORA EM HORA
+// ------------------------------------------------------------------
+
+const lembretes = await import('../servidor/lembretesEncomendas');
+const { conversaComCompras } = await import('./conversaComCompras');
+const { destinoDoPush } = await import('./pushNativo');
+
+/** Uma rodada que planeja os quatro tipos: Recebi, Gerente, Entregue e o resumo das 9h. */
+const todosOsTipos = () => {
+  const pessoas = [
+    { id: 'vera', setor: 'Balcão', loja: 'Pirassununga', nivel: 1 },
+    { id: 'gil', setor: 'Gerência', loja: 'Pirassununga', nivel: 3 },
+    { id: 'caio', setor: 'Compras', loja: 'Pirassununga', nivel: 1 },
+  ];
+  const enc = (o: Record<string, unknown>) => ({
+    id: 'x', codigo: 'PECA-TESTE', quantidade: 1, situacao: 'em_conferencia', vendedorId: 'vera', loja: 'Pirassununga',
+    criadaEm: '2026-10-20T10:00:00-03:00', conferenciaEm: null, recebidaEm: null, previsaoChegada: null,
+    problemaAberto: false, desistiuSemDestino: false, ...o,
+  });
+  const lista = [
+    enc({ id: 'a', conferenciaEm: '2026-10-26T05:00:00-03:00' }),
+    enc({ id: 'b', conferenciaEm: '2026-10-25T09:00:00-03:00' }),
+    enc({ id: 'c', situacao: 'recebida', recebidaEm: '2026-10-19T08:15:00-03:00' }),
+    enc({ id: 'd', situacao: 'recebida', problemaAberto: true }),
+  ];
+  const l = lembretes.planejarLembretesDeEncomendas(lista as any, pessoas, new Date('2026-10-26T09:00:20-03:00'));
+  expect(l.map((x) => x.dados.mensagemId.split('-')[2]).sort()).toEqual(['compras', 'entrega', 'gerente', 'recebi']);
+  return l;
+};
+
+test('CONTRATO: todo lembrete das encomendas é aceito pela enviar-aviso e toca no celular', async () => {
+  const l = todosOsTipos();
+  const r = await chamar({ entregaAgendada: l }, comSegredo);
+  expect(await r.json()).toEqual({ pedidos: 4, entregues: 4, recusados: 0 });
+  expect(quemRecebeu()).toEqual(['caio', 'gil', 'vera', 'vera']);
+});
+
+test('o toque de cada lembrete leva a algum lugar no aparelho', () => {
+  const destinos = Object.fromEntries(todosOsTipos().map((x) => [x.dados.mensagemId.split('-')[2], destinoDoPush(x.dados)]));
+  expect(destinos).toEqual({
+    recebi: { tipo: 'conversa', conversaId: conversaComCompras('vera') },
+    entrega: { tipo: 'conversa', conversaId: conversaComCompras('vera') },
+    gerente: { tipo: 'secao', secao: 'encomendas' },
+    compras: { tipo: 'secao', secao: 'painel_compras' },
+  });
+});
+
+test('o lembrete só abre a conversa da própria pessoa com Compras, e sem vale de resposta', async () => {
+  const lembrete = (colaboradorId: string, conversaId: string) => ({
+    colaboradorId,
+    dados: { tipo: 'conversa', conversaId, mensagemId: 'm', remetente: 'Encomendas', texto: 't', conversa: 'c', ehGrupo: 'true' },
+  });
+  const r = await chamar(
+    {
+      entregaAgendada: [
+        lembrete('vera', conversaComCompras('vera')),
+        lembrete('vera', conversaComCompras('iris')),
+        lembrete('vera', 'grupo-balcao'),
+        lembrete('vera', 'compras-'),
+      ],
+    },
+    comSegredo
+  );
+  expect(await r.json()).toEqual({ pedidos: 4, entregues: 1, recusados: 3 });
+  expect(quemRecebeu()).toEqual(['vera']);
+  expect(entregas[0].data.vale).toBeUndefined();
+  expect(entregas[0].data.respostaUrl).toBeUndefined();
 });

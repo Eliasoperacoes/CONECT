@@ -1233,6 +1233,7 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
     dados: { mensagemId: `lembrete-encomenda-${assunto}-${colaboradorId}`, ehGrupo: "true", remetente: "Encomendas", ...dados }
   });
   const naConversaDele = (vendedor) => ({ tipo: "conversa", conversaId: conversaComCompras(vendedor) });
+  const naSecao = (secao) => ({ tipo: "secao", conversaId: secao });
   const semRecebi = encomendas.filter((e) => e.situacao === "em_conferencia" && naJanela(e.conferenciaEm, HORAS_PARA_O_RECEBI, agora));
   for (const [vendedor, suas] of porPessoa2(semRecebi, (e) => e.vendedorId)) {
     if (!ativo.has(vendedor))
@@ -1250,6 +1251,7 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
       if (!deOutros.length)
         continue;
       lembretes.push(aviso(g.id, "gerente", {
+        ...naSecao("encomendas"),
         conversa: "Peça parada na loja",
         texto: `${pecas(deOutros)} em conferência há mais de 1 dia sem o "Recebi" do vendedor. Você pode confirmar em Encomendas.`
       }));
@@ -1279,7 +1281,7 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
     ].filter(Boolean);
     if (partes.length) {
       for (const c of ativas.filter((p) => p.setor === "Compras")) {
-        lembretes.push(aviso(c.id, "compras", { conversa: "Encomendas do dia", texto: `Encomendas: ${partes.join(" · ")}.` }));
+        lembretes.push(aviso(c.id, "compras", { ...naSecao("painel_compras"), conversa: "Encomendas do dia", texto: `Encomendas: ${partes.join(" · ")}.` }));
       }
     }
   }
@@ -1476,6 +1478,7 @@ var criarLeitor = () => {
 var POR_ENTREGA = 500;
 var entregar = async (segredo, lembretes) => {
   let entregues = 0;
+  let recusados = 0;
   for (let i = 0;i < lembretes.length; i += POR_ENTREGA) {
     const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/enviar-aviso`, {
       method: "POST",
@@ -1488,9 +1491,13 @@ var entregar = async (segredo, lembretes) => {
     });
     if (!r.ok)
       throw new Error(`enviar-aviso respondeu ${r.status}: ${await r.text()}`);
-    entregues += (await r.json()).entregues || 0;
+    const resposta = await r.json();
+    entregues += resposta.entregues || 0;
+    recusados += resposta.recusados || 0;
   }
-  return entregues;
+  if (recusados)
+    console.error(`A enviar-aviso recusou ${recusados} de ${lembretes.length} lembretes.`);
+  return { entregues, recusados };
 };
 var COLUNAS_DO_ALERTA = "id,nome,login,cargo,setor,loja,nivel,responsavel_id,data_admissao,carga_horaria_diaria_minutos,turno,horario_proprio,carga_semanal_minutos,trabalha_sabado,tem_intervalo,ativo";
 var alertarSemBater = async (segredo, simular) => {
@@ -1523,8 +1530,8 @@ var alertarSemBater = async (segredo, simular) => {
       seriaEnviado: alertas.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`)
     });
   }
-  const entregues = alertas.length ? await entregar(segredo, alertas) : 0;
-  return responder({ ok: true, hoje, alertas: alertas.length, entregues });
+  const entrega = alertas.length ? await entregar(segredo, alertas) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, hoje, alertas: alertas.length, ...entrega });
 };
 var lembrarEncomendas = async (segredo, simular) => {
   const { ler } = criarLeitor();
@@ -1550,8 +1557,8 @@ var lembrarEncomendas = async (segredo, simular) => {
   if (simular) {
     return responder({ simulacao: true, encomendas: encomendas.length, lembretes: lembretes.length, seriaEnviado: lembretes.map((l) => `${l.colaboradorId} · ${l.dados.texto}`) });
   }
-  const entregues = lembretes.length ? await entregar(segredo, lembretes) : 0;
-  return responder({ ok: true, encomendas: encomendas.length, lembretes: lembretes.length, entregues });
+  const entrega = lembretes.length ? await entregar(segredo, lembretes) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, encomendas: encomendas.length, lembretes: lembretes.length, ...entrega });
 };
 Deno.serve(async (req) => {
   const segredo = Deno.env.get("APURAR_SEGREDO");
@@ -1633,8 +1640,8 @@ Deno.serve(async (req) => {
         seriaEnviado: lembretes.map((l) => `${nomes.get(l.colaboradorId) || l.colaboradorId} · ${l.dados.conversa} · ${l.dados.texto}`)
       });
     }
-    const entregues = await entregar(segredo, lembretes);
-    return responder({ ok: true, lidos, lembretes: lembretes.length, entregues });
+    const entrega = await entregar(segredo, lembretes);
+    return responder({ ok: true, lidos, lembretes: lembretes.length, ...entrega });
   } catch (erro) {
     console.error("Lembretes do dia:", erro);
     return responder({ erro: erro instanceof Error ? erro.message : String(erro) }, 500);

@@ -47,9 +47,14 @@ declare const Deno: {
 /** Quantos lembretes por pedido à `enviar-aviso` — o teto dela. */
 const POR_ENTREGA = 500;
 
-/** Entrega pela `enviar-aviso`, onde mora o Firebase. Devolve quantos chegaram. */
-const entregar = async (segredo: string, lembretes: Lembrete[]): Promise<number> => {
+/**
+ * Entrega pela `enviar-aviso`, onde mora o Firebase. Devolve quantos chegaram
+ * e quantos ela RECUSOU: sem os recusados na resposta, os lembretes das
+ * encomendas foram recusados calados de 27/10 a 18/12/2026.
+ */
+const entregar = async (segredo: string, lembretes: Lembrete[]): Promise<{ entregues: number; recusados: number }> => {
   let entregues = 0;
+  let recusados = 0;
   for (let i = 0; i < lembretes.length; i += POR_ENTREGA) {
     const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/enviar-aviso`, {
       method: 'POST',
@@ -61,9 +66,12 @@ const entregar = async (segredo: string, lembretes: Lembrete[]): Promise<number>
       body: JSON.stringify({ entregaAgendada: lembretes.slice(i, i + POR_ENTREGA) }),
     });
     if (!r.ok) throw new Error(`enviar-aviso respondeu ${r.status}: ${await r.text()}`);
-    entregues += ((await r.json()) as { entregues?: number }).entregues || 0;
+    const resposta = (await r.json()) as { entregues?: number; recusados?: number };
+    entregues += resposta.entregues || 0;
+    recusados += resposta.recusados || 0;
   }
-  return entregues;
+  if (recusados) console.error(`A enviar-aviso recusou ${recusados} de ${lembretes.length} lembretes.`);
+  return { entregues, recusados };
 };
 
 /**
@@ -113,8 +121,8 @@ const alertarSemBater = async (segredo: string, simular: boolean): Promise<Respo
       seriaEnviado: alertas.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`),
     });
   }
-  const entregues = alertas.length ? await entregar(segredo, alertas) : 0;
-  return responder({ ok: true, hoje, alertas: alertas.length, entregues });
+  const entrega = alertas.length ? await entregar(segredo, alertas) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, hoje, alertas: alertas.length, ...entrega });
 };
 
 /**
@@ -154,8 +162,8 @@ const lembrarEncomendas = async (segredo: string, simular: boolean): Promise<Res
   if (simular) {
     return responder({ simulacao: true, encomendas: encomendas.length, lembretes: lembretes.length, seriaEnviado: lembretes.map((l) => `${l.colaboradorId} · ${l.dados.texto}`) });
   }
-  const entregues = lembretes.length ? await entregar(segredo, lembretes) : 0;
-  return responder({ ok: true, encomendas: encomendas.length, lembretes: lembretes.length, entregues });
+  const entrega = lembretes.length ? await entregar(segredo, lembretes) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, encomendas: encomendas.length, lembretes: lembretes.length, ...entrega });
 };
 
 Deno.serve(async (req) => {
@@ -289,9 +297,9 @@ Deno.serve(async (req) => {
       });
     }
 
-    const entregues = await entregar(segredo, lembretes);
+    const entrega = await entregar(segredo, lembretes);
 
-    return responder({ ok: true, lidos, lembretes: lembretes.length, entregues });
+    return responder({ ok: true, lidos, lembretes: lembretes.length, ...entrega });
   } catch (erro) {
     console.error('Lembretes do dia:', erro);
     return responder({ erro: erro instanceof Error ? erro.message : String(erro) }, 500);

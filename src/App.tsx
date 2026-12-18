@@ -77,6 +77,7 @@ import {
   type DestinoNotificacao,
   type SecaoDestino,
 } from './servicos/centralDeNotificacoes';
+import { PARTE_DO_COTADOR_DA_SECAO } from './servicos/destinoDoAviso';
 import { pedirFolhaDoMeuRH, FOLHA_DA_SECAO } from './servicos/folhaPedida';
 import { pedirComprovante } from './servicos/comprovantePedido';
 import { ModalNovaConversa } from './componentes/ModalNovaConversa';
@@ -1576,6 +1577,13 @@ export default function App() {
       setConversaAtivaId(null);
       setAbaAtiva('ponto');
       pedirComprovante(destino.registroId);
+      return;
+    }
+
+    // Os lembretes das encomendas: a aba do cotador, pelo mesmo caminho do "Abrir cotação" do chat
+    const parteDoCotador = PARTE_DO_COTADOR_DA_SECAO[destino.secao];
+    if (parteDoCotador) {
+      abrirNoCotador(parteDoCotador);
       return;
     }
 

@@ -582,6 +582,18 @@ const MAXIMO_DA_ENTREGA_AGENDADA = 500;
 const TIPOS_DA_ENTREGA_AGENDADA = ['secao', 'publicacao'];
 
 /**
+ * A ÚNICA CONVERSA QUE UM LEMBRETE ABRE: a da própria pessoa com Compras
+ * (o mesmo id de `conversaComCompras.ts` e do banco). É onde estão os
+ * recados das encomendas dela, com os botões. Qualquer outra conversa é
+ * recusada, e o lembrete não leva vale de resposta.
+ *
+ * Os lembretes das encomendas saíam como conversa desde 27/10/2026 e eram
+ * recusados aqui, calados (Elias, 18/12/2026).
+ */
+const conversaDoLembrete = (colaboradorId: string, conversaId: unknown): boolean =>
+  conversaId === `compras-${colaboradorId}`;
+
+/**
  * Os recados de um lote do sistema das notas: um por vendedor na chegada,
  * um por encomenda no problema. Quem chama manda de 100 em 100.
  */
@@ -669,8 +681,8 @@ Deno.serve(async (req) => {
   // onde mora o Firebase. Sem sessão — prova quem é pelo segredo dos
   // agendamentos, o mesmo da apuração da madrugada.
   //
-  // Só leva a SEÇÃO ou a PUBLICAÇÃO como destino: um lembrete não abre
-  // conversa nem carrega vale de resposta.
+  // Leva a SEÇÃO ou a PUBLICAÇÃO como destino. Conversa, só a da própria
+  // pessoa com Compras (`conversaDoLembrete`), e nunca com vale de resposta.
   // =============================================================
   if (Array.isArray(pedido.entregaAgendada)) {
     const segredo = Deno.env.get('APURAR_SEGREDO');
@@ -685,7 +697,10 @@ Deno.serve(async (req) => {
       const i = (item ?? {}) as Record<string, unknown>;
       const colaboradorId = String(i.colaboradorId || '');
       const dados = (i.dados ?? {}) as Record<string, unknown>;
-      if (!colaboradorId || !TIPOS_DA_ENTREGA_AGENDADA.includes(String(dados.tipo))) {
+      const destinoAceito =
+        TIPOS_DA_ENTREGA_AGENDADA.includes(String(dados.tipo)) ||
+        (dados.tipo === 'conversa' && conversaDoLembrete(colaboradorId, dados.conversaId));
+      if (!colaboradorId || !destinoAceito) {
         recusados++;
         continue;
       }

@@ -44,6 +44,8 @@ let tratar: (req: Request) => Promise<Response>;
 let semTabelaDeAssinaturas = false;
 let entregas: Array<{ cabecalhos: Record<string, string>; corpo: any }> = [];
 let lidas: string[] = [];
+/** Quantos lembretes a enviar-aviso de mentira recusa em cada entrega. */
+let recusaDaEnviarAviso = 0;
 
 const ANA = {
   id: 'ana', nome: 'Ana', login: 'ana', cargo: 'Balconista', setor: 'Balcão', loja: 'Pirassununga', nivel: 1,
@@ -75,7 +77,8 @@ beforeAll(async () => {
     if (url.includes('/functions/v1/enviar-aviso')) {
       const corpo = JSON.parse(String(init.body));
       entregas.push({ cabecalhos, corpo });
-      return new Response(JSON.stringify({ pedidos: corpo.entregaAgendada.length, entregues: corpo.entregaAgendada.length, recusados: 0 }));
+      const n = corpo.entregaAgendada.length;
+      return new Response(JSON.stringify({ pedidos: n, entregues: n - recusaDaEnviarAviso, recusados: recusaDaEnviarAviso }));
     }
     lidas.push(url);
     const tabela = new URL(url).pathname.split('/').pop();
@@ -109,6 +112,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  recusaDaEnviarAviso = 0;
   entregas = [];
   lidas = [];
   semTabelaDeAssinaturas = false;
@@ -186,4 +190,18 @@ test('?semBater=1: o alerta de quem não bateu, sem baixar as fotos', async () =
   } finally {
     setSystemTime(new Date('2026-10-10T12:00:00.000Z'));
   }
+});
+
+test('o que a enviar-aviso recusou aparece na resposta e no registro — não fica calado', async () => {
+  recusaDaEnviarAviso = 1;
+  const registro: string[] = [];
+  const original = console.error;
+  console.error = (...a: unknown[]) => void registro.push(a.map(String).join(' '));
+  try {
+    const r = await pedir('', 'segredo');
+    expect(await r.json()).toMatchObject({ ok: true, lembretes: 3, entregues: 2, recusados: 1 });
+  } finally {
+    console.error = original;
+  }
+  expect(registro.join('\n')).toContain('recusou 1 de 3');
 });
