@@ -21,13 +21,17 @@ import {
   encomendasPeloSupabase,
   ouvirEmRajada,
   esperaCompras,
+  lerCodigoRsys,
   lerPedidoMinimo,
   marcadasDaColuna,
+  notaDaEncomenda,
   precoVencido,
+  situacaoDoEnvio,
   ROTULO_DO_PROBLEMA,
   type ColunaDoFornecedor,
   type ConfiguracaoDeCompras,
   type EncomendaDeCompras,
+  type IntegracaoNotas,
   type SituacaoDaEncomenda,
 } from '../servicos/encomendas';
 import { EstadoVazio, FiltroSegmentado, classeDoBotao } from './PadraoWeb';
@@ -54,6 +58,7 @@ const LinhaDaEncomenda: React.FC<{
 }> = ({ e, marcada, aoMarcar, aoCancelar, quando }) => {
   const [cancelando, setCancelando] = useState(false);
   const [motivo, setMotivo] = useState('');
+  const nota = notaDaEncomenda(e);
   return (
     <li className="px-3 py-2.5">
       <div className="flex items-start gap-2.5">
@@ -81,11 +86,13 @@ const LinhaDaEncomenda: React.FC<{
           </span>
           <span className="block truncate text-[11px] text-[var(--c-texto-3)]">
             {e.nome_do_vendedor ?? '—'} · {e.loja ?? '—'} · {quando}
+            {nota?.nf && ` · NF ${nota.nf}`}
             {e.observacao && <span className="text-[var(--c-texto-2)]"> · {e.observacao}</span>}
           </span>
-          {/* O que pede atenção antes do passo: preço vencido (24 h), problema, desistência */}
-          {(e.situacao === 'encomendada' && precoVencido(e)) || (e.problema && !e.problema_resolvido_em) || e.desistiu_em ? (
+          {/* O que pede atenção antes do passo: preço vencido (24 h), problema, desistência, veio menos */}
+          {(e.situacao === 'encomendada' && precoVencido(e)) || (e.problema && !e.problema_resolvido_em) || e.desistiu_em || nota?.parcial ? (
             <span className="mt-1 flex flex-wrap gap-1">
+              {nota?.parcial && <Selo tom="atencao">{nota.parcial}</Selo>}
               {e.situacao === 'encomendada' && precoVencido(e) && <Selo tom="atencao">Preço com mais de 24 h · confira</Selo>}
               {e.problema && !e.problema_resolvido_em && (
                 <Selo tom="erro">
@@ -259,11 +266,79 @@ const ColunaDoPedido: React.FC<{
 };
 
 /** Configurações: o horário de corte e o pedido mínimo de cada fornecedor. */
+/** O sistema das notas: como está o envio e o código RSYS de cada fornecedor (vai junto com a encomenda). */
+const SistemaDasNotas: React.FC<{
+  notas: IntegracaoNotas;
+  codigos: Record<string, string>;
+  setCodigos: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  campo: string;
+  gravar: (acao: () => Promise<void>, ok: string) => Promise<void>;
+  servico: ReturnType<typeof encomendasPeloSupabase>;
+}> = ({ notas, codigos, setCodigos, campo, gravar, servico }) => {
+  const s = situacaoDoEnvio(notas);
+  const cor = s.tom === 'erro' ? 'var(--c-erro)' : s.tom === 'ok' ? 'var(--c-ok)' : 'var(--c-texto-3)';
+  return (
+    <section className="rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)] lg:col-span-2">
+      <div className="px-4 pt-4">
+        <h2 className="text-sm font-extrabold text-[var(--c-texto)]">Sistema das notas</h2>
+        <p className="mt-1 flex items-center gap-2 text-xs" role="status" style={{ color: s.tom === 'erro' ? cor : undefined }}>
+          <span className="h-[7px] w-[7px] flex-shrink-0 rounded-full" style={{ background: cor }} aria-hidden />
+          <span className={s.tom === 'erro' ? 'font-semibold' : 'text-[var(--c-texto-2)]'}>
+            {s.texto}
+            {notas.ligada && notas.desde && s.tom !== 'erro' && ` · encomendas pedidas desde ${quandoCurto(notas.desde)}`}
+          </span>
+        </p>
+        <p className="mt-2 text-xs text-[var(--c-texto-3)]">
+          O código do fornecedor no RSYS vai junto com cada encomenda, para o sistema das notas achar a peça quando a nota chegar. Letras e números, como aparece no RSYS.
+        </p>
+      </div>
+      <ul className="mt-3 grid border-t border-[var(--c-borda)] md:grid-cols-2">
+        {notas.fornecedores.map((f) => {
+          const valor = lerCodigoRsys(codigos[f.chave] ?? '');
+          const mudou = valor !== undefined && valor !== (f.codigo_rsys ?? null);
+          return (
+            <li key={f.chave} className="flex items-center justify-between gap-3 border-[var(--c-borda)] px-4 py-2.5 [&:not(:first-child)]:border-t md:[&:nth-child(2)]:border-t-0 md:odd:border-r">
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-bold text-[var(--c-texto)]">{f.nome}</span>
+                {!f.codigo_rsys && <span className="block text-[11px] text-[var(--c-atencao)]">sem código</span>}
+              </span>
+              <span className="flex items-center gap-2">
+                <input
+                  aria-label={`Código RSYS da ${f.nome}`}
+                  autoCapitalize="characters"
+                  maxLength={20}
+                  placeholder="ex.: F123"
+                  className={`${campo} w-28 ${valor === undefined ? 'border-[var(--c-erro)]' : ''}`}
+                  value={codigos[f.chave] ?? ''}
+                  onChange={(e) => setCodigos((c) => ({ ...c, [f.chave]: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  className={classeDoBotao.secundario}
+                  disabled={!mudou}
+                  onClick={() =>
+                    void gravar(() => servico.alterarCodigoRsys(f.chave, valor ?? null), valor ? `Código RSYS da ${f.nome}: ${valor}` : `Código RSYS da ${f.nome} apagado`)
+                  }
+                >
+                  Salvar
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+};
+
 const Configuracoes: React.FC<{ servico: ReturnType<typeof encomendasPeloSupabase> }> = ({ servico }) => {
   const [config, setConfig] = useState<ConfiguracaoDeCompras | null>(null);
   const [corte, setCorte] = useState('');
   const [minimos, setMinimos] = useState<Record<string, string>>({});
   const [aviso, setAviso] = useState('');
+  // A integração com o sistema das notas: nula enquanto o SQL não rodou (a seção nem aparece)
+  const [notas, setNotas] = useState<IntegracaoNotas | null>(null);
+  const [codigos, setCodigos] = useState<Record<string, string>>({});
 
   const carregar = useCallback(() => {
     servico
@@ -274,6 +349,13 @@ const Configuracoes: React.FC<{ servico: ReturnType<typeof encomendasPeloSupabas
         setMinimos(Object.fromEntries(c.fornecedores.map((f) => [f.chave, f.pedido_minimo.toFixed(2).replace('.', ',')])));
       })
       .catch((e) => setAviso((e as Error).message));
+    servico
+      .integracaoNotas()
+      .then((i) => {
+        setNotas(i);
+        setCodigos(Object.fromEntries((i?.fornecedores ?? []).map((f) => [f.chave, f.codigo_rsys ?? ''])));
+      })
+      .catch(() => setNotas(null));
   }, [servico]);
   useEffect(carregar, [carregar]);
 
@@ -343,6 +425,8 @@ const Configuracoes: React.FC<{ servico: ReturnType<typeof encomendasPeloSupabas
           })}
         </ul>
       </section>
+
+      {notas && <SistemaDasNotas notas={notas} codigos={codigos} setCodigos={setCodigos} campo={campo} gravar={gravar} servico={servico} />}
 
       {aviso && (
         <p role="status" className="text-sm text-[var(--c-texto-2)] lg:col-span-2">

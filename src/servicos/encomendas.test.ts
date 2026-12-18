@@ -3,8 +3,8 @@
  * conta de cada coluna contra o pedido mínimo, o prazo de cancelamento e as
  * mensagens do chat — que nunca levam o custo nem o cliente.
  */
-import { test, expect } from 'bun:test';
-import { colunasPorFornecedor, fornecedoresDoPainel, acoesDoPainel, podeCancelar, avisoDaMensagem, marcadasDaColuna, lerPedidoMinimo, precisaLerDeNovo, ouvirEmRajada, precoVencido, entraAmanha, resumoDoPainel, type EncomendaDeCompras } from './encomendas';
+import { test, expect, describe } from 'bun:test';
+import { colunasPorFornecedor, fornecedoresDoPainel, acoesDoPainel, podeCancelar, avisoDaMensagem, marcadasDaColuna, lerPedidoMinimo, precisaLerDeNovo, ouvirEmRajada, precoVencido, entraAmanha, resumoDoPainel, notaDaEncomenda, lerCodigoRsys, situacaoDoEnvio, type EncomendaDeCompras } from './encomendas';
 
 const enc = (o: Partial<EncomendaDeCompras>): EncomendaDeCompras => ({
   id: 'e1', codigo: 'OC90', origem: 'b2b', fornecedor_chave: 'roles', fornecedor_nome: 'Roles', pedido_minimo: 150,
@@ -205,4 +205,42 @@ test('a coluna de Compras: a nova entra marcada; a desmarcada continua desmarcad
   expect([...r].sort()).toEqual(['a', 'c', 'd']);
   // A "c" saiu da coluna (pedida por outro comprador): sai das marcadas
   expect([...marcadasDaColuna(r, new Set([...vistas, 'd']), ['a', 'b', 'd'])].sort()).toEqual(['a', 'd']);
+});
+
+describe('o que o sistema das notas contou, na tela', () => {
+  test('a NF aparece; "Veio 1 de 2" só quando veio menos — o CONECTA não deduz o "faltou"', () => {
+    expect(notaDaEncomenda({ quantidade: 2 })).toBeNull();
+    expect(notaDaEncomenda({ quantidade: 2, nota_numero: null, quantidade_recebida: null })).toBeNull();
+    expect(notaDaEncomenda({ quantidade: 2, nota_numero: '123456', nota_lancada_em: '2026-12-18T12:00:00Z' })).toEqual({
+      nf: '123456',
+      lancadaEm: '2026-12-18T12:00:00Z',
+      parcial: null,
+    });
+    expect(notaDaEncomenda({ quantidade: 2, nota_numero: '123456', quantidade_recebida: 2 })?.parcial).toBeNull();
+    expect(notaDaEncomenda({ quantidade: 2, nota_numero: '123456', quantidade_recebida: 1 })?.parcial).toBe('Veio 1 de 2');
+    expect(notaDaEncomenda({ quantidade: 3, quantidade_recebida: 0 })).toEqual({ nf: null, lancadaEm: null, parcial: 'Veio 0 de 3' });
+    // Veio mais do que o encomendado: não é "parcial"
+    expect(notaDaEncomenda({ quantidade: 2, nota_numero: '1', quantidade_recebida: 3 })?.parcial).toBeNull();
+  });
+
+  test('o código RSYS: letras e números em maiúsculas; vazio apaga; o resto é inválido', () => {
+    expect(lerCodigoRsys(' f123 ')).toBe('F123');
+    expect(lerCodigoRsys('')).toBeNull();
+    expect(lerCodigoRsys('   ')).toBeNull();
+    expect(lerCodigoRsys('F 123')).toBeUndefined();
+    expect(lerCodigoRsys('F-123')).toBeUndefined();
+    expect(lerCodigoRsys('A'.repeat(21))).toBeUndefined();
+    expect(lerCodigoRsys('A'.repeat(20))).toBe('A'.repeat(20));
+  });
+
+  test('a situação do envio: desligada, em dia, ou parada com o último erro', () => {
+    const base = { ligada: true, desde: '2026-12-19T10:00:00Z', atrasadas: 0, ultimo_erro: null, fornecedores: [] };
+    expect(situacaoDoEnvio({ ...base, ligada: false, atrasadas: 5 })).toEqual({ texto: 'Integração desligada · nada é enviado', tom: 'neutro' });
+    expect(situacaoDoEnvio(base)).toEqual({ texto: 'Sistema das notas em dia', tom: 'ok' });
+    expect(situacaoDoEnvio({ ...base, atrasadas: 1 })).toEqual({ texto: 'Sistema das notas: 1 encomenda parada há mais de 15 min', tom: 'erro' });
+    expect(situacaoDoEnvio({ ...base, atrasadas: 3, ultimo_erro: 'sem conexão' })).toEqual({
+      texto: 'Sistema das notas: 3 encomendas paradas há mais de 15 min · sem conexão',
+      tom: 'erro',
+    });
+  });
 });

@@ -175,6 +175,67 @@ $$;
 revoke all on function public.encomendas_envio_notas_resultado(uuid[], uuid[], jsonb) from public, anon, authenticated;
 grant execute on function public.encomendas_envio_notas_resultado(uuid[], uuid[], jsonb) to service_role;
 
+-- ------------------------------------------------------------
+-- O QUE COMPRAS VÊ E AJUSTA (a mesma porta das outras configurações de
+-- Compras: posso_atender_fila)
+--
+-- A situação do envio, para o aviso no Painel: atrasada é a encomenda que
+-- devia ter ido há mais de 15 minutos e não foi aceita lá (o agendamento
+-- roda de minuto em minuto). E o código RSYS de cada fornecedor B2B.
+-- ------------------------------------------------------------
+create or replace function public.integracao_notas_de_compras()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  cfg public.config_compras%rowtype;
+begin
+  if not public.posso_atender_fila() then
+    raise exception 'Só Compras ou TI veem a integração' using errcode = '42501';
+  end if;
+  select * into cfg from public.config_compras;
+  return jsonb_build_object(
+    'ligada', cfg.integracao_notas_ligada and cfg.integracao_notas_desde is not null,
+    'desde', cfg.integracao_notas_desde,
+    'atrasadas', (
+      select count(*)
+        from public.encomendas e
+        left join public.encomendas_envio_notas s on s.encomenda_id = e.id
+       where cfg.integracao_notas_ligada and e.pedido_em >= cfg.integracao_notas_desde
+         and ((s.enviada_em is null and e.situacao <> 'cancelada' and e.pedido_em < now() - interval '15 minutes')
+           or (s.enviada_em is not null and e.situacao = 'cancelada' and s.cancelamento_enviado_em is null
+               and e.cancelada_em < now() - interval '15 minutes'))),
+    'ultimo_erro', (
+      select s.ultimo_erro from public.encomendas_envio_notas s
+       where s.ultimo_erro is not null order by s.ultima_tentativa_em desc limit 1),
+    'fornecedores', coalesce((
+      select jsonb_agg(jsonb_build_object('chave', f.chave, 'nome', f.nome, 'codigo_rsys', f.codigo_rsys) order by f.ordem, f.nome)
+        from public.fornecedores_b2b f where f.ativo), '[]'::jsonb)
+  );
+end;
+$$;
+revoke all on function public.integracao_notas_de_compras() from public, anon;
+grant execute on function public.integracao_notas_de_compras() to authenticated;
+
+-- O código RSYS do fornecedor: letras e números, em maiúsculas; vazio apaga
+create or replace function public.alterar_codigo_rsys(fornecedor text, codigo text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  novo text := nullif(upper(btrim(coalesce(codigo, ''))), '');
+begin
+  if not public.posso_atender_fila() then
+    raise exception 'Só Compras ou TI cuidam do código RSYS' using errcode = '42501';
+  end if;
+  if novo is not null and novo !~ '^[A-Z0-9]{1,20}$' then
+    raise exception 'O código RSYS tem só letras e números (até 20)';
+  end if;
+  update public.fornecedores_b2b set codigo_rsys = novo where chave = fornecedor;
+  if not found then
+    raise exception 'Fornecedor não encontrado';
+  end if;
+end;
+$$;
+revoke all on function public.alterar_codigo_rsys(text, text) from public, anon;
+grant execute on function public.alterar_codigo_rsys(text, text) to authenticated;
+
 notify pgrst, 'reload schema';
 
 -- ------------------------------------------------------------
@@ -189,4 +250,6 @@ select
   (to_regprocedure('public.encomendas_envio_notas_lote(integer)') is not null) as funcao_do_lote,
   (to_regprocedure('public.encomendas_envio_notas_resultado(uuid[], uuid[], jsonb)') is not null) as funcao_do_resultado,
   (select not public.encomendas_envio_notas_tem_pendente()) as nada_para_enviar,
-  not has_function_privilege('authenticated', 'public.encomendas_envio_notas_lote(integer)', 'execute') as ninguem_logado_le;
+  not has_function_privilege('authenticated', 'public.encomendas_envio_notas_lote(integer)', 'execute') as ninguem_logado_le,
+  (to_regprocedure('public.integracao_notas_de_compras()') is not null
+   and to_regprocedure('public.alterar_codigo_rsys(text, text)') is not null) as telas_de_compras;

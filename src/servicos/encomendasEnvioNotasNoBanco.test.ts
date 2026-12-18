@@ -249,3 +249,58 @@ describe('o que volta', () => {
     expect(ids(await lote())).toEqual([id]);
   });
 });
+
+describe('o que Compras vê e ajusta', () => {
+  type Situacao = { ligada: boolean; atrasadas: number; ultimo_erro: string | null; fornecedores: { chave: string; codigo_rsys: string | null }[] };
+  const situacao = async (uid: string) => {
+    await banco.como(uid);
+    try {
+      return (await banco.db.query<{ r: Situacao }>(`select public.integracao_notas_de_compras() as r`)).rows[0].r;
+    } finally {
+      await banco.como(null);
+    }
+  };
+  const alterar = async (uid: string, fornecedor: string, codigo: string | null) => {
+    await banco.como(uid);
+    try {
+      await banco.db.query(`select public.alterar_codigo_rsys($1, $2)`, [fornecedor, codigo]);
+      return 'ok';
+    } catch (e) {
+      return (e as Error).message;
+    } finally {
+      await banco.como(null);
+    }
+  };
+
+  test('atrasada é a que devia ter ido há mais de 15 minutos; o último erro vem junto', async () => {
+    await encomenda();
+    const atrasada = await encomenda({ pedido_em: `now() - interval '20 minutes'` });
+    expect(await situacao(CAIO)).toMatchObject({ ligada: true, atrasadas: 1, ultimo_erro: null });
+    await resultado([], [], [{ conecta_id: atrasada, motivo: 'o sistema das notas respondeu 500' }]);
+    expect(await situacao(CAIO)).toMatchObject({ atrasadas: 1, ultimo_erro: 'o sistema das notas respondeu 500' });
+    await resultado([atrasada], [], []);
+    expect(await situacao(CAIO)).toMatchObject({ atrasadas: 0 });
+    // Cancelada depois de ir, e o cancelamento parado há mais de 15 minutos
+    await banco.db.exec(`update public.encomendas set situacao = 'cancelada', cancelada_em = now() - interval '16 minutes' where id = '${atrasada}'`);
+    expect(await situacao(CAIO)).toMatchObject({ atrasadas: 1 });
+    // Desligada, nada está atrasado
+    await banco.db.exec(`update public.config_compras set integracao_notas_ligada = false`);
+    expect(await situacao(CAIO)).toMatchObject({ ligada: false, atrasadas: 0 });
+  });
+
+  test('o código RSYS: Compras grava (em maiúsculas), apaga com vazio; o Balcão não', async () => {
+    expect(await alterar(CAIO, 'roles', ' f9 ')).toBe('ok');
+    expect((await situacao(CAIO)).fornecedores.find((f) => f.chave === 'roles')?.codigo_rsys).toBe('F9');
+    expect(await alterar(CAIO, 'roles', 'F 9')).toContain('só letras e números');
+    expect(await alterar(CAIO, 'nao-existe', 'F1')).toContain('não encontrado');
+    expect(await alterar(BIA, 'roles', 'F1')).toContain('Só Compras ou TI');
+    expect(await alterar(CAIO, 'roles', '')).toBe('ok');
+    expect((await situacao(CAIO)).fornecedores.find((f) => f.chave === 'roles')?.codigo_rsys).toBeNull();
+    await banco.como(BIA);
+    try {
+      await expect(banco.db.query(`select public.integracao_notas_de_compras()`)).rejects.toThrow(/Só Compras ou TI/);
+    } finally {
+      await banco.como(null);
+    }
+  });
+});

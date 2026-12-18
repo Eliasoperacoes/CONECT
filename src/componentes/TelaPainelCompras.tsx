@@ -27,6 +27,7 @@ import {
   type ConfiguracaoDeCompras,
   type DestinoDaAcao,
   type EncomendaDeCompras,
+  type IntegracaoNotas,
 } from '../servicos/encomendas';
 import { lerEstacaoPeloSupabase, lerVersaoPublicada, type ResumoDaEstacao } from '../servicos/estacaoCotacao';
 import type { ParteDosPedidos } from './TelaPedidos';
@@ -38,6 +39,7 @@ import {
   FluxoDasEtapas,
   FornecedoresParados,
   LinhaDaEstacao,
+  LinhaDoSistemaDasNotas,
   LinkDaSecao,
   ListaDoDia,
   PrecisaDeVoce,
@@ -61,6 +63,7 @@ export const TelaPainelCompras: React.FC<{ aoIr: (destino: Destino) => void }> =
   const [abertas, setAbertas] = useState<Solicitacao[]>([]);
   const [config, setConfig] = useState<ConfiguracaoDeCompras | null>(null);
   const [estacao, setEstacao] = useState<ResumoDaEstacao | null>(null);
+  const [notas, setNotas] = useState<IntegracaoNotas | null>(null);
   // A versão publicada da extensão: o Painel avisa quando a instalada ficou velha
   const [publicada, setPublicada] = useState<string | null>(null);
   useEffect(() => {
@@ -84,9 +87,11 @@ export const TelaPainelCompras: React.FC<{ aoIr: (destino: Destino) => void }> =
   }, [encomendas, humana]);
 
   // A estação dá sinal a cada minuto: o painel relê junto com o relógio do corte
+  // A integração com o sistema das notas relê junto: a fila parada aparece em até 1 minuto
   const lerEstacao = useCallback(() => {
     if (supabase) lerEstacaoPeloSupabase(supabase, nomes).then(setEstacao).catch(() => setEstacao(null));
-  }, [nomes]);
+    encomendas?.integracaoNotas().then(setNotas).catch(() => setNotas(null));
+  }, [nomes, encomendas]);
 
   // Tudo ao vivo: encomenda nova, cancelada, solicitação nova; o relógio do corte e a estação a cada minuto
   useEffect(() => {
@@ -157,6 +162,7 @@ export const TelaPainelCompras: React.FC<{ aoIr: (destino: Destino) => void }> =
               </span>
             )}
             <LinhaDaEstacao estacao={estacao} publicada={publicada} />
+            <LinhaDoSistemaDasNotas notas={notas} aoAbrir={() => aoIr({ aba: 'pedidos', parte: 'config' })} />
           </div>
         </div>
 

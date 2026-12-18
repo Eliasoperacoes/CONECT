@@ -822,8 +822,25 @@ grant execute on function public.destinar_desistencia(uuid, text) to authenticat
 -- LER
 -- ------------------------------------------------------------
 
+-- O QUE O SISTEMA DAS NOTAS CONTA DE CADA ENCOMENDA. Nasce em
+-- encomendas-sistema-notas.sql; o mesmo bloco mora aqui para as leituras
+-- abaixo funcionarem com este arquivo rodado sozinho (um teste confere que
+-- os dois são iguais). Criar coluna que já existe não faz nada.
+alter table public.encomendas
+  add column if not exists nota_numero                   text,
+  add column if not exists nota_controle                 text,
+  add column if not exists nota_loja                     text,
+  add column if not exists nota_fornecedor_codigo        text,
+  add column if not exists nota_lancada_em               timestamptz,
+  add column if not exists nota_conferencia_iniciada_em  timestamptz,
+  add column if not exists nota_conferencia_concluida_em timestamptz,
+  add column if not exists quantidade_recebida           integer check (quantidade_recebida between 0 and 999);
+
 -- As do vendedor: as em andamento (até entregar) e as dos últimos 30 dias.
 -- O custo só para quem vê custo. Mudar as colunas pede o drop.
+-- A NF e a quantidade conferida vêm do sistema das notas (colunas de
+-- encomendas-sistema-notas.sql, que traz esta função com o mesmo texto):
+-- rode este arquivo de novo só depois daquele.
 drop function if exists public.minhas_encomendas();
 create or replace function public.minhas_encomendas()
 returns table (
@@ -833,7 +850,7 @@ returns table (
   pedido_em timestamptz, conferencia_em timestamptz, recebida_em timestamptz,
   transferencia_em timestamptz, entregue_em timestamptz,
   problema text, problema_detalhe text, problema_em timestamptz, problema_resolvido_em timestamptz, problema_resolucao text,
-  desistiu_em timestamptz
+  desistiu_em timestamptz, nota_numero text, nota_lancada_em timestamptz, quantidade_recebida integer
 )
 language plpgsql stable security definer set search_path = public as $$
 declare
@@ -846,7 +863,7 @@ begin
            e.pedido_em, e.conferencia_em, e.recebida_em,
            e.transferencia_em, e.entregue_em,
            e.problema, e.problema_detalhe, e.problema_em, e.problema_resolvido_em, e.problema_resolucao,
-           e.desistiu_em
+           e.desistiu_em, e.nota_numero, e.nota_lancada_em, e.quantidade_recebida
       from public.encomendas e
      where e.vendedor_id = public.meu_colaborador_id()
        and (e.situacao not in ('cancelada', 'entregue') or e.criada_em > now() - interval '30 days')
@@ -889,6 +906,8 @@ grant execute on function public.encomendas_da_loja() to authenticated;
 -- As terminadas (canceladas e recebidas), só as de hoje: a atividade do dia
 -- no Painel de Compras (Elias, 22/10: "não existe notificação, principalmente
 -- de excluir peça") — quem perdeu o aviso ainda vê. Mudar as colunas pede o drop.
+-- A NF e a quantidade conferida: como em minhas_encomendas, o mesmo texto
+-- mora em encomendas-sistema-notas.sql.
 drop function if exists public.encomendas_de_compras(text[]);
 create or replace function public.encomendas_de_compras(situacoes text[])
 returns table (
@@ -899,7 +918,8 @@ returns table (
   cancelada_em timestamptz, cancelada_pelo_vendedor boolean, motivo_cancelamento text, recebida_em timestamptz,
   transferencia_em timestamptz, entregue_em timestamptz,
   problema text, problema_detalhe text, problema_em timestamptz, problema_resolvido_em timestamptz, problema_resolucao text,
-  desistiu_em timestamptz, cotada_em timestamptz, preco_consultado_em timestamptz, previsao_chegada date
+  desistiu_em timestamptz, cotada_em timestamptz, preco_consultado_em timestamptz, previsao_chegada date,
+  nota_numero text, nota_lancada_em timestamptz, quantidade_recebida integer
 )
 language plpgsql stable security definer set search_path = public as $$
 begin
@@ -914,7 +934,8 @@ begin
            e.cancelada_em, e.cancelada_por is not distinct from e.vendedor_id, e.motivo_cancelamento, e.recebida_em,
            e.transferencia_em, e.entregue_em,
            e.problema, e.problema_detalhe, e.problema_em, e.problema_resolvido_em, e.problema_resolucao,
-           e.desistiu_em, e.cotada_em, e.preco_consultado_em, e.previsao_chegada
+           e.desistiu_em, e.cotada_em, e.preco_consultado_em, e.previsao_chegada,
+           e.nota_numero, e.nota_lancada_em, e.quantidade_recebida
       from public.encomendas e
       left join public.fornecedores_b2b f on f.chave = e.fornecedor_chave
       left join public.colaboradores c on c.id = e.vendedor_id

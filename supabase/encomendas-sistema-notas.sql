@@ -361,6 +361,85 @@ $$;
 revoke all on function public.encomendas_receber_das_notas(jsonb) from public, anon, authenticated;
 grant execute on function public.encomendas_receber_das_notas(jsonb) to service_role;
 
+-- ------------------------------------------------------------
+-- AS TELAS LEEM A NOTA: a NF, quando foi lançada e quanto veio
+-- (o mesmo texto de cotador-encomendas.sql; um teste confere). Só
+-- acrescentam colunas no fim: o resto da leitura é o de antes.
+-- ------------------------------------------------------------
+
+drop function if exists public.minhas_encomendas();
+create or replace function public.minhas_encomendas()
+returns table (
+  id uuid, codigo text, codigo_cotado text, origem text, fornecedor_nome text, marca text, descricao text,
+  venda numeric, custo numeric, prazo text, quantidade integer, observacao text, situacao text,
+  criada_em timestamptz, cancelavel_ate timestamptz, cancelada_em timestamptz, motivo_cancelamento text,
+  pedido_em timestamptz, conferencia_em timestamptz, recebida_em timestamptz,
+  transferencia_em timestamptz, entregue_em timestamptz,
+  problema text, problema_detalhe text, problema_em timestamptz, problema_resolvido_em timestamptz, problema_resolucao text,
+  desistiu_em timestamptz, nota_numero text, nota_lancada_em timestamptz, quantidade_recebida integer
+)
+language plpgsql stable security definer set search_path = public as $$
+declare
+  ve_custo boolean := public.posso_ver_custo();
+begin
+  return query
+    select e.id, e.codigo, e.codigo_cotado, e.origem, e.fornecedor_nome, e.marca, e.descricao,
+           e.venda, case when ve_custo then e.custo end, e.prazo, e.quantidade, e.observacao, e.situacao,
+           e.criada_em, e.cancelavel_ate, e.cancelada_em, e.motivo_cancelamento,
+           e.pedido_em, e.conferencia_em, e.recebida_em,
+           e.transferencia_em, e.entregue_em,
+           e.problema, e.problema_detalhe, e.problema_em, e.problema_resolvido_em, e.problema_resolucao,
+           e.desistiu_em, e.nota_numero, e.nota_lancada_em, e.quantidade_recebida
+      from public.encomendas e
+     where e.vendedor_id = public.meu_colaborador_id()
+       and (e.situacao not in ('cancelada', 'entregue') or e.criada_em > now() - interval '30 days')
+     order by e.criada_em desc;
+end;
+$$;
+revoke all on function public.minhas_encomendas() from public, anon;
+grant execute on function public.minhas_encomendas() to authenticated;
+
+drop function if exists public.encomendas_de_compras(text[]);
+create or replace function public.encomendas_de_compras(situacoes text[])
+returns table (
+  id uuid, codigo text, origem text, fornecedor_chave text, fornecedor_nome text, pedido_minimo numeric,
+  marca text, descricao text, local text, venda numeric, custo numeric, prazo text, quantidade integer,
+  observacao text, situacao text, vendedor_id text, nome_do_vendedor text, loja text,
+  criada_em timestamptz, pedido_em timestamptz, conferencia_em timestamptz,
+  cancelada_em timestamptz, cancelada_pelo_vendedor boolean, motivo_cancelamento text, recebida_em timestamptz,
+  transferencia_em timestamptz, entregue_em timestamptz,
+  problema text, problema_detalhe text, problema_em timestamptz, problema_resolvido_em timestamptz, problema_resolucao text,
+  desistiu_em timestamptz, cotada_em timestamptz, preco_consultado_em timestamptz, previsao_chegada date,
+  nota_numero text, nota_lancada_em timestamptz, quantidade_recebida integer
+)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.posso_atender_fila() then
+    raise exception 'Só Compras ou TI veem os pedidos' using errcode = '42501';
+  end if;
+  return query
+    select e.id, e.codigo, e.origem, e.fornecedor_chave, e.fornecedor_nome, f.pedido_minimo,
+           e.marca, e.descricao, e.local, e.venda, e.custo, e.prazo, e.quantidade,
+           e.observacao, e.situacao, e.vendedor_id, c.nome, e.loja,
+           e.criada_em, e.pedido_em, e.conferencia_em,
+           e.cancelada_em, e.cancelada_por is not distinct from e.vendedor_id, e.motivo_cancelamento, e.recebida_em,
+           e.transferencia_em, e.entregue_em,
+           e.problema, e.problema_detalhe, e.problema_em, e.problema_resolvido_em, e.problema_resolucao,
+           e.desistiu_em, e.cotada_em, e.preco_consultado_em, e.previsao_chegada,
+           e.nota_numero, e.nota_lancada_em, e.quantidade_recebida
+      from public.encomendas e
+      left join public.fornecedores_b2b f on f.chave = e.fornecedor_chave
+      left join public.colaboradores c on c.id = e.vendedor_id
+     where e.situacao = any(situacoes)
+       -- As que terminaram só as de hoje; recebida ainda não terminou (falta entregar)
+       and (e.situacao not in ('cancelada', 'entregue')
+            or coalesce(e.cancelada_em, e.entregue_em) >= (public.hoje_brasilia()::timestamp at time zone 'America/Sao_Paulo'))
+     order by e.criada_em;
+end;
+$$;
+revoke all on function public.encomendas_de_compras(text[]) from public, anon;
+grant execute on function public.encomendas_de_compras(text[]) to authenticated;
+
 notify pgrst, 'reload schema';
 
 -- ------------------------------------------------------------
@@ -378,4 +457,6 @@ select
   (to_regprocedure('public.registrar_problema(uuid, text, text, text)') is not null) as regra_do_problema,
   (select prosrc like '%chegada_do_fornecedor%' from pg_proc where oid = 'public.marcar_em_conferencia(uuid[])'::regprocedure) as botao_usa_a_regra,
   (select prosrc like '%autor_do_recado%' from pg_proc where oid = 'public.escrever_recado(text, text, text, text, uuid[], text)'::regprocedure) as recado_sem_login,
-  not has_function_privilege('authenticated', 'public.encomendas_receber_das_notas(jsonb)', 'execute') as ninguem_logado_chama;
+  not has_function_privilege('authenticated', 'public.encomendas_receber_das_notas(jsonb)', 'execute') as ninguem_logado_chama,
+  (select count(*) = 2 from pg_proc where proname in ('minhas_encomendas', 'encomendas_de_compras')
+      and pronamespace = 'public'::regnamespace and prosrc like '%quantidade_recebida%') as telas_leem_a_nota;

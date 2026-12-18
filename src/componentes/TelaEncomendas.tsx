@@ -15,6 +15,7 @@ import { supabase } from '../servicos/supabase';
 import {
   EM_ANDAMENTO,
   encomendasPeloSupabase,
+  notaDaEncomenda,
   podeCancelar,
   ROTULO_DA_SITUACAO,
   ROTULO_DO_PROBLEMA,
@@ -47,13 +48,17 @@ const horaDe = (iso: string) => {
   return dia(new Date(iso)) === dia(new Date()) ? hora : quandoCurto(iso);
 };
 
-/** O passo em que a encomenda está, em uma frase. */
+/** O passo em que a encomenda está, em uma frase (com a NF, quando o sistema das notas contou). */
 const andamentoDa = (e: MinhaEncomenda): string => {
+  const nf = e.nota_numero ? ` · NF ${e.nota_numero}` : '';
   if (e.situacao === 'encomendada') return `Encomendada ${quandoCurto(e.criada_em)} · aguardando Compras fechar o pedido`;
+  if (e.situacao === 'pedido_realizado' && e.nota_numero) {
+    return `Pedido feito ${quandoCurto(e.pedido_em!)}${nf}${e.nota_lancada_em ? ` lançada ${quandoCurto(e.nota_lancada_em)}` : ''} · aguardando a conferência`;
+  }
   if (e.situacao === 'pedido_realizado') return `Pedido feito ${quandoCurto(e.pedido_em!)} · aguardando a peça chegar`;
-  if (e.situacao === 'em_transferencia') return `Chegou ${quandoCurto(e.transferencia_em!)} na matriz · em transferência para a sua loja`;
-  if (e.situacao === 'em_conferencia') return `Chegou ${quandoCurto(e.conferencia_em!)} · em conferência no estoque`;
-  if (e.situacao === 'recebida') return `Recebida ${quandoCurto(e.recebida_em!)} · falta entregar ao cliente`;
+  if (e.situacao === 'em_transferencia') return `Chegou ${quandoCurto(e.transferencia_em!)} na matriz${nf} · em transferência para a sua loja`;
+  if (e.situacao === 'em_conferencia') return `Chegou ${quandoCurto(e.conferencia_em!)}${nf} · em conferência no estoque`;
+  if (e.situacao === 'recebida') return `Recebida ${quandoCurto(e.recebida_em!)}${nf} · falta entregar ao cliente`;
   if (e.situacao === 'entregue') return `Entregue ao cliente ${quandoCurto(e.entregue_em!)}`;
   return `Cancelada ${quandoCurto(e.cancelada_em!)}${e.motivo_cancelamento ? ` · ${e.motivo_cancelamento}` : ''}`;
 };
@@ -200,6 +205,7 @@ export const TelaEncomendas: React.FC<{ ehGerente?: boolean }> = ({ ehGerente = 
   const cartao = (e: MinhaEncomenda) => {
     const pode = (o: 'cancelar' | 'desistiu' | 'problema') => confirmando?.id === e.id && confirmando.o === o;
     const problemaAberto = e.problema && !e.problema_resolvido_em;
+    const nota = notaDaEncomenda(e);
     return (
       <li key={e.id} className="flex flex-col gap-2 border-b border-[var(--c-borda)] px-4 py-3 last:border-b-0 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 flex-1">
@@ -209,6 +215,7 @@ export const TelaEncomendas: React.FC<{ ehGerente?: boolean }> = ({ ehGerente = 
             </span>
             <Selo tom={TOM[e.situacao]}>{ROTULO_DA_SITUACAO[e.situacao]}</Selo>
             {e.codigo !== e.codigo_cotado && <Selo tom="neutro">similar de {e.codigo_cotado}</Selo>}
+            {nota?.parcial && <Selo tom="atencao">{nota.parcial}</Selo>}
             {problemaAberto && (
               <Selo tom="erro">
                 <AlertTriangle className="h-3 w-3" /> {ROTULO_DO_PROBLEMA[e.problema!]}

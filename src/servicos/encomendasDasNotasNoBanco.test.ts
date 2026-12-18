@@ -347,6 +347,31 @@ describe('o que chega torto', () => {
   });
 });
 
+describe('as telas leem a nota', () => {
+  test('o vendedor e Compras veem a NF, quando foi lançada e quanto veio; o resto da leitura é o de antes', async () => {
+    await ligar(true);
+    const id = await pedida('bia');
+    await receber([evento(id, 'nota_lancada'), evento(id, 'conferida', { quantidade_recebida: 1 })]);
+    const campos = `nota_numero, to_char(nota_lancada_em at time zone 'America/Sao_Paulo', 'DD/MM HH24:MI') as lancada, quantidade_recebida, quantidade, situacao`;
+    const esperado = { nota_numero: '123456', lancada: '18/12 09:00', quantidade_recebida: 1, quantidade: 2, situacao: 'em_conferencia' };
+    await banco.como(BIA);
+    try {
+      const r = await banco.db.query(`select ${campos}, custo from public.minhas_encomendas() where id = '${id}'`);
+      // Balcão continua sem ver o custo
+      expect(r.rows).toEqual([{ ...esperado, custo: null }]);
+    } finally {
+      await banco.como(null);
+    }
+    await banco.como(CAIO);
+    try {
+      const r = await banco.db.query(`select ${campos}, observacao from public.encomendas_de_compras(array['em_conferencia']) where id = '${id}'`);
+      expect(r.rows).toEqual([{ ...esperado, observacao: 'Cliente Teste 99999-0000' }]);
+    } finally {
+      await banco.como(null);
+    }
+  });
+});
+
 describe('o recado sem login', () => {
   test('logado, a assinatura é sempre de quem está logado — a variável não vale', async () => {
     await limpar();
@@ -362,6 +387,16 @@ describe('o recado sem login', () => {
     expect((await recados('bia')).map((m) => [m.remetente_id, m.aviso_encomenda])).toEqual([['bia', 'recebida']]);
   });
 
+  test('as colunas da nota: o mesmo bloco no delta e em cotador-encomendas.sql (as leituras de lá as usam)', () => {
+    const bloco = (sql: string) => {
+      const i = sql.indexOf('alter table public.encomendas\n  add column if not exists nota_numero');
+      return i < 0 ? '' : sql.slice(i, sql.indexOf(';\n', i) + 2);
+    };
+    const doDelta = bloco(lerSql('encomendas-sistema-notas.sql'));
+    expect(doDelta).toContain('quantidade_recebida');
+    expect(bloco(lerSql('cotador-encomendas.sql'))).toBe(doDelta);
+  });
+
   test('o delta traz as funções com o MESMO texto das origens (rodar um não desfaz o outro)', () => {
     const trecho = (sql: string, nome: string) => {
       const i = sql.indexOf(`create or replace function public.${nome}(`);
@@ -370,7 +405,10 @@ describe('o recado sem login', () => {
     const delta = lerSql('encomendas-sistema-notas.sql');
     for (const [origem, nomes] of [
       ['cotador-banco.sql', ['autor_do_recado', 'conversa_com_compras', 'escrever_recado']],
-      ['cotador-encomendas.sql', ['chegada_do_fornecedor', 'marcar_em_conferencia', 'registrar_problema', 'marcar_problema']],
+      [
+        'cotador-encomendas.sql',
+        ['chegada_do_fornecedor', 'marcar_em_conferencia', 'registrar_problema', 'marcar_problema', 'minhas_encomendas', 'encomendas_de_compras'],
+      ],
     ] as const) {
       for (const nome of nomes) {
         const daOrigem = trecho(lerSql(origem), nome);

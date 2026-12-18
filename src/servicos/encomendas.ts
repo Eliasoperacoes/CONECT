@@ -57,7 +57,7 @@ interface AteOCliente {
 }
 
 /** Uma encomenda como o painel de Compras recebe (`encomendas_de_compras`). */
-export interface EncomendaDeCompras extends Partial<AteOCliente> {
+export interface EncomendaDeCompras extends Partial<AteOCliente>, DaNota {
   id: string;
   codigo: string;
   origem: 'b2b' | 'comprador';
@@ -90,6 +90,67 @@ export interface EncomendaDeCompras extends Partial<AteOCliente> {
   previsao_chegada?: string | null;
 }
 
+/**
+ * O QUE O SISTEMA DAS NOTAS CONTOU (encomendas-sistema-notas.sql). Opcional:
+ * antes do SQL rodar, as leituras não trazem estes campos e nada aparece.
+ */
+interface DaNota {
+  nota_numero?: string | null;
+  nota_lancada_em?: string | null;
+  /** O total conferido até agora (pode chegar em mais de uma nota) */
+  quantidade_recebida?: number | null;
+}
+
+/**
+ * A NOTA NA TELA: a NF que trouxe a peça e, se a conferência contou menos
+ * do que foi encomendado, quanto veio. Sem nada da nota, nada a mostrar. O
+ * CONECTA não deduz "faltou" (Elias, 18/12/2026): quem diz é a conferência,
+ * pelo Problema; aqui só o número.
+ */
+export interface NotaDaEncomenda {
+  nf: string | null;
+  lancadaEm: string | null;
+  /** "Veio 1 de 2": só quando veio menos */
+  parcial: string | null;
+}
+export const notaDaEncomenda = (e: DaNota & { quantidade: number }): NotaDaEncomenda | null => {
+  const veio = e.quantidade_recebida;
+  const parcial = veio != null && veio < e.quantidade ? `Veio ${veio} de ${e.quantidade}` : null;
+  if (!e.nota_numero && !parcial) return null;
+  return { nf: e.nota_numero ?? null, lancadaEm: e.nota_lancada_em ?? null, parcial };
+};
+
+/** A integração com o sistema das notas, como Compras vê (integracao_notas_de_compras). */
+export interface IntegracaoNotas {
+  ligada: boolean;
+  desde: string | null;
+  /** Encomendas que deviam ter ido há mais de 15 minutos e não foram aceitas lá */
+  atrasadas: number;
+  ultimo_erro: string | null;
+  fornecedores: { chave: string; nome: string; codigo_rsys: string | null }[];
+}
+
+/**
+ * A situação do envio para o sistema das notas, numa frase: a mesma no
+ * Painel de Compras e nas Configurações. Parada é a que devia ter ido há
+ * mais de 15 minutos (o agendamento roda de minuto em minuto).
+ */
+export const situacaoDoEnvio = (n: IntegracaoNotas): { texto: string; tom: 'ok' | 'erro' | 'neutro' } => {
+  if (!n.ligada) return { texto: 'Integração desligada · nada é enviado', tom: 'neutro' };
+  if (n.atrasadas > 0) {
+    const quantas = n.atrasadas === 1 ? '1 encomenda parada' : `${n.atrasadas} encomendas paradas`;
+    return { texto: `Sistema das notas: ${quantas} há mais de 15 min${n.ultimo_erro ? ` · ${n.ultimo_erro}` : ''}`, tom: 'erro' };
+  }
+  return { texto: 'Sistema das notas em dia', tom: 'ok' };
+};
+
+/** O código RSYS como o banco aceita: letras e números, em maiúsculas; vazio apaga. */
+export const lerCodigoRsys = (texto: string): string | null | undefined => {
+  const t = texto.trim().toUpperCase();
+  if (!t) return null;
+  return /^[A-Z0-9]{1,20}$/.test(t) ? t : undefined;
+};
+
 /** Uma peça da loja que espera o vendedor (encomendas_da_loja): o Gerente age por ele depois de 1 dia. */
 export interface EncomendaDaLoja {
   id: string;
@@ -107,7 +168,7 @@ export interface EncomendaDaLoja {
 }
 
 /** Uma encomenda do vendedor (`minhas_encomendas`): o custo vem nulo para quem não vê custo. */
-export interface MinhaEncomenda extends AteOCliente {
+export interface MinhaEncomenda extends AteOCliente, DaNota {
   id: string;
   codigo: string;
   codigo_cotado: string;
@@ -610,6 +671,22 @@ export const encomendasPeloSupabase = (supabase: SupabaseClient) => ({
   },
   async alterarPedidoMinimo(fornecedor: string, valor: number): Promise<void> {
     const { error } = await supabase.rpc('alterar_pedido_minimo', { fornecedor, valor });
+    if (error) throw error;
+  },
+  /**
+   * A integração com o sistema das notas. Nula enquanto o SQL não rodou (a
+   * função não existe): a tela simplesmente não mostra nada dela.
+   */
+  async integracaoNotas(): Promise<IntegracaoNotas | null> {
+    const { data, error } = await supabase.rpc('integracao_notas_de_compras');
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') return null;
+      throw error;
+    }
+    return data as IntegracaoNotas;
+  },
+  async alterarCodigoRsys(fornecedor: string, codigo: string | null): Promise<void> {
+    const { error } = await supabase.rpc('alterar_codigo_rsys', { fornecedor, codigo: codigo ?? '' });
     if (error) throw error;
   },
   async alterarHorarioCorte(horario: string): Promise<void> {

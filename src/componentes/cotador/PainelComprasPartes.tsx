@@ -7,7 +7,15 @@
  */
 import React from 'react';
 import { ArrowRight, Check } from 'lucide-react';
-import type { AcaoDoPainel, AtividadeDoDia, ColunaDoFornecedor, ConfiguracaoDeCompras, TipoDaAtividade } from '../../servicos/encomendas';
+import {
+  situacaoDoEnvio,
+  type AcaoDoPainel,
+  type AtividadeDoDia,
+  type ColunaDoFornecedor,
+  type ConfiguracaoDeCompras,
+  type IntegracaoNotas,
+  type TipoDaAtividade,
+} from '../../servicos/encomendas';
 import { PAGINA_DA_EXTENSAO, versaoAtrasada, type ResumoDaEstacao } from '../../servicos/estacaoCotacao';
 import { brl, haQuanto } from './visual';
 
@@ -29,6 +37,23 @@ export const LinkDaSecao: React.FC<{ aoIr: () => void; children: React.ReactNode
     {children} <ArrowRight className="h-3.5 w-3.5" aria-hidden />
   </button>
 );
+
+/**
+ * "Sistema das notas em dia" — ou quantas encomendas estão paradas. Some
+ * enquanto a integração não existe ou está desligada: não é assunto do dia.
+ * Tocar leva às Configurações, onde está o código RSYS dos fornecedores.
+ */
+export const LinhaDoSistemaDasNotas: React.FC<{ notas: IntegracaoNotas | null; aoAbrir: () => void }> = ({ notas, aoAbrir }) => {
+  if (!notas?.ligada) return null;
+  const s = situacaoDoEnvio(notas);
+  const cor = s.tom === 'erro' ? 'var(--c-erro)' : 'var(--c-ok)';
+  return (
+    <button type="button" onClick={aoAbrir} className="inline-flex items-center gap-2 text-left hover:underline" role="status">
+      <span className="h-[7px] w-[7px] flex-shrink-0 rounded-full" style={{ background: cor, boxShadow: `0 0 0 3px color-mix(in srgb, ${cor} 18%, transparent)` }} aria-hidden />
+      <span className={s.tom === 'erro' ? 'font-semibold text-[var(--c-erro)]' : undefined}>{s.texto}</span>
+    </button>
+  );
+};
 
 /** "Estação no ar · 13 sites ok · fila vazia" — ou o que está errado com ela */
 export const LinhaDaEstacao: React.FC<{ estacao: ResumoDaEstacao | null; publicada?: string | null }> = ({ estacao, publicada = null }) => {
