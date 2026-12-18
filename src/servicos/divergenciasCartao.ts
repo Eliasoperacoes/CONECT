@@ -136,6 +136,14 @@ export interface LinhaNaDivergencia {
 
 export type ComoFechou = 'corrigida' | 'a_mao' | 'par_confirmado' | 'cancelada';
 
+/** Como fechou, numa palavra — a coluna do relatório da conferência. */
+export const NOME_DE_COMO_FECHOU: Record<ComoFechou, string> = {
+  a_mao: 'Ciente',
+  corrigida: 'Corrigida',
+  cancelada: 'Cancelada na maquininha',
+  par_confirmado: 'Par confirmado',
+};
+
 export interface Divergencia {
   id: number;
   loja: string;

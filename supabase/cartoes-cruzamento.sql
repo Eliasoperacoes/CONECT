@@ -188,6 +188,32 @@ create table if not exists public.cartoes_pares_recusados (
 );
 alter table public.cartoes_pares_recusados enable row level security;
 
+-- A CONFERÊNCIA CONCLUÍDA (Elias, 17/12/2026): a conferência é o extrato.
+-- Com todas as divergências dele fechadas, quem confere conclui, e o
+-- relatório fica guardado como estava — não muda mais. O cabeçalho é cópia
+-- do extrato: apagado o extrato, a conferência fica.
+create table if not exists public.cartoes_conferencias (
+  id                 bigint generated always as identity primary key,
+  extrato_id         uuid references public.cartoes_extratos(id) on delete set null,
+  loja               text not null,
+  formato            text not null,
+  adquirente         text not null,
+  estabelecimentos   text not null,
+  inicio             date not null,
+  fim                date not null,
+  arquivo            text not null,
+  linhas             integer not null,
+  enviado_por_nome   text,
+  enviado_em         timestamptz not null,
+  concluida_em       timestamptz not null default now(),
+  concluida_por      text references public.colaboradores(id) on delete set null,
+  concluida_por_nome text,
+  relatorio          jsonb not null   -- {casadas, divergencias: [o retrato de cada uma, fechada]}
+);
+alter table public.cartoes_conferencias enable row level security;
+create unique index if not exists cartoes_conferencias_extrato on public.cartoes_conferencias (extrato_id);
+create index if not exists cartoes_conferencias_loja on public.cartoes_conferencias (loja, concluida_em);
+
 create table if not exists public.cartoes_divergencias (
   id               bigint generated always as identity primary key,
   loja             text not null check (loja = any (public.cartoes_todas_as_lojas())),
@@ -208,11 +234,16 @@ create table if not exists public.cartoes_divergencias (
   fechada_por      text references public.colaboradores(id) on delete set null,
   fechada_por_nome text,
   justificativa    text,
+  -- De que extratos ela é: os das linhas dela; a "só no RSYS", os que cobrem
+  -- o vencimento. Quem decide é o cruzamento, que a abriu.
+  extratos         uuid[] not null default '{}',
+  conferencia_id   bigint references public.cartoes_conferencias(id) on delete set null,
   check ((fechada_em is null) = (fechada_como is null))
 );
 alter table public.cartoes_divergencias enable row level security;
 create unique index if not exists cartoes_divergencias_aberta on public.cartoes_divergencias (loja, chave) where fechada_em is null;
 create index if not exists cartoes_divergencias_loja on public.cartoes_divergencias (loja, fechada_em, dia);
+create index if not exists cartoes_divergencias_extratos on public.cartoes_divergencias using gin (extratos);
 
 create table if not exists public.cartoes_cruzamentos (
   loja       text primary key,
@@ -250,6 +281,12 @@ create policy cartoes_pares_recusados_leitura on public.cartoes_pares_recusados
 
 drop policy if exists cartoes_divergencias_leitura on public.cartoes_divergencias;
 create policy cartoes_divergencias_leitura on public.cartoes_divergencias
+  for select to authenticated
+  using (loja = any ((select public.cartoes_lojas_que_confiro())::text[]));
+
+-- A conferência concluída: lê quem confere a loja; ninguém grava direto
+drop policy if exists cartoes_conferencias_leitura on public.cartoes_conferencias;
+create policy cartoes_conferencias_leitura on public.cartoes_conferencias
   for select to authenticated
   using (loja = any ((select public.cartoes_lojas_que_confiro())::text[]));
 
@@ -340,7 +377,7 @@ begin
 
   -- O que cada extrato cobre, por maquininha — antes de tirar as repetidas
   create temp table cz_cobertura on commit drop as
-  select distinct maquininha, cobre, inicio, fim from cz_linhas where maquininha is not null;
+  select distinct extrato_id, maquininha, cobre, inicio, fim from cz_linhas where maquininha is not null;
 
   -- A mesma linha em dois extratos que se cruzam conta uma vez: a do mais novo
   delete from cz_linhas a using cz_linhas b
@@ -669,8 +706,9 @@ begin
    where p.venda = v.venda and not p.usada;
 
   -- ─── As divergências desta volta, pelo conteúdo ───
+  -- extratos: de que extratos ela é (a conferência é o extrato, Elias 17/12/2026)
   create temp table cz_div (chave text primary key, tipo text, maquininha text, dia date,
-                            rsys jsonb, extrato jsonb, candidatos jsonb) on commit drop;
+                            rsys jsonb, extrato jsonb, candidatos jsonb, extratos uuid[]) on commit drop;
 
   -- A mesma venda, com algo diferente — uma por venda, com todas as linhas
   insert into cz_div
@@ -681,7 +719,8 @@ begin
          (select jsonb_agg(public.cartoes_linha_em_json(m, l2.arquivo) order by m.data_pagamento, m.parcela, m.ordem)
             from public.cartoes_extrato_linhas m join cz_linhas l2 on l2.extrato_id = m.extrato_id and l2.ordem = m.ordem
            where (m.extrato_id, m.ordem) in (select x.extrato_id, x.ordem from cz_achados x where x.tipo = a.tipo and x.venda = a.venda)),
-         '[]'::jsonb
+         '[]'::jsonb,
+         array_agg(distinct a.extrato_id order by a.extrato_id)
     from cz_achados a
     join cz_linhas l on l.extrato_id = a.extrato_id and l.ordem = a.ordem
     join cz_parcelas p on p.id = a.parcela_id
@@ -694,7 +733,8 @@ begin
          jsonb_build_array(public.cartoes_linha_em_json(m, l.arquivo)),
          (select jsonb_agg(public.cartoes_parcela_em_json(q) order by q.data_venda, q.id)
             from public.cartoes_parcelas q where q.id in (select x.parcela_id from cz_confirmar x
-                                                            where x.extrato_id = l.extrato_id and x.ordem = l.ordem))
+                                                            where x.extrato_id = l.extrato_id and x.ordem = l.ordem)),
+         array[l.extrato_id]
     from cz_linhas l
     join public.cartoes_extrato_linhas m on m.extrato_id = l.extrato_id and m.ordem = l.ordem
     cross join lateral (select case when bool_or(x.pergunta) then 'mesma_venda' else 'confirmar_par' end as tipo
@@ -707,7 +747,8 @@ begin
   select min(p.vencimento) into v_rsys_desde from cz_parcelas p;
   insert into cz_div
   select 'so_extrato:' || l.chave, 'so_extrato', l.maquininha_nome, l.data_venda,
-         '[]'::jsonb, jsonb_build_array(public.cartoes_linha_em_json(m, l.arquivo)), '[]'::jsonb
+         '[]'::jsonb, jsonb_build_array(public.cartoes_linha_em_json(m, l.arquivo)), '[]'::jsonb,
+         array[l.extrato_id]
     from cz_linhas l
     join public.cartoes_extrato_linhas m on m.extrato_id = l.extrato_id and m.ordem = l.ordem
    where l.situacao is null and l.maquininha is not null
@@ -719,7 +760,10 @@ begin
   insert into cz_div
   select 'so_rsys:' || p.id, 'so_rsys', p.maquininha_nome, p.data_venda,
          (select jsonb_build_array(public.cartoes_parcela_em_json(q)) from public.cartoes_parcelas q where q.id = p.id),
-         '[]'::jsonb, '[]'::jsonb
+         '[]'::jsonb, '[]'::jsonb,
+         (select array_agg(distinct c.extrato_id order by c.extrato_id) from cz_cobertura c
+           where c.maquininha = p.maquininha and c.cobre in ('pagamentos', 'a_receber')
+             and p.vencimento between c.inicio + 5 and c.fim - 5)
     from cz_parcelas p
    where not p.usada and p.maquininha is not null
      and exists (select 1 from cz_cobertura c
@@ -730,7 +774,11 @@ begin
   select 'so_rsys:venda:' || p.venda, 'so_rsys', min(p.maquininha_nome), min(p.data_venda),
          (select jsonb_agg(public.cartoes_parcela_em_json(q) order by q.vencimento, q.id)
             from public.cartoes_parcelas q where q.id in (select x.id from cz_parcelas x where x.venda = p.venda)),
-         '[]'::jsonb, '[]'::jsonb
+         '[]'::jsonb, '[]'::jsonb,
+         (select array_agg(distinct c.extrato_id order by c.extrato_id)
+            from cz_parcelas x join cz_cobertura c on c.maquininha = x.maquininha
+           where x.venda = p.venda and not x.usada and c.cobre = 'vendas'
+             and x.data_venda between c.inicio + 3 and c.fim - 3)
     from cz_parcelas p
    where not p.usada and p.maquininha is not null
      and exists (select 1 from cz_cobertura c
@@ -748,15 +796,24 @@ begin
   -- A aberta que continua: atualiza o retrato (o RSYS pode ter mudado outra coisa)
   update public.cartoes_divergencias d
      set maquininha = c.maquininha, dia = c.dia, rsys = c.rsys, extrato = c.extrato,
-         candidatos = c.candidatos, atualizada_em = now()
+         candidatos = c.candidatos, extratos = coalesce(c.extratos, '{}'), atualizada_em = now()
     from cz_div c
    where d.loja = p_loja and d.chave = c.chave and d.fechada_em is null
-     and (d.maquininha, d.dia, d.rsys, d.extrato, d.candidatos)
-         is distinct from (c.maquininha, c.dia, c.rsys, c.extrato, c.candidatos);
+     and (d.maquininha, d.dia, d.rsys, d.extrato, d.candidatos, d.extratos)
+         is distinct from (c.maquininha, c.dia, c.rsys, c.extrato, c.candidatos, coalesce(c.extratos, '{}'));
+
+  -- A que recebeu ciência e ainda não está numa conferência concluída
+  -- acompanha o extrato (subiu de novo, substituiu): é dele que ela é
+  update public.cartoes_divergencias d
+     set extratos = coalesce(c.extratos, '{}')
+    from cz_div c
+   where d.loja = p_loja and d.chave = c.chave and d.fechada_como = 'a_mao' and d.conferencia_id is null
+     and d.extratos is distinct from coalesce(c.extratos, '{}');
 
   -- A nova. A fechada à mão não volta: quem fechou disse por quê.
-  insert into public.cartoes_divergencias (loja, tipo, chave, maquininha, dia, rsys, extrato, candidatos)
-  select p_loja, c.tipo, c.chave, c.maquininha, c.dia, coalesce(c.rsys, '[]'), coalesce(c.extrato, '[]'), coalesce(c.candidatos, '[]')
+  insert into public.cartoes_divergencias (loja, tipo, chave, maquininha, dia, rsys, extrato, candidatos, extratos)
+  select p_loja, c.tipo, c.chave, c.maquininha, c.dia, coalesce(c.rsys, '[]'), coalesce(c.extrato, '[]'), coalesce(c.candidatos, '[]'),
+         coalesce(c.extratos, '{}')
     from cz_div c
    where not exists (select 1 from public.cartoes_divergencias d
                       where d.loja = p_loja and d.chave = c.chave
@@ -877,6 +934,82 @@ begin
   if public.cartoes_dar_ciencia(array[p_divergencia], p_justificativa) = 0 then
     raise exception 'Divergência não encontrada, já fechada, ou de uma loja que você não confere' using errcode = '42501';
   end if;
+end;
+$$;
+
+-- O ANDAMENTO DE CADA EXTRATO (a conferência é o extrato): quantas
+-- divergências são dele, quantas ainda abertas, se o cruzamento já rodou
+-- com ele e, concluída, quando e por quem. Com os olhos de quem pergunta:
+-- a RLS das tabelas filtra as lojas.
+create or replace function public.cartoes_andamento_dos_extratos()
+returns table (extrato_id uuid, divergencias integer, abertas integer, cruzado boolean,
+               conferencia_id bigint, concluida_em timestamptz, concluida_por_nome text)
+language sql stable security invoker set search_path = public as $$
+  select e.id,
+         (select count(*)::integer from public.cartoes_divergencias d
+           where d.loja = e.loja and d.extratos @> array[e.id] and d.conferencia_id is null),
+         (select count(*)::integer from public.cartoes_divergencias d
+           where d.loja = e.loja and d.extratos @> array[e.id] and d.conferencia_id is null and d.fechada_em is null),
+         exists (select 1 from public.cartoes_cruzamentos z where z.loja = e.loja and z.rodou_em >= e.enviado_em and z.erro is null),
+         c.id, c.concluida_em, c.concluida_por_nome
+    from public.cartoes_extratos e
+    left join public.cartoes_conferencias c on c.extrato_id = e.id;
+$$;
+
+-- CONCLUIR A CONFERÊNCIA (Elias, 17/12/2026): só com todas as divergências
+-- do extrato fechadas. Guarda o relatório — o cabeçalho do extrato, as
+-- linhas casadas e o retrato de cada divergência, com quem deu ciência e
+-- quando — e marca as divergências como desta conferência. Não muda mais.
+create or replace function public.cartoes_concluir_conferencia(p_extrato uuid)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  e       public.cartoes_extratos;
+  v_falta integer;
+  v_id    bigint;
+begin
+  select * into e from public.cartoes_extratos x
+   where x.id = p_extrato and x.loja = any (public.cartoes_lojas_que_confiro())
+   for update;
+  if not found then
+    raise exception 'Extrato não encontrado, ou de uma loja que você não confere' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.cartoes_conferencias c where c.extrato_id = e.id) then
+    raise exception 'A conferência deste extrato já foi concluída';
+  end if;
+  -- Sem o cruzamento com este extrato, "nenhuma aberta" não quer dizer nada
+  if not exists (select 1 from public.cartoes_cruzamentos z where z.loja = e.loja and z.rodou_em >= e.enviado_em and z.erro is null) then
+    raise exception 'O cruzamento de % ainda não rodou com este extrato', e.loja;
+  end if;
+  select count(*) into v_falta from public.cartoes_divergencias d
+   where d.loja = e.loja and d.extratos @> array[e.id] and d.conferencia_id is null and d.fechada_em is null;
+  if v_falta > 0 then
+    raise exception 'Falta% % divergência% sem ciência neste extrato',
+      case when v_falta = 1 then '' else 'm' end, v_falta, case when v_falta = 1 then '' else 's' end;
+  end if;
+
+  insert into public.cartoes_conferencias
+    (extrato_id, loja, formato, adquirente, estabelecimentos, inicio, fim, arquivo, linhas, enviado_por_nome, enviado_em,
+     concluida_por, concluida_por_nome, relatorio)
+  values
+    (e.id, e.loja, e.formato, e.adquirente, e.estabelecimentos, e.inicio, e.fim, e.arquivo, e.linhas, e.enviado_por_nome, e.enviado_em,
+     public.meu_colaborador_id(),
+     (select c.nome from public.colaboradores c where c.id = public.meu_colaborador_id()),
+     jsonb_build_object(
+       'casadas', (select count(distinct p.ordem) from public.cartoes_pares p where p.extrato_id = e.id),
+       'divergencias', coalesce((
+         select jsonb_agg(jsonb_build_object(
+                  'id', d.id, 'loja', d.loja, 'tipo', d.tipo, 'maquininha', d.maquininha, 'dia', d.dia,
+                  'rsys', d.rsys, 'extrato', d.extrato, 'candidatos', d.candidatos, 'aberta_em', d.aberta_em,
+                  'fechada_em', d.fechada_em, 'fechada_como', d.fechada_como, 'fechada_por_nome', d.fechada_por_nome,
+                  'justificativa', d.justificativa) order by d.dia, d.id)
+           from public.cartoes_divergencias d
+          where d.loja = e.loja and d.extratos @> array[e.id] and d.conferencia_id is null), '[]'::jsonb)))
+  returning id into v_id;
+
+  update public.cartoes_divergencias d
+     set conferencia_id = v_id
+   where d.loja = e.loja and d.extratos @> array[e.id] and d.conferencia_id is null;
+  return v_id;
 end;
 $$;
 
@@ -1105,6 +1238,10 @@ revoke all on function public.cartoes_salvar_maquininha(bigint, text, text, text
 revoke all on function public.cartoes_apagar_maquininha(bigint) from public, anon;
 revoke all on function public.cartoes_nomes_sem_maquininha() from public, anon;
 revoke all on function public.cartoes_apagar_fechadas(bigint[]) from public, anon;
+revoke all on function public.cartoes_andamento_dos_extratos() from public, anon;
+revoke all on function public.cartoes_concluir_conferencia(uuid) from public, anon;
+grant execute on function public.cartoes_andamento_dos_extratos() to authenticated;
+grant execute on function public.cartoes_concluir_conferencia(uuid) to authenticated;
 grant execute on function public.cartoes_confiro_todas() to authenticated;
 grant execute on function public.cartoes_fechar_divergencia(bigint, text) to authenticated;
 grant execute on function public.cartoes_dar_ciencia(bigint[], text) to authenticated;

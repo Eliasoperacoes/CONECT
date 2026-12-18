@@ -928,8 +928,15 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j√
   expect(origem).toContain("'autorizacao_divergente'");
   expect(origem).toContain("'mesma_venda'");
   expect(origem).toContain('k.empresa is not distinct from x.empresa');
+  expect(origem).toContain('array[l.extrato_id]');
+  // O cruzamento que anota os extratos, e as fun√ß√µes da conclus√£o (cartoes-conferencias.sql)
+  for (const nome of ['cartoes_cruzar', 'cartoes_andamento_dos_extratos', 'cartoes_concluir_conferencia']) {
+    const daOrigem = trecho(lerSql('cartoes-cruzamento.sql'), nome);
+    expect(daOrigem.length).toBeGreaterThan(300);
+    expect([nome, trecho(lerSql('cartoes-conferencias.sql'), nome)]).toEqual([nome, daOrigem]);
+  }
   const delta = lerSql('cartoes-empresa-da-maquininha.sql');
-  for (const nome of ['cartoes_cruzar', 'cartoes_distancia', 'cartoes_confirmar_par', 'cartoes_recusar_par', 'cartoes_salvar_maquininha']) {
+  for (const nome of ['cartoes_distancia', 'cartoes_confirmar_par', 'cartoes_recusar_par', 'cartoes_salvar_maquininha']) {
     const daOrigem = trecho(lerSql('cartoes-cruzamento.sql'), nome);
     expect(daOrigem.length).toBeGreaterThan(300);
     expect([nome, trecho(delta, nome)]).toEqual([nome, daOrigem]);
@@ -952,6 +959,7 @@ test('o delta mais novo traz o mesmo cruzamento do cartoes-cruzamento.sql; os j√
     'cartoes-fechada-cancelada.sql',
     'cartoes-autorizacao-divergente.sql',
     'cartoes-mesma-venda.sql',
+    'cartoes-empresa-da-maquininha.sql',
   ]) {
     expect(lerSql(f)).not.toContain('create or replace function public.cartoes_cruzar');
   }

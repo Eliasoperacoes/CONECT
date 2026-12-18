@@ -187,6 +187,8 @@ operacoes (tabela, comando) as (values
   ('cartoes_divergencias', 'SELECT'),
   ('cartoes_cruzamentos', 'SELECT'),
   ('cartoes_maquininhas', 'SELECT'),
+  -- A conferência concluída e o relatório (conferenciasConcluidas.ts; concluir é por função)
+  ('cartoes_conferencias', 'SELECT'),
   -- Cotador B2B: o Painel de Compras lê a estação e conta a fila (estacaoCotacao.ts)
   ('estacoes_cotacao', 'SELECT'),
   -- Cotador B2B: o número da aba Pedidos conta as encomendas (encomendas.ts)

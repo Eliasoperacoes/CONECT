@@ -8,9 +8,18 @@
  * (cartoes_gravar_extrato). O número do cartão não é lido.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileSpreadsheet, FileUp, AlertTriangle, CheckCircle2, CreditCard } from 'lucide-react';
+import { FileSpreadsheet, FileUp, AlertTriangle, CheckCircle2, CreditCard, Printer, Download, Hourglass } from 'lucide-react';
 import { supabase } from '../servicos/supabase';
 import { cartoesPeloSupabase } from '../servicos/conferenciaCartoes';
+import {
+  baixarRelatorioXlsx,
+  conferenciasPeloSupabase,
+  htmlDoRelatorio,
+  situacaoDaConferencia,
+  type AndamentoDoExtrato,
+  type ServicoDeConferencias,
+} from '../servicos/conferenciasConcluidas';
+import { imprimirDocumento } from '../servicos/visorDeDocumento';
 import {
   extratosPeloSupabase,
   extratosSubstituidos,
@@ -70,6 +79,113 @@ export const BotaoApagar: React.FC<{ aoApagar: () => Promise<void>; rotulo?: str
     >
       {apagando ? 'Apagando…' : armado ? 'Confirmar' : rotulo}
     </button>
+  );
+};
+
+const baixo = (classe: string) => classe.replace('h-10', 'h-8');
+
+/**
+ * A CONFERÊNCIA DO EXTRATO (Elias, 17/12/2026): quantas divergências dele
+ * já têm ciência e, com todas, "Concluir conferência". Concluída, o
+ * relatório guardado sai para imprimir ou baixar em .xlsx.
+ */
+const ConferenciaDoExtrato: React.FC<{
+  andamento: AndamentoDoExtrato;
+  servico: ServicoDeConferencias;
+  aoMudar: () => Promise<void>;
+  aoErro: (mensagem: string) => void;
+}> = ({ andamento, servico, aoMudar, aoErro }) => {
+  const s = situacaoDaConferencia(andamento);
+  const [confirmando, setConfirmando] = useState(false);
+  const [fazendo, setFazendo] = useState<'' | 'concluindo' | 'imprimindo' | 'baixando'>('');
+
+  const fazer = async (qual: typeof fazendo, acao: () => Promise<void>) => {
+    setFazendo(qual);
+    try {
+      await acao();
+    } catch (falha) {
+      aoErro((falha as Error).message);
+    } finally {
+      setFazendo('');
+    }
+  };
+  const imprimir = (id: number) =>
+    fazer('imprimindo', async () => {
+      if (!imprimirDocumento(htmlDoRelatorio(await servico.obter(id)))) aoErro('Permita as janelas pop-up para imprimir o relatório.');
+    });
+  const baixar = (id: number) => fazer('baixando', async () => baixarRelatorioXlsx(await servico.obter(id)));
+  const concluir = () =>
+    fazer('concluindo', async () => {
+      await servico.concluir(andamento.extratoId);
+      setConfirmando(false);
+      await aoMudar();
+    });
+
+  const etiqueta = 'flex min-w-0 items-center gap-1.5 text-[11px]';
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {s.tipo === 'concluida' ? (
+        <>
+          <span className={`${etiqueta} font-bold text-[var(--c-ok)]`}>
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              Conferência concluída · {s.concluidaPorNome ?? 'alguém'}, {quando(s.concluidaEm)}
+            </span>
+          </span>
+          {s.novas > 0 && (
+            <span className="text-[11px] font-bold text-[var(--c-atencao)]">
+              · {s.novas === 1 ? '1 nova aberta depois' : `${s.novas} novas abertas depois`}
+            </span>
+          )}
+          <span className="ml-auto flex gap-2">
+            <button type="button" disabled={fazendo !== ''} onClick={() => imprimir(s.id)} className={baixo(classeDoBotao.secundario)}>
+              <Printer className="h-3.5 w-3.5" /> {fazendo === 'imprimindo' ? 'Abrindo…' : 'Imprimir'}
+            </button>
+            <button type="button" disabled={fazendo !== ''} onClick={() => baixar(s.id)} className={baixo(classeDoBotao.secundario)}>
+              <Download className="h-3.5 w-3.5" /> {fazendo === 'baixando' ? 'Gerando…' : 'Baixar .xlsx'}
+            </button>
+          </span>
+        </>
+      ) : s.tipo === 'aguardando_cruzamento' ? (
+        <span className={`${etiqueta} text-[var(--c-texto-3)]`}>
+          <Hourglass className="h-3.5 w-3.5 shrink-0" /> Aguardando o cruzamento com o RSYS
+        </span>
+      ) : s.tipo === 'falta_ciencia' ? (
+        <span className={`${etiqueta} text-[var(--c-texto-2)]`}>
+          <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--c-superficie-2)]" aria-hidden>
+            <span className="block h-full rounded-full bg-[var(--c-acento)]" style={{ width: `${(100 * s.comCiencia) / s.total}%` }} />
+          </span>
+          <span>
+            <b className="text-[var(--c-texto)]">
+              {s.comCiencia} de {s.total}
+            </b>{' '}
+            com ciência · {s.total - s.comCiencia === 1 ? 'falta 1' : `faltam ${s.total - s.comCiencia}`} em Divergências
+          </span>
+        </span>
+      ) : confirmando ? (
+        <span className="flex w-full flex-wrap items-center justify-end gap-2 rounded-xl bg-[var(--c-superficie-2)] p-2">
+          <span className="mr-auto text-[11px] text-[var(--c-texto-2)]">
+            Concluir a conferência? O relatório fica guardado como está e <b>não muda mais</b>.
+          </span>
+          <button type="button" disabled={fazendo !== ''} onClick={() => setConfirmando(false)} className={baixo(classeDoBotao.secundario)}>
+            Voltar
+          </button>
+          <button type="button" disabled={fazendo !== ''} onClick={concluir} className={baixo(classeDoBotao.principal)}>
+            {fazendo === 'concluindo' ? 'Concluindo…' : 'Concluir'}
+          </button>
+        </span>
+      ) : (
+        <>
+          <span className={`${etiqueta} font-bold text-[var(--c-ok)]`}>
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            {s.total === 0 ? 'Nenhuma divergência: tudo casou com o RSYS' : s.total === 1 ? 'A divergência tem ciência' : `As ${s.total} divergências têm ciência`}
+          </span>
+          <button type="button" onClick={() => setConfirmando(true)} className={`${baixo(classeDoBotao.principal)} ml-auto`}>
+            Concluir conferência
+          </button>
+        </>
+      )}
+    </div>
   );
 };
 
@@ -278,6 +394,7 @@ const servicosDoSupabase = (s: NonNullable<typeof supabase>) => ({
   acesso: cartoesPeloSupabase(s),
   extratos: extratosPeloSupabase(s),
   maquininhas: maquininhasPeloSupabase(s),
+  conferencias: conferenciasPeloSupabase(s),
 });
 
 /** `servicos` só para ver a tela com dados inventados; no app, os do Supabase. */
@@ -295,6 +412,8 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
   const [carregou, setCarregou] = useState(false);
   // As maquininhas das lojas que a pessoa confere (a RLS filtra): a prévia diz de quem é a do arquivo
   const [maquininhas, setMaquininhas] = useState<Maquininha[]>([]);
+  // A conferência de cada extrato (cartoes_andamento_dos_extratos), pelo id dele
+  const [andamentos, setAndamentos] = useState<Map<string, AndamentoDoExtrato>>(new Map());
 
   const carregar = useCallback(async () => {
     if (!servicos) return;
@@ -305,6 +424,11 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
       setEnviados(lista);
       // Sem a lista, a prévia só deixa de avisar — não impede subir
       servicos.maquininhas.listar().then(setMaquininhas, () => setMaquininhas([]));
+      // Sem o andamento, só some a linha da conferência — subir e apagar seguem
+      servicos.conferencias.andamento().then(
+        (lista) => setAndamentos(new Map(lista.map((a) => [a.extratoId, a]))),
+        () => setAndamentos(new Map())
+      );
     } catch (e) {
       setErro(`Os extratos não carregaram: ${(e as Error).message}`);
     } finally {
@@ -472,29 +596,45 @@ export const TelaExtratosCartoes: React.FC<{ servicos?: ReturnType<typeof servic
             {carregou ? 'Nenhum extrato ainda. Cada arquivo gravado aparece aqui.' : 'Carregando…'}
           </p>
         ) : (
-          enviados.map((e) => (
-            <div key={e.id} className="flex items-center gap-3 border-b border-[var(--c-borda)] px-4 py-3 last:border-0">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-bold text-[var(--c-texto)]">
-                  {e.loja} · {e.estabelecimentos}
-                </span>
-                <span className="block truncate text-[10px] text-[var(--c-texto-3)]">
-                  {NOME_DO_FORMATO[e.formato]} · {periodo(e)} · {e.linhas} linhas · {e.enviadoPorNome ?? 'alguém'}, {quando(e.enviadoEm)}
-                </span>
-              </span>
-              <BotaoApagar
-                aoApagar={async () => {
-                  try {
-                    await servicos.extratos.apagar(e.id);
-                    setErro('');
-                  } catch (falha) {
-                    setErro((falha as Error).message);
-                  }
-                  await carregar();
-                }}
-              />
-            </div>
-          ))
+          enviados.map((e) => {
+            const andamento = andamentos.get(e.id);
+            return (
+              <div key={e.id} className="border-b border-[var(--c-borda)] px-4 py-3 last:border-0">
+                <div className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-bold text-[var(--c-texto)]">
+                      {e.loja} · {e.estabelecimentos}
+                    </span>
+                    <span className="block truncate text-[10px] text-[var(--c-texto-3)]">
+                      {NOME_DO_FORMATO[e.formato]} · {periodo(e)} · {e.linhas} linhas · {e.enviadoPorNome ?? 'alguém'}, {quando(e.enviadoEm)}
+                    </span>
+                  </span>
+                  <BotaoApagar
+                    aoApagar={async () => {
+                      try {
+                        await servicos.extratos.apagar(e.id);
+                        setErro('');
+                      } catch (falha) {
+                        setErro((falha as Error).message);
+                      }
+                      await carregar();
+                    }}
+                  />
+                </div>
+                {andamento && (
+                  <ConferenciaDoExtrato
+                    andamento={andamento}
+                    servico={servicos.conferencias}
+                    aoMudar={carregar}
+                    aoErro={(m) => {
+                      setFeito('');
+                      setErro(m);
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })
         )}
       </CartaoLista>
     </div>

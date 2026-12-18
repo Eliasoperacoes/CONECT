@@ -208,6 +208,8 @@ const ARQUIVOS_QUE_ESCREVEM = [
   'src/servicos/extratosCartao.ts',
   /* Lê as divergências, o estado do cruzamento e as maquininhas (cartoes-cruzamento.sql; mudar é por função) */
   'src/servicos/divergenciasCartao.ts',
+  /* Lê a conferência concluída e o relatório dela (cartoes-cruzamento.sql; concluir é por função) */
+  'src/servicos/conferenciasConcluidas.ts',
 ];
 
 /**
