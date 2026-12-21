@@ -92,7 +92,10 @@ returns public.escala_pessoas language sql stable security definer set search_pa
    order by p.desde desc
    limit 1;
 $$;
-revoke all on function public.periodo_da_escala(text, date) from public, anon;
+-- Só as funções de gravação a usam. Como security definer, ela passaria por
+-- cima da leitura da escala: ninguém logado a chama (revisão de segurança,
+-- 21/12/2026 — o Supabase dá EXECUTE a `authenticated` em toda função nova)
+revoke all on function public.periodo_da_escala(text, date) from public, anon, authenticated;
 
 -- ------------------------------------------------------------
 -- 4. OS DIAS
@@ -296,4 +299,5 @@ select
       and proname in ('salvar_dias_da_escala', 'salvar_pessoa_na_escala', 'tirar_da_escala', 'posso_editar_escala')) as funcoes_conferem_no_banco,
   not (has_function_privilege('anon', 'public.salvar_dias_da_escala(jsonb)', 'execute')
        or has_function_privilege('anon', 'public.salvar_pessoa_na_escala(text, date, boolean, text, text, text, text)', 'execute')
-       or has_function_privilege('anon', 'public.tirar_da_escala(text, date)', 'execute')) as anonimo_nao_grava;
+       or has_function_privilege('anon', 'public.tirar_da_escala(text, date)', 'execute')) as anonimo_nao_grava,
+  not has_function_privilege('authenticated', 'public.periodo_da_escala(text, date)', 'execute') as periodo_so_por_dentro;

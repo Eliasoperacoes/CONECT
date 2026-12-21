@@ -4792,7 +4792,10 @@ returns public.escala_pessoas language sql stable security definer set search_pa
    order by p.desde desc
    limit 1;
 $$;
-revoke all on function public.periodo_da_escala(text, date) from public, anon;
+-- Só as funções de gravação a usam. Como security definer, ela passaria por
+-- cima da leitura da escala: ninguém logado a chama (revisão de segurança,
+-- 21/12/2026 — o Supabase dá EXECUTE a `authenticated` em toda função nova)
+revoke all on function public.periodo_da_escala(text, date) from public, anon, authenticated;
 
 -- ------------------------------------------------------------
 -- 4. OS DIAS

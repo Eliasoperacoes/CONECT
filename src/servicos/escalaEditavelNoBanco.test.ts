@@ -199,6 +199,18 @@ describe('as travas', () => {
     expect(await lidos(RH)).toEqual(['ana', 'gil', 'rh']);
   });
 
+  test('ninguém logado chama periodo_da_escala: ela passaria por cima da leitura da escala', async () => {
+    // A Ana não lê o período do Gil pela tabela (não responde por ele)...
+    await banco.como(ANA);
+    try {
+      expect((await banco.db.query(`select 1 from public.escala_pessoas where colaborador_id = 'gil'`)).rows).toEqual([]);
+      // ...e não pode lê-lo pela função security definer
+      await expect(banco.db.query(`select (public.periodo_da_escala('gil', '2099-12-31')).entrada`)).rejects.toThrow(/permission denied/);
+    } finally {
+      await banco.como(null);
+    }
+  });
+
   test('o anônimo não chama as funções', async () => {
     await banco.db.exec('set role anon;');
     try {
