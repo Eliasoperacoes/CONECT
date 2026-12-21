@@ -12,7 +12,7 @@
  */
 import { registrarEscala } from '../servicos/escalaVigente';
 import { segundaDaSemana } from '../servicos/escala';
-import { paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from '../servicos/linhasDoBanco';
+import { COLUNAS_DA_ESCALA_PESSOAS, paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from '../servicos/linhasDoBanco';
 
 type Ler = <T>(caminho: string, opcional?: boolean) => Promise<T[]>;
 
@@ -28,7 +28,7 @@ export const domingoDaSemana = (dia: string): string => {
  */
 export const carregarEscala = async (ler: Ler, desde: string, ate: string): Promise<{ pessoas: number; dias: number }> => {
   const [pessoas, dias] = await Promise.all([
-    ler<LinhaEscalaPessoa>('escala_pessoas?select=colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno&order=colaborador_id', true),
+    ler<LinhaEscalaPessoa>(`escala_pessoas?select=${COLUNAS_DA_ESCALA_PESSOAS}&order=colaborador_id,desde`, true),
     ler<LinhaEscalaDia>(
       `escala_dias?select=colaborador_id,dia,codigo&dia=gte.${segundaDaSemana(desde)}&dia=lte.${domingoDaSemana(ate)}&order=colaborador_id,dia`,
       true

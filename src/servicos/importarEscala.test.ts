@@ -81,8 +81,11 @@ describe('o SQL', () => {
       { loja: 'Descalvado', nome: 'CAIO', colaboradorId: 'colab-caio', fazRodizio: true, horario: { entrada: '08:30', saida: '18:30' } },
     ]);
     expect([r.pessoas, r.dias]).toEqual([2, 14]);
-    expect(r.sql).toContain("('colab-ana', true, '07:30', '17:30', '12:36', '14:12')");
-    expect(r.sql).toContain("('colab-caio', true, '08:30', '18:30', null, null)");
+    expect(r.sql).toContain("('colab-ana', true, '07:30', '17:30', '12:36', '14:12', '2026-12-28')");
+    expect(r.sql).toContain("('colab-caio', true, '08:30', '18:30', null, null, '2026-12-28')");
+    // O horário vale do primeiro dia importado; o que a tela mudou dentro do período dá lugar à planilha
+    expect(r.sql).toContain('on conflict (colaborador_id, desde) do update');
+    expect(r.sql).toContain("and desde > '2026-12-28' and desde <= '2027-01-05'");
     expect(r.sql).not.toContain('Bia');
     expect(r.sql).toContain("where colaborador_id in ('colab-ana', 'colab-caio')\n   and dia between '2026-12-28' and '2027-01-05'");
     expect(r.sql).toMatch(/^begin;$/m);

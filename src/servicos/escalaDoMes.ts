@@ -19,7 +19,7 @@
 import type { Colaborador, Feriado, Loja } from '../tipos';
 import { feriadoEm } from './feriadosCache';
 import { jornadaDaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
-import { diaDaSemana, minutosDoHorario, type HorarioDaEscala } from './escala';
+import { diaDaSemana, minutosDoHorario, type HorarioDaEscala, type PessoaNaEscala } from './escala';
 
 /** O que a célula de um dia mostra. */
 export type MarcaDoDia =
@@ -38,7 +38,9 @@ export type MarcaDoDia =
   | 'feriado'
   | 'nao_se_aplica'
   /** O dia não está na escala: a planilha do mês ainda não foi importada. */
-  | 'sem_planilha';
+  | 'sem_planilha'
+  /** A pessoa não estava na escala nesse dia (entrou depois ou saiu): turno da ficha. */
+  | 'fora_da_escala';
 
 export interface DiaDaPessoaNaEscala {
   dia: string;
@@ -86,6 +88,7 @@ export const ROTULO_DA_MARCA: Record<MarcaDoDia, { sigla: string; nome: string }
   feriado: { sigla: '—', nome: 'Feriado' },
   nao_se_aplica: { sigla: '–', nome: 'Não se aplica' },
   sem_planilha: { sigla: '?', nome: 'Planilha não importada' },
+  fora_da_escala: { sigla: '·', nome: 'Fora da escala (turno da ficha)' },
 };
 
 /** O horário como a tela e o papel escrevem. */
@@ -126,6 +129,8 @@ export const marcaDoDia = (
   loja: Loja,
   feriado: FeriadoDaLoja = feriadoEm
 ): DiaDaPessoaNaEscala => {
+  const p = pessoaNaEscalaDe(colaboradorId, dia);
+  if (!p) return { dia, marca: 'fora_da_escala', horario: null, previstoMinutos: 0 };
   const j = jornadaDaEscalaDe(colaboradorId, dia, fechadoNaLoja(loja, feriado));
   if (!j) return { dia, marca: 'sem_planilha', horario: null, previstoMinutos: 0 };
   const sabado = diaDaSemana(dia) === 6;
@@ -143,8 +148,7 @@ export const marcaDoDia = (
         pessoa (o almoço encurtado da semana com sábado). Comparar com 8h24
         fixas marcaria como 9h quem tem horário de 8h30 o ano inteiro.
       */
-      const p = pessoaNaEscalaDe(colaboradorId);
-      const maisLongo = !!p && j.previstoMinutos > minutosDoHorario(p.horario);
+      const maisLongo = j.previstoMinutos > minutosDoHorario(p.horario);
       return { ...base, marca: maisLongo ? 'trabalha_9h' : 'trabalha' };
     }
     default:
@@ -167,9 +171,17 @@ export const montarEscalaDoMes = (
 ): EscalaDoMes => {
   const dias = diasDaEscalaNoMes(ano, mes);
 
+  /*
+    Quem esteve na escala em algum dia do mês, com o período do ÚLTIMO desses
+    dias: é o horário e o rodízio que valem agora (ou valiam quando saiu).
+  */
   const naEscala = equipe
-    .map((c) => ({ c, p: pessoaNaEscalaDe(c.id) }))
-    .filter((x): x is { c: Colaborador; p: NonNullable<typeof x.p> } => !!x.p);
+    .map((c) => {
+      let p: PessoaNaEscala | null = null;
+      for (const dia of dias) p = pessoaNaEscalaDe(c.id, dia) ?? p;
+      return { c, p };
+    })
+    .filter((x): x is { c: Colaborador; p: PessoaNaEscala } => !!x.p);
   const lojasDoRodizio = new Set(naEscala.filter((x) => x.p.fazRodizio).map((x) => x.c.loja));
 
   const pessoas: PessoaDoMes[] = naEscala

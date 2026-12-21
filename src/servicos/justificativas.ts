@@ -46,7 +46,7 @@ import {
   situacaoDoDia,
 } from './justificativasCache';
 import { bancoDados } from './bancoDados';
-import { servicoPonto, formatarDataBR } from './ponto';
+import { servicoPonto, formatarDataBR, dataDeHoje } from './ponto';
 import {
   avisarPedidoDePonto,
   avisarDecisaoDePonto,
@@ -67,7 +67,8 @@ import { pessoaNaEscalaDe } from './escalaVigente';
  * ninguém tem como honrar. Vale para o pedido da pessoa e para o lançamento
  * da liderança: a regra é uma só, aqui.
  */
-export const podePedirFolgaDeSabado = (colaboradorId: string): boolean => !pessoaNaEscalaDe(colaboradorId);
+export const podePedirFolgaDeSabado = (colaboradorId: string, dia: string = dataDeHoje()): boolean =>
+  !pessoaNaEscalaDe(colaboradorId, dia);
 
 /**
  * O armazenamento vive em `justificativasCache`, um módulo sem
@@ -216,7 +217,7 @@ export const solicitarAusencia = async (dados: {
    * primeiro levaria todos os sábados do mês.
    */
   if (dados.tipo === 'folga_sabado') {
-    if (!podePedirFolgaDeSabado(eu.id)) {
+    if (!podePedirFolgaDeSabado(eu.id, dados.dataInicio)) {
       return { sucesso: false, erro: 'Os seus sábados já estão na escala da loja: folga e sábado trabalhado vêm de lá.' };
     }
     if (dados.dataInicio !== dados.dataFim) {
@@ -359,7 +360,7 @@ export const lancarAusenciaPelaLideranca = async (dados: {
   }
 
   if (dados.tipo === 'folga_sabado') {
-    if (!podePedirFolgaDeSabado(pessoa.id)) {
+    if (!podePedirFolgaDeSabado(pessoa.id, dados.dataInicio)) {
       return { sucesso: false, erro: `Os sábados de ${pessoa.nome} já estão na escala da loja.` };
     }
     if (dados.dataInicio !== dados.dataFim) {

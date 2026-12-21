@@ -3577,8 +3577,10 @@ class ServicoPonto {
           escala, e não o horário do primeiro dia do período — que, numa
           semana com sábado, seria o dia de 9h.
         */
-        const naEscala = pessoaNaEscalaDe(c.id);
-        const escalaNoPeriodo = !!naEscala && resumo.jornadas.some((j) => estaNaEscala(c.id, j.data));
+        // O período do último dia na escala: o horário que vale no fim do espelho
+        const ultimoNaEscala = [...resumo.jornadas].reverse().find((j) => estaNaEscala(c.id, j.data));
+        const naEscala = ultimoNaEscala ? pessoaNaEscalaDe(c.id, ultimoNaEscala.data) : null;
+        const escalaNoPeriodo = !!naEscala;
         const horarioContratado = escalaNoPeriodo
           ? `${formatarMinutos(minutosDoHorarioDaEscala(naEscala!.horario))} por dia útil, pela escala${
               naEscala!.fazRodizio ? ' · rodízio de sábado: 9h nos dias úteis da semana com sábado' : ''

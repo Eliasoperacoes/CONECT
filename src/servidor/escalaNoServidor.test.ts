@@ -20,7 +20,7 @@ test('lê as semanas inteiras do período (o sábado decide o dia de 9h), com as
   pedidos.length = 0;
   await carregarEscala(lerDe({}), '2027-01-06', '2027-01-06');
   expect(pedidos).toEqual([
-    'escala_pessoas?select=colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno&order=colaborador_id (opcional)',
+    'escala_pessoas?select=colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno,desde,fora&order=colaborador_id,desde (opcional)',
     'escala_dias?select=colaborador_id,dia,codigo&dia=gte.2027-01-04&dia=lte.2027-01-10&order=colaborador_id,dia (opcional)',
   ]);
   expect(['2027-01-04', '2027-01-09', '2027-01-10', '2027-01-11'].map(domingoDaSemana)).toEqual([

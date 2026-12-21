@@ -449,6 +449,10 @@ export interface LinhaEscalaPessoa {
   saida: string;
   intervalo_saida: string | null;
   intervalo_retorno: string | null;
+  /** O primeiro dia do período (escala-editavel.sql). */
+  desde?: string | null;
+  /** Saiu da escala a partir de `desde`. */
+  fora?: boolean | null;
 }
 export const paraPessoaNaEscala = (l: LinhaEscalaPessoa): PessoaNaEscala => ({
   colaboradorId: l.colaborador_id,
@@ -458,7 +462,12 @@ export const paraPessoaNaEscala = (l: LinhaEscalaPessoa): PessoaNaEscala => ({
     saida: l.saida,
     ...(l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {}),
   },
+  ...(l.desde ? { desde: String(l.desde).slice(0, 10) } : {}),
+  ...(l.fora === true ? { fora: true } : {}),
 });
+
+/** As colunas de `escala_pessoas` que o aplicativo e o servidor leem — uma lista só. */
+export const COLUNAS_DA_ESCALA_PESSOAS = 'colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno,desde,fora';
 
 /** Um dia da escala importada. O código é o do banco (o check já o restringe). */
 export interface LinhaEscalaDia {

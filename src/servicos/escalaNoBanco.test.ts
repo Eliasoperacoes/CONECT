@@ -91,7 +91,9 @@ test('o banco recusa escala torta: código, horário e almoço pela metade', asy
     `insert into public.escala_pessoas (colaborador_id, faz_rodizio, entrada, saida) values ('rh', true, '17:30', '07:30')`,
     `insert into public.escala_pessoas (colaborador_id, faz_rodizio, entrada, saida, intervalo_saida) values ('rh', true, '07:30', '17:30', '12:00')`,
     `insert into public.escala_pessoas (colaborador_id, faz_rodizio, entrada, saida, intervalo_saida, intervalo_retorno) values ('rh', true, '07:30', '17:30', '14:00', '12:00')`,
-    `insert into public.escala_dias (colaborador_id, dia, codigo) values ('rh', '2027-01-06', 'folga')`,
+    // Desde escala-editavel.sql o dia aponta para o colaborador (a escala tem períodos);
+    // quem confere se a pessoa está na escala no dia é a função que grava
+    `insert into public.escala_dias (colaborador_id, dia, codigo) values ('ninguem', '2027-01-06', 'folga')`,
   ]) {
     await expect(banco.db.query(sql)).rejects.toThrow();
   }

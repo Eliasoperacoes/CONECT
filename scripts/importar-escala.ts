@@ -139,7 +139,7 @@ export const montarSqlDaImportacao = (planilha: PessoaDaPlanilha[], ligacao: Lig
   const pessoas = entram
     .map(
       (e) =>
-        `  (${texto(e.id)}, ${e.fazRodizio}, ${texto(e.horario.entrada)}, ${texto(e.horario.saida)}, ${texto(e.horario.intervaloSaida)}, ${texto(e.horario.intervaloRetorno)})`
+        `  (${texto(e.id)}, ${e.fazRodizio}, ${texto(e.horario.entrada)}, ${texto(e.horario.saida)}, ${texto(e.horario.intervaloSaida)}, ${texto(e.horario.intervaloRetorno)}, '${desde}')`
     )
     .join(',\n');
   const dias = entram.flatMap((e) => e.dias.map((d) => `  (${texto(e.id)}, '${d.dia}', '${d.codigo}')`));
@@ -147,16 +147,23 @@ export const montarSqlDaImportacao = (planilha: PessoaDaPlanilha[], ligacao: Lig
   const sql = `-- ============================================================
 -- IMPORTAÇÃO DA ESCALA: ${entram.length} pessoas, de ${desde} a ${ate}
 -- Gerado por scripts/importar-escala.ts. Troca, numa transação, a escala
--- destas pessoas neste período. Depende de escala-importada.sql.
+-- destas pessoas neste período. Depende de escala-importada.sql e de
+-- escala-editavel.sql (o horário vale a partir do primeiro dia importado,
+-- e o que a tela mudou dentro do período dá lugar à planilha).
 -- ============================================================
 
 begin;
 
-insert into public.escala_pessoas (colaborador_id, faz_rodizio, entrada, saida, intervalo_saida, intervalo_retorno) values
+delete from public.escala_pessoas
+ where colaborador_id in (${ids})
+   and desde > '${desde}' and desde <= '${ate}';
+
+insert into public.escala_pessoas (colaborador_id, faz_rodizio, entrada, saida, intervalo_saida, intervalo_retorno, desde) values
 ${pessoas}
-on conflict (colaborador_id) do update
+on conflict (colaborador_id, desde) do update
    set faz_rodizio = excluded.faz_rodizio, entrada = excluded.entrada, saida = excluded.saida,
-       intervalo_saida = excluded.intervalo_saida, intervalo_retorno = excluded.intervalo_retorno, importado_em = now();
+       intervalo_saida = excluded.intervalo_saida, intervalo_retorno = excluded.intervalo_retorno,
+       fora = false, importado_em = now();
 
 delete from public.escala_dias
  where colaborador_id in (${ids})
@@ -168,7 +175,7 @@ ${dias.join(',\n')};
 commit;
 
 -- Conferência: ${entram.length} pessoas e ${dias.length} dias neste período
-select (select count(*) from public.escala_pessoas where colaborador_id in (${ids})) as pessoas,
+select (select count(distinct colaborador_id) from public.escala_pessoas where colaborador_id in (${ids})) as pessoas,
        (select count(*) from public.escala_dias where colaborador_id in (${ids}) and dia between '${desde}' and '${ate}') as dias;
 `;
   return { sql, pessoas: entram.length, dias: dias.length };

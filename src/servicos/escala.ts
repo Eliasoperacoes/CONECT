@@ -42,12 +42,24 @@ export interface HorarioDaEscala {
   intervaloRetorno?: string;
 }
 
-/** Uma pessoa na escala de um período. */
+/**
+ * Uma pessoa na escala, num período.
+ *
+ * O PERÍODO EXISTE PARA O PASSADO NÃO MUDAR (Elias, 21/12/2026: a escala se
+ * edita "só de hoje em diante"). Trocar o horário ou o rodízio de alguém cria
+ * um período novo a partir do dia da troca; os dias de antes continuam lidos
+ * pelo período em que caíram. Sem isso, mudar o almoço hoje refaria a conta
+ * de toda dia pendente das últimas semanas.
+ */
 export interface PessoaNaEscala {
   colaboradorId: string;
   /** Faz rodízio de sábado: o que faltar para a semana é abonado. */
   fazRodizio: boolean;
   horario: HorarioDaEscala;
+  /** AAAA-MM-DD: o primeiro dia deste período. Sem ele, vale desde sempre (a importação). */
+  desde?: string;
+  /** A pessoa SAIU da escala a partir de `desde`: volta ao turno da ficha. */
+  fora?: boolean;
 }
 
 /** Um dia de uma pessoa na escala. */

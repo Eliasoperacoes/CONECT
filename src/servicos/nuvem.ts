@@ -55,7 +55,7 @@ import { nuvemComunicacao } from './nuvemComunicacao';
 import { aplicarJustificativasDaNuvem, gravarAfastamentos, gravarDiasAbonados } from './justificativasCache';
 import { aplicarFeriadosDaNuvem } from './feriadosCache';
 import { aplicarEscalaDaNuvem, esquecerEscala } from './escalaCache';
-import { paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from './linhasDoBanco';
+import { COLUNAS_DA_ESCALA_PESSOAS, paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from './linhasDoBanco';
 import { buscarTodasAsLinhas } from './paginacao';
 import { sincronizarPeloQueMudou, type ConsultaSincronizavel } from './sincronizacaoIncremental';
 import {
@@ -1998,7 +1998,7 @@ class PonteNuvem {
       return todas;
     };
     const [pessoas, dias] = await Promise.all([
-      supabase.from('escala_pessoas').select('colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno'),
+      supabase.from('escala_pessoas').select(COLUNAS_DA_ESCALA_PESSOAS),
       lerDias(),
     ]);
     if (pessoas.error || !pessoas.data || !dias) {

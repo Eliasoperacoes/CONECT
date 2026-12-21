@@ -50,6 +50,7 @@ const COR_DA_MARCA: Record<MarcaDoDia, string> = {
   feriado: 'bg-[var(--c-canvas)] text-[var(--c-texto-3)]',
   nao_se_aplica: 'bg-[var(--c-canvas)] text-[var(--c-texto-3)]',
   sem_planilha: 'border border-dashed border-[var(--c-borda-forte)] text-[var(--c-texto-3)]',
+  fora_da_escala: 'text-[var(--c-texto-3)]',
 };
 
 /** A ordem da legenda: do mais comum ao mais raro. */
