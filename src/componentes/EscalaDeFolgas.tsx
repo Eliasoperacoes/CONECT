@@ -24,6 +24,7 @@ import { MenuDoDia, FichaNaEscala } from './EdicaoDaEscala';
 import {
   montarEscalaDoMes,
   chaveDoRascunho,
+  aplicarNoRascunho,
   type RascunhoDaEscala,
   type PessoaDoMes,
   type DiaDaPessoaNaEscala,
@@ -33,7 +34,7 @@ import { pessoaNaEscalaDe } from '../servicos/escalaVigente';
 import type { CodigoDaEscala } from '../servicos/escala';
 import { nuvem } from '../servicos/nuvem';
 import { batePonto, dataDeHoje } from '../servicos/ponto';
-import { Wand2, UserPlus, Save as SalvarIcone, Undo2 } from 'lucide-react';
+import { Wand2, UserPlus, Save as SalvarIcone, Undo2, CheckSquare } from 'lucide-react';
 import { documentoDaEscalaDoMes, linhasDaEscalaEmCsv } from '../servicos/documentoDaEscala';
 import { bancoDados } from '../servicos/bancoDados';
 import { imprimirDocumento } from '../servicos/visorDeDocumento';
@@ -100,6 +101,27 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
   const [fichaAberta, setFichaAberta] = useState<PessoaDoMes | 'incluir' | null>(null);
   const [salvandoRascunho, setSalvandoRascunho] = useState(false);
 
+  /**
+   * VÁRIOS DIAS DE UMA VEZ (Elias, 21/12/2026). A grade junta os dias aqui —
+   * arrastando, com Ctrl/Shift ou no modo de seleção —, e a barra aplica o
+   * mesmo código a todos, no rascunho.
+   */
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [modoSelecao, setModoSelecao] = useState(false);
+  const selecionar = (chaves: string[], como: 'somar' | 'alternar') =>
+    setSelecionados((atual) => {
+      const novo = new Set(atual);
+      for (const k of chaves) {
+        if (como === 'somar' || !novo.has(k)) novo.add(k);
+        else novo.delete(k);
+      }
+      return novo;
+    });
+  const limparSelecao = () => {
+    setSelecionados(new Set());
+    setModoSelecao(false);
+  };
+
   /** A escala do mês, com o rascunho por cima: quem está nela, numa loja com rodízio de sábado. */
   const escalaDoMes = useMemo(() => {
     void versao;
@@ -130,6 +152,23 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
       return novo;
     });
     setDiaAberto(null);
+  };
+
+  /**
+   * Aplica o código a todos os dias marcados. "Padrão" (nulo) só serve a quem
+   * não faz rodízio: para quem faz, dia sem escala é dia sem planilha — esses
+   * ficam como estão, e o aviso diz quantos.
+   */
+  const aplicarNaSelecao = (codigo: CodigoDaEscala | null) => {
+    const rodizio = new Set(escalaDoMes.pessoas.filter((p) => p.fazRodizio).map((p) => p.colaborador.id));
+    const r = aplicarNoRascunho(rascunho, selecionados, codigo, (id) => rodizio.has(id));
+    setRascunho(r.rascunho);
+    limparSelecao();
+    mostrar(
+      r.pulados
+        ? `${r.aplicados} dia(s) no rascunho. ${r.pulados} de quem faz rodízio ficaram como estavam: "padrão" é só de quem trabalha de segunda a sexta.`
+        : `${r.aplicados} dia(s) no rascunho. Confira e salve.`
+    );
   };
 
   const gerarMes = () => {
@@ -171,8 +210,23 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
           diaAceita: (id, dia) => diaAceitaAlteracao(id, dia, hojeNaEscala),
           aoTocarDia: (pessoa, dia) => setDiaAberto({ pessoa, dia }),
           aoTocarPessoa: (p) => setFichaAberta(p),
+          selecionados,
+          modoSelecao,
+          aoSelecionar: selecionar,
           acoes: (
             <>
+              {editaAlguem && (
+                <button
+                  type="button"
+                  onClick={() => (modoSelecao ? limparSelecao() : setModoSelecao(true))}
+                  aria-pressed={modoSelecao}
+                  className={modoSelecao ? classeDoBotao.principal : classeDoBotao.secundario}
+                  title="Marque vários dias e aplique a mesma escolha a todos. No computador, também dá para arrastar sobre os dias."
+                >
+                  <CheckSquare className="w-4 h-4" />
+                  {modoSelecao ? 'Concluir seleção' : 'Selecionar vários'}
+                </button>
+              )}
               {mesPorMontar && (
                 <button type="button" onClick={gerarMes} className={classeDoBotao.secundario} title="Monta o rascunho do mês seguindo o rodízio das últimas semanas">
                   <Wand2 className="w-4 h-4" />
@@ -322,6 +376,45 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
 
       {/* A ESCALA DO MÊS: quem está na escala de uma loja com rodízio. */}
       <QuadroDaEscala escala={escalaDoMes} navegacaoDoMes={navegacaoDoMes} edicao={edicao} />
+
+      {/* A SELEÇÃO: o que aplicar aos dias marcados */}
+      {(selecionados.size > 0 || modoSelecao) && (
+        <div className="sticky bottom-3 z-30 mx-auto w-full max-w-3xl px-3 py-2.5 rounded-2xl bg-[var(--c-superficie)] border-2 border-[var(--c-acento)] shadow-xl flex flex-wrap items-center gap-2">
+          <span className="flex-1 min-w-[150px] text-xs font-bold text-[var(--c-texto)]">
+            {selecionados.size === 0
+              ? 'Toque nos dias para marcar'
+              : `${selecionados.size} ${selecionados.size === 1 ? 'dia marcado' : 'dias marcados'}`}
+            <span className="block font-normal text-[var(--c-texto-3)]">
+              {selecionados.size === 0 ? 'O dia no cabeçalho marca a coluna; o nome, o mês da pessoa.' : 'Escolha o que eles viram:'}
+            </span>
+          </span>
+          {selecionados.size > 0 &&
+            ([
+              ['trabalha', 'Trabalha'],
+              ['folga', 'Folga'],
+              ['meio_periodo', '8h às 12h'],
+              ['ferias', 'Férias'],
+              [null, 'Padrão'],
+            ] as Array<[CodigoDaEscala | null, string]>).map(([codigo, rotulo]) => (
+              <button
+                key={rotulo}
+                type="button"
+                onClick={() => aplicarNaSelecao(codigo)}
+                className="px-3 py-2 rounded-xl text-xs font-bold border border-[var(--c-borda)] text-[var(--c-texto)] hover:border-[var(--c-acento)] hover:bg-[var(--c-acento-suave)]"
+                title={codigo === null ? 'Volta ao padrão (só de quem trabalha de segunda a sexta)' : undefined}
+              >
+                {rotulo}
+              </button>
+            ))}
+          <button
+            type="button"
+            onClick={limparSelecao}
+            className="px-3 py-2 rounded-xl text-xs font-bold text-[var(--c-texto-3)] hover:text-[var(--c-texto)]"
+          >
+            {selecionados.size > 0 ? 'Limpar' : 'Cancelar'}
+          </button>
+        </div>
+      )}
 
       {/* O RASCUNHO: quantas alterações esperam, e os dois caminhos — salvar ou jogar fora */}
       {rascunho.size > 0 && (

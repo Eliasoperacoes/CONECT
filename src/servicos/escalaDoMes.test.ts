@@ -5,7 +5,7 @@
  */
 import { test, expect, beforeEach, describe } from 'bun:test';
 import { registrarEscala } from './escalaVigente';
-import { montarEscalaDoMes, diasDaEscalaNoMes, type MarcaDoDia, type FeriadoDaLoja } from './escalaDoMes';
+import { montarEscalaDoMes, diasDaEscalaNoMes, aplicarNoRascunho, type MarcaDoDia, type FeriadoDaLoja } from './escalaDoMes';
 import type { CodigoDaEscala, DiaDaEscala } from './escala';
 
 const pessoa = (id: string, loja: string) =>
@@ -163,5 +163,25 @@ describe('o rascunho da tela', () => {
   test('nulo devolve o dia ao padrão', () => {
     const m = montarEscalaDoMes(EQUIPE, 2027, 0, feriado, new Map([['bia|2027-01-06', null]]));
     expect(m.pessoas.find((p) => p.colaborador.id === 'bia')!.dias.find((d) => d.dia === '2027-01-06')!.marca).toBe('trabalha');
+  });
+});
+
+describe('vários dias de uma vez', () => {
+  test('aplica o mesmo código a todos, por cima do que já estava no rascunho', () => {
+    const antes = new Map([['ana|2027-01-12', 'trabalha' as const]]);
+    const r = aplicarNoRascunho(antes, ['ana|2027-01-12', 'ana|2027-01-13', 'bia|2027-01-13'], 'folga', () => false);
+    expect([...r.rascunho]).toEqual([
+      ['ana|2027-01-12', 'folga'],
+      ['ana|2027-01-13', 'folga'],
+      ['bia|2027-01-13', 'folga'],
+    ]);
+    expect([r.aplicados, r.pulados]).toEqual([3, 0]);
+    expect(antes.get('ana|2027-01-12')).toBe('trabalha'); // o rascunho de antes não muda por baixo
+  });
+
+  test('"padrão" pula quem faz rodízio', () => {
+    const r = aplicarNoRascunho(new Map(), ['ana|2027-01-13', 'bia|2027-01-13'], null, (id) => id === 'ana');
+    expect([...r.rascunho]).toEqual([['bia|2027-01-13', null]]);
+    expect([r.aplicados, r.pulados]).toEqual([1, 1]);
   });
 });

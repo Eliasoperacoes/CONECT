@@ -180,6 +180,33 @@ export const marcaDoDia = (
 export type RascunhoDaEscala = Map<string, CodigoDaEscala | null>;
 export const chaveDoRascunho = (colaboradorId: string, dia: string): string => `${colaboradorId}|${dia}`;
 
+const idDaChave = (chave: string): string => chave.slice(0, chave.lastIndexOf('|'));
+
+/**
+ * O MESMO CÓDIGO EM VÁRIOS DIAS DE UMA VEZ (a seleção da tela). "Padrão"
+ * (nulo) só vale para quem não faz rodízio: para quem faz, dia sem escala é
+ * dia sem planilha — esses ficam como estão, e voltam contados em `pulados`.
+ */
+export const aplicarNoRascunho = (
+  rascunho: RascunhoDaEscala,
+  chaves: Iterable<string>,
+  codigo: CodigoDaEscala | null,
+  fazRodizio: (colaboradorId: string) => boolean
+): { rascunho: RascunhoDaEscala; aplicados: number; pulados: number } => {
+  const novo: RascunhoDaEscala = new Map(rascunho);
+  let aplicados = 0;
+  let pulados = 0;
+  for (const chave of chaves) {
+    if (codigo === null && fazRodizio(idDaChave(chave))) {
+      pulados++;
+      continue;
+    }
+    novo.set(chave, codigo);
+    aplicados++;
+  }
+  return { rascunho: novo, aplicados, pulados };
+};
+
 /** Os dias do banco com o rascunho por cima: o que a escala vai ser depois de salvar. */
 export const diasComRascunho = (colaboradorId: string, rascunho: RascunhoDaEscala): DiaDaEscala[] => {
   const mudancas = [...rascunho].filter(([k]) => k.slice(0, k.lastIndexOf('|')) === colaboradorId);

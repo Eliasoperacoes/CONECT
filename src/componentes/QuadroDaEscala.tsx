@@ -14,7 +14,7 @@
  * dias e 30 pessoas, o que importa é a exceção — o sábado, a folga, o dia de
  * 9h. Pintar tudo esconderia justamente isso.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search, AlertTriangle } from 'lucide-react';
 import type { Loja } from '../tipos';
 import { formatarDataBR } from '../servicos/ponto';
@@ -22,6 +22,7 @@ import { diaDaSemana, minutosDoHorario } from '../servicos/escala';
 import {
   trabalhaNoDia,
   textoDoHorario,
+  chaveDoRascunho,
   ROTULO_DA_MARCA,
   type EscalaDoMes,
   type MarcaDoDia,
@@ -39,8 +40,25 @@ export interface EdicaoNoQuadro {
   diaAceita: (colaboradorId: string, dia: string) => boolean;
   aoTocarDia: (p: PessoaDoMes, d: DiaDaPessoaNaEscala) => void;
   aoTocarPessoa: (p: PessoaDoMes) => void;
-  /** Botões do topo: gerar o mês, incluir pessoa. */
+  /** Botões do topo: gerar o mês, incluir pessoa, selecionar vários. */
   acoes?: React.ReactNode;
+  /**
+   * VÁRIOS DIAS DE UMA VEZ (Elias, 21/12/2026: "se o escalante tiver que
+   * clicar de um em um seria um trabalho muito demorado"). Arrastar sobre os
+   * dias, Ctrl/Shift + clique, ou o modo de seleção (o do celular) juntam os
+   * dias aqui; a barra da tela aplica o mesmo código a todos.
+   */
+  selecionados: Set<string>;
+  /** No modo de seleção, tocar marca o dia (e o nome e o dia do cabeçalho marcam a linha e a coluna). */
+  modoSelecao: boolean;
+  aoSelecionar: (chaves: string[], como: 'somar' | 'alternar') => void;
+}
+
+interface Arraste {
+  l0: number;
+  c0: number;
+  l1: number;
+  c1: number;
 }
 
 interface Props {
@@ -112,6 +130,53 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
   }, [pessoas, escala.dias]);
 
   const ehSabado = (dia: string) => diaDaSemana(dia) === 6;
+
+  // ---------------------------------------------------------------
+  // A SELEÇÃO DE VÁRIOS DIAS
+  // ---------------------------------------------------------------
+  /** As pessoas na ordem em que aparecem: é nela que o arraste conta as linhas. */
+  const linhas = useMemo(() => grupos.flatMap((g) => g.pessoas), [grupos]);
+  const [arraste, setArraste] = useState<Arraste | null>(null);
+  // Soltar o botão fora da grade encerra o arraste
+  useEffect(() => {
+    if (!arraste) return;
+    const fim = () => setArraste(null);
+    window.addEventListener('pointerup', fim);
+    return () => window.removeEventListener('pointerup', fim);
+  }, [arraste !== null]);
+
+  const editavelEm = (l: number, c: number): boolean =>
+    !!edicao && edicao.podeEditar(linhas[l]) && edicao.diaAceita(linhas[l].colaborador.id, escala.dias[c]);
+  const chaveEm = (l: number, c: number) => chaveDoRascunho(linhas[l].colaborador.id, escala.dias[c]);
+  /** Os dias que aceitam alteração dentro do retângulo arrastado. */
+  const noRetangulo = (a: Arraste): string[] => {
+    const chaves: string[] = [];
+    for (let l = Math.min(a.l0, a.l1); l <= Math.max(a.l0, a.l1); l++)
+      for (let c = Math.min(a.c0, a.c1); c <= Math.max(a.c0, a.c1); c++) if (editavelEm(l, c)) chaves.push(chaveEm(l, c));
+    return chaves;
+  };
+  const dentroDoArraste = (l: number, c: number): boolean =>
+    !!arraste &&
+    l >= Math.min(arraste.l0, arraste.l1) &&
+    l <= Math.max(arraste.l0, arraste.l1) &&
+    c >= Math.min(arraste.c0, arraste.c1) &&
+    c <= Math.max(arraste.c0, arraste.c1);
+
+  /** Coluna ou linha inteira: se tudo já está marcado, desmarca; senão, soma o que falta. */
+  const marcarTodos = (chaves: string[]) => {
+    if (!edicao || !chaves.length) return;
+    const todos = chaves.every((k) => edicao.selecionados.has(k));
+    edicao.aoSelecionar(todos ? chaves : chaves.filter((k) => !edicao.selecionados.has(k)), todos ? 'alternar' : 'somar');
+  };
+  const daColuna = (c: number) => linhas.map((_, l) => l).filter((l) => editavelEm(l, c)).map((l) => chaveEm(l, c));
+  const daLinha = (l: number) => escala.dias.map((_, c) => c).filter((c) => editavelEm(l, c)).map((c) => chaveEm(l, c));
+
+  /** Um toque só: no modo de seleção (ou com algo já marcado, ou Ctrl/Shift), marca; senão, abre o menu do dia. */
+  const toqueNoDia = (l: number, c: number, comTecla: boolean) => {
+    if (!edicao) return;
+    if (edicao.modoSelecao || edicao.selecionados.size > 0 || comTecla) edicao.aoSelecionar([chaveEm(l, c)], 'alternar');
+    else edicao.aoTocarDia(linhas[l], linhas[l].dias[c]);
+  };
 
   return (
     <div className="rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)] shadow-[var(--s-1)] overflow-hidden">
@@ -185,15 +250,29 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
                 <th className="sticky left-0 z-20 bg-[var(--c-superficie)] text-left px-3 py-2 min-w-[118px] sm:min-w-[190px] border-b border-[var(--c-borda)] text-[11px] font-bold text-[var(--c-texto-3)]">
                   Pessoa
                 </th>
-                {escala.dias.map((dia) => (
+                {escala.dias.map((dia, c) => (
                   <th
                     key={dia}
                     className={`px-0.5 py-1.5 border-b border-[var(--c-borda)] text-center font-bold min-w-[30px] ${
                       ehSabado(dia) ? 'bg-[var(--c-acento-suave)] text-[var(--c-acento)]' : 'text-[var(--c-texto-2)]'
                     }`}
                   >
-                    <span className="block text-[9px] font-semibold opacity-70">{NOME_DO_DIA[diaDaSemana(dia)]}</span>
-                    <span className="block text-[11px] tabular-nums">{Number(dia.slice(8))}</span>
+                    {edicao?.modoSelecao ? (
+                      <button
+                        type="button"
+                        onClick={() => marcarTodos(daColuna(c))}
+                        title="Marca o dia de todos"
+                        className="w-full rounded-md hover:bg-[var(--c-acento-suave)] hover:text-[var(--c-acento)]"
+                      >
+                        <span className="block text-[9px] font-semibold opacity-70">{NOME_DO_DIA[diaDaSemana(dia)]}</span>
+                        <span className="block text-[11px] tabular-nums underline decoration-dotted underline-offset-2">{Number(dia.slice(8))}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <span className="block text-[9px] font-semibold opacity-70">{NOME_DO_DIA[diaDaSemana(dia)]}</span>
+                        <span className="block text-[11px] tabular-nums">{Number(dia.slice(8))}</span>
+                      </>
+                    )}
                   </th>
                 ))}
                 <th className="px-2 py-1.5 border-b border-[var(--c-borda)] text-center text-[10px] font-bold text-[var(--c-texto-3)]" title="Sábados trabalhados no mês">
@@ -207,20 +286,25 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
                   <tr>
                     <td
                       colSpan={escala.dias.length + 2}
-                      className="sticky left-0 bg-[var(--c-canvas)] px-3 py-1.5 text-[11px] font-bold text-[var(--c-texto-2)] border-b border-[var(--c-borda)]"
+                      className="bg-[var(--c-canvas)] px-3 py-1.5 text-[11px] font-bold text-[var(--c-texto-2)] border-b border-[var(--c-borda)]"
                     >
-                      {g.titulo} <span className="font-normal text-[var(--c-texto-3)]">· {g.pessoas.length}</span>
+                      {/* A célula ocupa a linha inteira; quem fica parado ao rolar de lado é o texto */}
+                      <span className="sticky left-3">
+                        {g.titulo} <span className="font-normal text-[var(--c-texto-3)]">· {g.pessoas.length}</span>
+                      </span>
                     </td>
                   </tr>
-                  {g.pessoas.map((p) => (
+                  {g.pessoas.map((p) => {
+                    const l = linhas.indexOf(p);
+                    return (
                     <tr key={p.colaborador.id} className="group">
                       <td className="sticky left-0 z-10 bg-[var(--c-superficie)] group-hover:bg-[var(--c-superficie-2)] px-3 py-1 border-b border-[var(--c-borda)]">
                         {edicao?.podeEditar(p) ? (
                           <button
                             type="button"
-                            onClick={() => edicao.aoTocarPessoa(p)}
+                            onClick={() => (edicao.modoSelecao ? marcarTodos(daLinha(l)) : edicao.aoTocarPessoa(p))}
                             className="block text-left text-[12px] font-semibold text-[var(--c-texto)] truncate max-w-[110px] sm:max-w-[220px] hover:text-[var(--c-acento)] hover:underline underline-offset-2"
-                            title={`${p.colaborador.nome} · horário, rodízio e saída da escala`}
+                            title={edicao.modoSelecao ? `Marca o mês de ${p.colaborador.nome}` : `${p.colaborador.nome} · horário, rodízio e saída da escala`}
                           >
                             {p.colaborador.nome}
                           </button>
@@ -232,11 +316,16 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
                         {/* No celular o horário sai da coluna fixa: ela comeria metade da tela. Ele segue na dica de cada dia. */}
                         <span className="hidden sm:block text-[10px] text-[var(--c-texto-3)] tabular-nums">{textoDoHorario(p.horario)}</span>
                       </td>
-                      {p.dias.map((d) => {
+                      {p.dias.map((d, c) => {
                         const editavel = !!edicao && edicao.podeEditar(p) && edicao.diaAceita(p.colaborador.id, d.dia);
-                        // O que está no rascunho, ainda não salvo, aparece contornado
+                        const marcado = editavel && (edicao!.selecionados.has(chaveDoRascunho(p.colaborador.id, d.dia)) || dentroDoArraste(l, c));
+                        // O que está no rascunho, ainda não salvo, aparece contornado; o selecionado, com o anel cheio
                         const classe = `mx-auto w-[26px] h-[26px] rounded-md flex items-center justify-center text-[10px] font-bold ${COR_DA_MARCA[d.marca]} ${
-                          d.alterado ? 'outline outline-2 outline-dashed outline-offset-1 outline-[var(--c-acento)]' : ''
+                          marcado
+                            ? 'ring-2 ring-[var(--c-acento)] ring-offset-1 ring-offset-[var(--c-superficie)] brightness-110'
+                            : d.alterado
+                              ? 'outline outline-2 outline-dashed outline-offset-1 outline-[var(--c-acento)]'
+                              : ''
                         }`;
                         return (
                           <td
@@ -248,8 +337,23 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
                                 type="button"
                                 title={dicaDoDia(p, d)}
                                 aria-label={dicaDoDia(p, d).replace('\n', ' · ')}
-                                onClick={() => edicao!.aoTocarDia(p, d)}
-                                className={`${classe} cursor-pointer hover:brightness-95 hover:ring-2 hover:ring-[var(--c-acento)]/50`}
+                                aria-pressed={marcado}
+                                onPointerDown={(e) => {
+                                  // Arrastar é do mouse; no toque, o dedo rola a grade
+                                  if (e.pointerType !== 'mouse' || e.button !== 0) return;
+                                  e.preventDefault();
+                                  setArraste({ l0: l, c0: c, l1: l, c1: c });
+                                }}
+                                onPointerEnter={() => arraste && setArraste({ ...arraste, l1: l, c1: c })}
+                                onPointerUp={(e) => {
+                                  const a = arraste;
+                                  setArraste(null);
+                                  if (a && (a.l0 !== l || a.c0 !== c)) edicao!.aoSelecionar(noRetangulo({ ...a, l1: l, c1: c }), 'somar');
+                                  else toqueNoDia(l, c, e.shiftKey || e.ctrlKey || e.metaKey);
+                                }}
+                                // O teclado (Enter, espaço) não passa por pointerup
+                                onClick={(e) => e.detail === 0 && toqueNoDia(l, c, e.shiftKey || e.ctrlKey)}
+                                className={`${classe} cursor-pointer select-none hover:brightness-95 hover:ring-2 hover:ring-[var(--c-acento)]/50`}
                               >
                                 {ROTULO_DA_MARCA[d.marca].sigla}
                               </button>
@@ -265,7 +369,8 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao
                         {p.sabadosTrabalhados || '–'}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </React.Fragment>
               ))}
             </tbody>
