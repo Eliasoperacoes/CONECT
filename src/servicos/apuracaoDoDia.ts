@@ -48,6 +48,19 @@ import {
   turnoDe,
 } from '../tipos';
 import { aplicarTolerancia } from './toleranciaDoPonto';
+import { jornadaDaEscalaDe } from './escalaVigente';
+
+/**
+ * O feriado de loja fechada (previsto zero) vence o código da escala: a
+ * planilha escreve "Trabalha" no Carnaval de Porto Ferreira, e é feriado
+ * trabalhado. Meio expediente não fecha: nele vale a escala.
+ */
+const feriadoFechadoPara =
+  (colaborador: Colaborador) =>
+  (dia: string): boolean => {
+    const f = fonte.feriadoEm(dia, colaborador.loja);
+    return !!f && f.minutosPrevistos === 0;
+  };
 
 /** De onde as regras leem — o cache no aplicativo, o banco no servidor. */
 export interface FonteDaApuracao {
@@ -223,7 +236,24 @@ export const marcacoesEsperadas = (
   if (colaborador && situacaoEfetiva(colaborador.id, data) !== 'normal') return [];
 
   const feriado = fonte.feriadoEm(data, colaborador?.loja);
-  if (feriado) return feriado.minutosPrevistos > 0 ? ['entrada', 'saida'] : [];
+  if (feriado && feriado.minutosPrevistos === 0) return [];
+
+  /**
+   * A ESCALA DIZ QUE BATIDAS O DIA ESPERA (Elias, 21/12/2026): folga,
+   * férias e feriado da escala, nenhuma; sábado e meio período (8h às 12h),
+   * entrada e saída; dia útil, as do horário da escala. Vem depois do
+   * feriado fechado e antes do meio expediente do calendário: em 24 e 31/12
+   * vale o que a escala da pessoa diz.
+   */
+  if (colaborador) {
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    if (daEscala) {
+      if (!daEscala.horario) return [];
+      return daEscala.horario.intervaloSaida ? ORDEM_MARCACOES : ['entrada', 'saida'];
+    }
+  }
+
+  if (feriado) return ['entrada', 'saida'];
 
   /**
    * DOMINGO NÃO ESPERA BATIDA NENHUMA.
@@ -375,6 +405,20 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
    * loja do mesmo jeito.
    */
   const feriado = fonte.feriadoEm(data, colaborador?.loja);
+  if (feriado && feriado.minutosPrevistos === 0) return 0;
+
+  /**
+   * O PREVISTO DA ESCALA (Elias, 21/12/2026): o dia de 9h na semana com
+   * sábado, o sábado de 4h, a folga do rodízio zero; para quem não faz
+   * rodízio, a folga e o meio período de 24 e 31/12 preveem o dia inteiro (a
+   * diferença vai ao banco). Antes do meio expediente do calendário, pelo
+   * mesmo motivo das batidas esperadas.
+   */
+  if (colaborador) {
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    if (daEscala) return daEscala.previstoMinutos;
+  }
+
   if (feriado) return feriado.minutosPrevistos;
 
   /**

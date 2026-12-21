@@ -4,6 +4,13 @@
  * Para atualizar: bun scripts/gerar-funcao-apurar.ts, e cole este arquivo
  * inteiro em Edge Functions → receber-parcelas-cartao → Code.
  */
+// src/servicos/escala.ts
+var MINUTOS_DIA_UTIL_DA_ESCALA = 8 * 60 + 24;
+var MINUTOS_DO_SABADO_DA_ESCALA = 4 * 60;
+
+// src/servicos/escalaVigente.ts
+var registros = new Map;
+
 // src/tipos.ts
 var HORARIOS_COM_OS_10_MINUTOS = {
   A: { nome: "Turno A · 07:30 às 17:10", entrada: "07:30", saida: "17:10" },

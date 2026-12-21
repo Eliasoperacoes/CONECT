@@ -157,10 +157,16 @@ test('o dia que fechou com pedido de "dia sem fechar" pendente é reapurado', ()
 test('o módulo só importa regras puras: ele vai inteiro para o servidor', () => {
   const fonte = readFileSync(join(import.meta.dir, 'apuracaoDoDia.ts'), 'utf8');
   const imports = [...fonte.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-  expect(imports.sort()).toEqual(['../tipos', './toleranciaDoPonto']);
+  expect(imports.sort()).toEqual(['../tipos', './escalaVigente', './toleranciaDoPonto']);
   // E a tolerância também é folha
   const tolerancia = readFileSync(join(import.meta.dir, 'toleranciaDoPonto.ts'), 'utf8');
   expect([...tolerancia.matchAll(/from\s+'([^']+)'/g)]).toHaveLength(0);
+  // A escala vigente só puxa a regra pura da escala (e o tipo Turno); a regra é folha
+  const vigente = readFileSync(join(import.meta.dir, 'escalaVigente.ts'), 'utf8');
+  expect([...vigente.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]).sort()).toEqual(['../tipos', './escala']);
+  expect(vigente).toContain("import type { Turno } from '../tipos'");
+  const escala = readFileSync(join(import.meta.dir, 'escala.ts'), 'utf8');
+  expect([...escala.matchAll(/from\s+'([^']+)'/g)]).toHaveLength(0);
   // Nada de aparelho dentro das regras
   const codigo = fonte.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   expect(codigo).not.toMatch(/localStorage|getHours\(|bancoDados|servicoPonto/);

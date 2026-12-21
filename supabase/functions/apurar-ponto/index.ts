@@ -4,6 +4,88 @@
  * Para atualizar: bun scripts/gerar-funcao-apurar.ts, e cole este arquivo
  * inteiro em Edge Functions → apurar-ponto → Code.
  */
+// src/servicos/escala.ts
+var MINUTOS_DIA_UTIL_DA_ESCALA = 8 * 60 + 24;
+var HORARIO_DO_SABADO_DA_ESCALA = { entrada: "08:00", saida: "12:00" };
+var MINUTOS_DO_SABADO_DA_ESCALA = 4 * 60;
+var ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO = 36;
+var emMinutos = (hora) => {
+  const [h, m] = hora.split(":").map(Number);
+  return h * 60 + m;
+};
+var deMinutos = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+var diaDaSemana = (dia) => {
+  const [a, m, d] = dia.split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d)).getUTCDay();
+};
+var segundaDaSemana = (dia) => {
+  const [a, m, d] = dia.split("-").map(Number);
+  const data = new Date(Date.UTC(a, m - 1, d));
+  data.setUTCDate(data.getUTCDate() - (data.getUTCDay() + 6) % 7);
+  return data.toISOString().slice(0, 10);
+};
+var minutosDoHorario = (h) => emMinutos(h.saida) - emMinutos(h.entrada) - (h.intervaloSaida && h.intervaloRetorno ? emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) : 0);
+var semanaComSabado = (diasDaPessoa, dia) => {
+  const segunda = segundaDaSemana(dia);
+  return diasDaPessoa.some((d) => diaDaSemana(d.dia) === 6 && segundaDaSemana(d.dia) === segunda && (d.codigo === "trabalha" || d.codigo === "meio_periodo"));
+};
+var nenhumFeriado = () => false;
+var codigoNoDia = (d, ehFeriado) => ehFeriado(d.dia) ? "feriado" : d.codigo;
+var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => {
+  const doDia = diasDaPessoa.find((d) => d.dia === dia);
+  if (!doDia)
+    return null;
+  const codigo = codigoNoDia(doDia, ehFeriado);
+  const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;
+  const diaInteiro = minutosDoHorario(pessoa.horario);
+  if (codigo === "feriado" || codigo === "ferias" || codigo === "falta" || codigo === "nao_se_aplica") {
+    return { codigo, horario: null, previstoMinutos: 0 };
+  }
+  if (codigo === "folga") {
+    return { codigo, horario: null, previstoMinutos: util && !pessoa.fazRodizio ? diaInteiro : 0 };
+  }
+  if (codigo === "meio_periodo" || codigo === "trabalha" && diaDaSemana(dia) === 6) {
+    const previsto = codigo === "meio_periodo" && util && !pessoa.fazRodizio ? diaInteiro : MINUTOS_DO_SABADO_DA_ESCALA;
+    return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: previsto };
+  }
+  const h = pessoa.horario;
+  if (pessoa.fazRodizio && h.intervaloSaida && h.intervaloRetorno && semanaComSabado(diasDaPessoa, dia)) {
+    const curto = { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO) };
+    return { codigo, horario: curto, previstoMinutos: minutosDoHorario(curto) };
+  }
+  return { codigo, horario: { ...h }, previstoMinutos: diaInteiro };
+};
+
+// src/servicos/escalaVigente.ts
+var registros = new Map;
+var estaNaEscala = (colaboradorId, dia) => !!colaboradorId && !!dia && !!registros.get(colaboradorId)?.porDia.has(dia);
+var jornadaDaEscalaDe = (colaboradorId, dia, ehFeriado) => {
+  if (!estaNaEscala(colaboradorId, dia))
+    return null;
+  const r = registros.get(colaboradorId);
+  return jornadaDaEscala(r.pessoa, r.dias, dia, ehFeriado);
+};
+var turnoDaEscala = (colaboradorId, dia) => {
+  if (!colaboradorId || !dia || !estaNaEscala(colaboradorId, dia))
+    return null;
+  const semana = diaDaSemana(dia);
+  if (semana < 1 || semana > 5)
+    return null;
+  const j = jornadaDaEscalaDe(colaboradorId, dia);
+  if (!j?.horario)
+    return null;
+  const h = j.horario;
+  return {
+    chave: "ESCALA",
+    nome: `Escala · ${h.entrada} às ${h.saida}`,
+    entrada: h.entrada,
+    saida: h.saida,
+    ...h.intervaloSaida && h.intervaloRetorno ? { intervalo: { saida: h.intervaloSaida, retorno: h.intervaloRetorno, desconta: true } } : {},
+    perfil: "integral",
+    sabado: true
+  };
+};
+
 // src/tipos.ts
 var NIVEL_COLABORADOR = 1;
 var NIVEL_LIDER_SETOR = 2;
@@ -119,23 +201,26 @@ var inicioDoPontoDe = (c) => {
   const desde = c?.pontoDesde || "";
   return admissao > desde ? admissao : desde;
 };
-var emMinutos = (hora) => {
+var emMinutos2 = (hora) => {
   const [h, m] = hora.split(":").map(Number);
   return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
 };
 var minutosDoTurno = (turno) => {
-  const permanencia = emMinutos(turno.saida) - emMinutos(turno.entrada);
+  const permanencia = emMinutos2(turno.saida) - emMinutos2(turno.entrada);
   if (!turno.intervalo || !turno.intervalo.desconta)
     return permanencia;
-  return permanencia - (emMinutos(turno.intervalo.retorno) - emMinutos(turno.intervalo.saida));
+  return permanencia - (emMinutos2(turno.intervalo.retorno) - emMinutos2(turno.intervalo.saida));
 };
 var minutosPausaDoTurno = (turno) => {
   if (!turno.intervalo || turno.intervalo.desconta)
     return 0;
-  return emMinutos(turno.intervalo.retorno) - emMinutos(turno.intervalo.saida);
+  return emMinutos2(turno.intervalo.retorno) - emMinutos2(turno.intervalo.saida);
 };
 var turnosDoPerfil = (ehEstagio) => TURNOS.filter((t) => t.perfil === (ehEstagio ? "estagio" : "integral"));
 var turnoDe = (colaborador, data) => {
+  const daEscala = turnoDaEscala(colaborador?.id, data);
+  if (daEscala)
+    return daEscala;
   if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio) {
     const naData = horarioProprioNaData(colaborador.horarioProprio, data);
     if (!problemaNoHorarioProprio(naData))
@@ -173,7 +258,7 @@ var problemaNoHorarioProprio = (h) => {
   if (temSaida && (!HORA_VALIDA.test(h.intervaloSaida) || !HORA_VALIDA.test(h.intervaloRetorno))) {
     return "Horário do intervalo inválido (HH:MM).";
   }
-  const ordem = [h.entrada, ...temSaida ? [h.intervaloSaida, h.intervaloRetorno] : [], h.saida].map(emMinutos);
+  const ordem = [h.entrada, ...temSaida ? [h.intervaloSaida, h.intervaloRetorno] : [], h.saida].map(emMinutos2);
   for (let i = 1;i < ordem.length; i++) {
     if (ordem[i] <= ordem[i - 1]) {
       return temSaida ? "Os horários têm de seguir a ordem: entrada, saída para o intervalo, volta, saída." : "A saída tem de ser depois da entrada.";
@@ -185,7 +270,7 @@ var turnoDoHorarioProprio = (h, ehEstagio) => {
   const intervalo = h.intervaloSaida && h.intervaloRetorno ? {
     saida: h.intervaloSaida,
     retorno: h.intervaloRetorno,
-    desconta: emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) > PAUSA_QUE_NAO_DESCONTA_MINUTOS
+    desconta: emMinutos2(h.intervaloRetorno) - emMinutos2(h.intervaloSaida) > PAUSA_QUE_NAO_DESCONTA_MINUTOS
   } : undefined;
   return {
     chave: TURNO_PROPRIO,
@@ -197,7 +282,7 @@ var turnoDoHorarioProprio = (h, ehEstagio) => {
     sabado: !ehEstagio
   };
 };
-var MINUTOS_SABADO = emMinutos(TURNO_SABADO.saida) - emMinutos(TURNO_SABADO.entrada);
+var MINUTOS_SABADO = emMinutos2(TURNO_SABADO.saida) - emMinutos2(TURNO_SABADO.entrada);
 var JORNADA_CLT_DIA_UTIL = 8 * 60;
 var compensacaoDoSabadoDe = (colaborador, data) => {
   if (!temOs10Minutos(data))
@@ -354,6 +439,10 @@ function aplicarTolerancia(dados) {
 }
 
 // src/servicos/apuracaoDoDia.ts
+var feriadoFechadoPara = (colaborador) => (dia) => {
+  const f = fonte.feriadoEm(dia, colaborador.loja);
+  return !!f && f.minutosPrevistos === 0;
+};
 var SEM_FONTE = new Proxy({}, {
   get: () => {
     throw new Error("Regras do ponto sem fonte de dados: chame usarFonteDaApuracao antes.");
@@ -411,8 +500,18 @@ var marcacoesEsperadas = (data, colaborador) => {
   if (colaborador && situacaoEfetiva(colaborador.id, data) !== "normal")
     return [];
   const feriado = fonte.feriadoEm(data, colaborador?.loja);
+  if (feriado && feriado.minutosPrevistos === 0)
+    return [];
+  if (colaborador) {
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    if (daEscala) {
+      if (!daEscala.horario)
+        return [];
+      return daEscala.horario.intervaloSaida ? ORDEM_MARCACOES : ["entrada", "saida"];
+    }
+  }
   if (feriado)
-    return feriado.minutosPrevistos > 0 ? ["entrada", "saida"] : [];
+    return ["entrada", "saida"];
   if (ehDiaDeFolga(data))
     return [];
   if (ehSabado(data)) {
@@ -434,6 +533,13 @@ var cargaPrevistaEmMinutos = (colaborador, data) => {
     }
   }
   const feriado = fonte.feriadoEm(data, colaborador?.loja);
+  if (feriado && feriado.minutosPrevistos === 0)
+    return 0;
+  if (colaborador) {
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    if (daEscala)
+      return daEscala.previstoMinutos;
+  }
   if (feriado)
     return feriado.minutosPrevistos;
   if (ehSabado(data)) {

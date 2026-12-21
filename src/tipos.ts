@@ -3,6 +3,7 @@
  * Todas as definições em português do Brasil conforme especificação
  */
 
+import { turnoDaEscala } from './servicos/escalaVigente';
 export type Setor =
   | 'TI'
   | 'Diretoria'
@@ -781,6 +782,7 @@ export const turnosDoPerfil = (ehEstagio: boolean): Turno[] =>
  */
 export const turnoDe = (
   colaborador?: {
+    id?: string;
     turno?: string;
     setor?: string;
     cargo?: string;
@@ -788,6 +790,14 @@ export const turnoDe = (
   },
   data?: string
 ): Turno => {
+  /**
+   * A ESCALA VENCE A FICHA NOS DIAS DELA (Elias, 21/12/2026): desde 14/12 o
+   * horário de quem está na escala da Dani sai da escala — inclusive o dia de
+   * 9h da semana com sábado. Fora dos dias da escala, vale a ficha.
+   */
+  const daEscala = turnoDaEscala(colaborador?.id, data);
+  if (daEscala) return daEscala;
+
   if (colaborador?.turno === TURNO_PROPRIO && colaborador.horarioProprio) {
     // O horário que valia NAQUELE dia: o próprio também muda com o tempo
     const naData = horarioProprioNaData(colaborador.horarioProprio, data);
