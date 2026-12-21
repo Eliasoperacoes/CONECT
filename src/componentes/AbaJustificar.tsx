@@ -51,7 +51,6 @@ import {
   solicitarAusencia,
   minhasJustificativas,
   assinarJustificativas,
-  podePedirFolgaDeSabado,
 } from '../servicos/justificativas';
 import { enviarAnexo } from '../servicos/anexos';
 import { formatarDataBR, dataDeHoje } from '../servicos/ponto';
@@ -361,7 +360,7 @@ export const AbaJustificar: React.FC<Props> = ({ colaboradorAtual }) => {
           Nova solicitação
         </button>
         <p className="text-xs text-[var(--c-texto-3)] text-center mt-2 px-4">
-          Atestado, folga, falta ou comparecimento — vai para quem responde por você.
+          Atestado, falta ou comparecimento — vai para quem responde por você.
         </p>
       </div>
 
@@ -433,8 +432,13 @@ export const AbaJustificar: React.FC<Props> = ({ colaboradorAtual }) => {
         {passo === 'motivo' ? (
           /* PASSO 1: cada motivo com o que ele é, e um toque para seguir */
           <ul className="py-2">
-            {/* Quem está na escala não vê a folga de sábado: o sábado dele já vem da escala */}
-            {MOTIVOS.filter((m) => m.tipo !== 'folga_sabado' || podePedirFolgaDeSabado(colaboradorAtual.id)).map(({ tipo: t, Icone, descricao, cor }) => (
+            {/*
+              A FOLGA DE SÁBADO NÃO SE PEDE MAIS (Elias, 21/12/2026). Quem está
+              na escala tem o sábado nela; quem está fora segue o turno da
+              ficha. Ela continua em MOTIVOS só para as folgas antigas, que
+              ainda aparecem no histórico, se desenharem certo.
+            */}
+            {MOTIVOS.filter((m) => m.tipo !== 'folga_sabado').map(({ tipo: t, Icone, descricao, cor }) => (
               <li key={t}>
                 <button
                   type="button"

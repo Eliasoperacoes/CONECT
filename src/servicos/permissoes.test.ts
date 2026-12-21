@@ -478,11 +478,19 @@ test('FOLGA NÃO É AUSÊNCIA: as filas são separadas', async () => {
   expect(servico).toContain("j.tipo !== 'folga_sabado'");
   expect(servico).toContain('pendenciasDeFolga');
 
-  // E a decisão da folga mora na escala
+  /*
+    A FOLGA DE SÁBADO NÃO SE PEDE MAIS (Elias, 21/12/2026): saiu de Justificar,
+    e a escala deixou de decidi-la. Conferido antes de tirar: nenhum pedido
+    pendente na produção, então nenhum ficou sem quem decida.
+  */
   const escala = await Bun.file(
     new URL('../componentes/EscalaDeFolgas.tsx', import.meta.url)
   ).text();
-  expect(escala).toContain('decidirAusencia');
+  expect(escala).not.toContain('decidirAusencia');
+  const justificar = await Bun.file(
+    new URL('../componentes/AbaJustificar.tsx', import.meta.url)
+  ).text();
+  expect(justificar).toContain("MOTIVOS.filter((m) => m.tipo !== 'folga_sabado')");
 });
 
 test('o contador "sem bater hoje" leva a uma lista', async () => {
