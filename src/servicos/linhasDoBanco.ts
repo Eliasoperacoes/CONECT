@@ -32,6 +32,7 @@ import {
   Afastamento,
   MotivoAfastamento,
 } from '../tipos';
+import type { CodigoDaEscala, DiaDaEscala, PessoaNaEscala } from './escala';
 
 /** Linha da tabela `colaboradores`, como ela vem do banco. */
 /** Um afastamento como o banco guarda (afastamentos.sql). */
@@ -440,6 +441,42 @@ export const paraJustificativa = (linha: Record<string, unknown>): Justificativa
 });
 
 /** Linha da tabela `feriados`. */
+/** Uma pessoa na escala importada (escala-importada.sql). */
+export interface LinhaEscalaPessoa {
+  colaborador_id: string;
+  faz_rodizio: boolean;
+  entrada: string;
+  saida: string;
+  intervalo_saida: string | null;
+  intervalo_retorno: string | null;
+}
+export const paraPessoaNaEscala = (l: LinhaEscalaPessoa): PessoaNaEscala => ({
+  colaboradorId: l.colaborador_id,
+  fazRodizio: l.faz_rodizio === true,
+  horario: {
+    entrada: l.entrada,
+    saida: l.saida,
+    ...(l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {}),
+  },
+});
+
+/** Um dia da escala importada. O código é o do banco (o check já o restringe). */
+export interface LinhaEscalaDia {
+  colaborador_id: string;
+  dia: string;
+  codigo: string;
+}
+export const paraDiaDaEscala = (l: LinhaEscalaDia): DiaDaEscala => ({
+  colaboradorId: l.colaborador_id,
+  dia: String(l.dia).slice(0, 10),
+  codigo: codigoDaEscalaDoBanco(l.codigo),
+});
+const CODIGOS_DA_ESCALA: readonly CodigoDaEscala[] = ['trabalha', 'folga', 'meio_periodo', 'ferias', 'falta', 'nao_se_aplica', 'feriado'];
+const codigoDaEscalaDoBanco = (codigo: string): CodigoDaEscala => {
+  if (!(CODIGOS_DA_ESCALA as readonly string[]).includes(codigo)) throw new Error(`Código de escala desconhecido no banco: "${codigo}"`);
+  return codigo as CodigoDaEscala;
+};
+
 export const paraFeriado = (l: Record<string, unknown>): Feriado => ({
   id: String(l.id),
   data: String(l.data),

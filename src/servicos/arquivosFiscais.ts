@@ -98,6 +98,8 @@ export const gerarArquivoAej = async (
     servicoPonto.garantirBatidasDoPeriodo(inicio, fim),
     nuvem.sincronizarJustificativas(),
     nuvem.sincronizarFeriados(),
+    // O horário de quem está na escala sai dela; sem a tabela, vale a ficha
+    nuvem.sincronizarEscala(),
   ]);
   if (!ausencias || !feriados) {
     return { sucesso: false, erro: 'Não deu para ler as ausências e os feriados. Tente de novo.' };

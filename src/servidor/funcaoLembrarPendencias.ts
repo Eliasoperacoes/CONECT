@@ -37,6 +37,7 @@ import {
   type LinhaAfastamento,
 } from '../servicos/linhasDoBanco';
 import { chavePublica, criarLeitor, responder } from './bancoNoServidor';
+import { carregarEscala } from './escalaNoServidor';
 import { completarPermissoes, podeUsarComMapa, MapaDePermissoes } from '../servicos/permissoes';
 
 declare const Deno: {
@@ -98,6 +99,9 @@ const alertarSemBater = async (segredo: string, simular: boolean): Promise<Respo
     // Afastado não é lembrado de bater (opcional: antes de afastamentos.sql)
     ler<LinhaAfastamento>(`afastamentos?select=*&inicio=lte.${hoje}&or=(fim.is.null,fim.gte.${hoje})`, true),
   ]);
+
+  // Quem está de folga pela escala não é avisado; o horário de entrada sai dela
+  await carregarEscala(ler, hoje, hoje);
 
   const alertas = planejarAlertasSemBater(
     {

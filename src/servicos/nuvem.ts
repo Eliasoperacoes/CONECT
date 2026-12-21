@@ -54,6 +54,8 @@ import { nuvemComunicacao } from './nuvemComunicacao';
  */
 import { aplicarJustificativasDaNuvem, gravarAfastamentos, gravarDiasAbonados } from './justificativasCache';
 import { aplicarFeriadosDaNuvem } from './feriadosCache';
+import { aplicarEscalaDaNuvem } from './escalaCache';
+import { paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from './linhasDoBanco';
 import { buscarTodasAsLinhas } from './paginacao';
 import { sincronizarPeloQueMudou, type ConsultaSincronizavel } from './sincronizacaoIncremental';
 import {
@@ -538,6 +540,7 @@ class PonteNuvem {
     await this.sincronizarAjustes();
     await this.sincronizarJustificativas();
     await this.sincronizarFeriados();
+    await this.sincronizarEscala();
     await carregarComunicacao();
 
     return {
@@ -1963,6 +1966,50 @@ class PonteNuvem {
     return true;
   }
 
+  /**
+   * A ESCALA IMPORTADA (escala-importada.sql, 21/12/2026): o horário e o
+   * previsto de quem está na escala da Dani. A regra de leitura é a das
+   * batidas: cada um recebe a própria, a liderança a da equipe, o RH todas.
+   *
+   * Os últimos 100 dias e o que vem: cobre o espelho do mês fechado e o
+   * banco de horas que se confere agora. Antes do SQL as tabelas não
+   * existem: o erro só deixa a escala como estava, e vale a ficha.
+   */
+  async sincronizarEscala(): Promise<boolean> {
+    if (!supabase) return false;
+    const desde = new Date(Date.now() - 100 * 86_400_000).toISOString().slice(0, 10);
+    // A API entrega até 1000 linhas por vez: os dias vêm em páginas
+    const lerDias = async (): Promise<LinhaEscalaDia[] | null> => {
+      const todas: LinhaEscalaDia[] = [];
+      for (let de = 0; de < 50_000; de += 1000) {
+        const { data, error } = await supabase!
+          .from('escala_dias')
+          .select('colaborador_id,dia,codigo')
+          .gte('dia', desde)
+          .order('colaborador_id')
+          .order('dia')
+          .range(de, de + 999);
+        if (error || !data) return null;
+        todas.push(...(data as LinhaEscalaDia[]));
+        if (data.length < 1000) break;
+      }
+      return todas;
+    };
+    const [pessoas, dias] = await Promise.all([
+      supabase.from('escala_pessoas').select('colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno'),
+      lerDias(),
+    ]);
+    if (pessoas.error || !pessoas.data || !dias) {
+      if (pessoas.error && pessoas.error.code !== 'PGRST205' && pessoas.error.code !== '42P01') {
+        console.error('Falha ao sincronizar a escala:', pessoas.error.message);
+      }
+      return false;
+    }
+    aplicarEscalaDaNuvem((pessoas.data as LinhaEscalaPessoa[]).map(paraPessoaNaEscala), dias.map(paraDiaDaEscala));
+    this.avisar();
+    return true;
+  }
+
   /** Grava um ou vários de uma vez, sem upsert: ver salvarAjuste. */
   async salvarFeriados(lista: Feriado[]): Promise<{ sucesso: boolean; erro?: string }> {
     if (!supabase) return { sucesso: true };
@@ -2335,6 +2382,7 @@ export const iniciarNuvem = async (): Promise<void> => {
      */
     await nuvem.sincronizarJustificativas();
     await nuvem.sincronizarFeriados();
+    await nuvem.sincronizarEscala();
     await carregarComunicacao();
   };
 

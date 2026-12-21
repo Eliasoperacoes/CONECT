@@ -228,6 +228,8 @@ operacoes (tabela, comando) as (values
   ('conversas', 'SELECT'),
   ('conversas', 'UPDATE'),
   ('espelhos_assinados', 'SELECT'),
+  ('escala_dias', 'SELECT'),
+  ('escala_pessoas', 'SELECT'),
   ('feriados', 'DELETE'),
   ('feriados', 'INSERT'),
   ('feriados', 'SELECT'),

@@ -58,6 +58,19 @@ var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => 
 
 // src/servicos/escalaVigente.ts
 var registros = new Map;
+var registrarEscala = (pessoas, dias) => {
+  const novos = new Map;
+  for (const pessoa of pessoas)
+    novos.set(pessoa.colaboradorId, { pessoa, dias: [], porDia: new Set });
+  for (const d of dias) {
+    const r = novos.get(d.colaboradorId);
+    if (!r)
+      continue;
+    r.dias.push(d);
+    r.porDia.add(d.dia);
+  }
+  registros = novos;
+};
 var estaNaEscala = (colaboradorId, dia) => !!colaboradorId && !!dia && !!registros.get(colaboradorId)?.porDia.has(dia);
 var jornadaDaEscalaDe = (colaboradorId, dia, ehFeriado) => {
   if (!estaNaEscala(colaboradorId, dia))
@@ -1513,6 +1526,26 @@ var paraJustificativa = (linha) => ({
   motivoRecusa: linha.motivo_recusa || undefined,
   criadoEm: String(linha.criado_em)
 });
+var paraPessoaNaEscala = (l) => ({
+  colaboradorId: l.colaborador_id,
+  fazRodizio: l.faz_rodizio === true,
+  horario: {
+    entrada: l.entrada,
+    saida: l.saida,
+    ...l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {}
+  }
+});
+var paraDiaDaEscala = (l) => ({
+  colaboradorId: l.colaborador_id,
+  dia: String(l.dia).slice(0, 10),
+  codigo: codigoDaEscalaDoBanco(l.codigo)
+});
+var CODIGOS_DA_ESCALA = ["trabalha", "folga", "meio_periodo", "ferias", "falta", "nao_se_aplica", "feriado"];
+var codigoDaEscalaDoBanco = (codigo) => {
+  if (!CODIGOS_DA_ESCALA.includes(codigo))
+    throw new Error(`Código de escala desconhecido no banco: "${codigo}"`);
+  return codigo;
+};
 var paraFeriado = (l) => ({
   id: String(l.id),
   data: String(l.data),
@@ -1592,6 +1625,20 @@ var criarLeitor = () => {
   return { url, cabecalhos, ler, ausentes };
 };
 
+// src/servidor/escalaNoServidor.ts
+var domingoDaSemana = (dia) => {
+  const [a, m, d] = segundaDaSemana(dia).split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d + 6)).toISOString().slice(0, 10);
+};
+var carregarEscala = async (ler, desde, ate) => {
+  const [pessoas, dias] = await Promise.all([
+    ler("escala_pessoas?select=colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno&order=colaborador_id", true),
+    ler(`escala_dias?select=colaborador_id,dia,codigo&dia=gte.${segundaDaSemana(desde)}&dia=lte.${domingoDaSemana(ate)}&order=colaborador_id,dia`, true)
+  ]);
+  registrarEscala(pessoas.map(paraPessoaNaEscala), dias.map(paraDiaDaEscala));
+  return { pessoas: pessoas.length, dias: dias.length };
+};
+
 // src/servidor/funcaoApurarPonto.ts
 var banco = () => {
   const { url, cabecalhos, ler, ausentes } = criarLeitor();
@@ -1667,6 +1714,7 @@ var apurarUmDia = async (req, corpo) => {
   ]);
   if (!alvo[0])
     return responder({ erro: "Colaborador não encontrado." }, 404);
+  await carregarEscala(ler, data, data);
   const decisao = decidirDiaNoServidor({
     colaboradores: alvo.map((l) => paraColaboradorDaLinha(l, "")),
     batidas: batidas.map(paraRegistroPonto),
@@ -1730,6 +1778,7 @@ Deno.serve(async (req) => {
       ler(`compensacao_sabado?select=*&mes=gte.${mesAnterior(mesFechado)}`, true),
       ler(`afastamentos?select=*&or=(fim.is.null,fim.gte.${inicio})`, true)
     ]);
+    await carregarEscala(ler, inicio, hoje);
     const plano = planejarApuracao({
       colaboradores: colaboradores.map((l) => paraColaboradorDaLinha(l, "")),
       batidas: batidas.map(paraRegistroPonto),

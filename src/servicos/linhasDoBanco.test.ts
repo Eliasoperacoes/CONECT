@@ -44,7 +44,9 @@ test('o colaborador vem com a foto que quem chama resolveu', () => {
 
 test('os conversores só importam tipos: vão inteiros para o servidor', () => {
   const fonte = readFileSync(join(import.meta.dir, 'linhasDoBanco.ts'), 'utf8');
-  expect([...fonte.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1])).toEqual(['../tipos']);
+  expect([...fonte.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1])).toEqual(['../tipos', './escala']);
+  // Da escala, só tipos (some na compilação)
+  expect(fonte).toContain("import type { CodigoDaEscala, DiaDaEscala, PessoaNaEscala } from './escala';");
 });
 
 test('O ID DA ORIGINAL leva o CNPJ: o NSR se repete entre os estabelecimentos', async () => {
@@ -76,4 +78,16 @@ test('HORA E DATA NO RELÓGIO DE BRASÍLIA, em qualquer máquina (laudo de 13/10
     loja_destino: 'Todas', fixado_no_topo: false, criado_em: '2026-10-14T01:30:00Z', tipo: null, categoria: null, anexo_caminho: null,
     anexo_nome: null, exige_confirmacao: null, destinos: null }, [], []);
   expect(aviso.dataPorExtenso).toBe('13 de outubro de 2026');
+});
+
+test('a escala importada: o horário com e sem almoço, e o código que o banco não conhece é recusado', async () => {
+  const { paraPessoaNaEscala, paraDiaDaEscala } = await import('./linhasDoBanco');
+  expect(
+    paraPessoaNaEscala({ colaborador_id: 'ana', faz_rodizio: true, entrada: '07:30', saida: '17:30', intervalo_saida: '12:36', intervalo_retorno: '14:12' })
+  ).toEqual({ colaboradorId: 'ana', fazRodizio: true, horario: { entrada: '07:30', saida: '17:30', intervaloSaida: '12:36', intervaloRetorno: '14:12' } });
+  expect(paraPessoaNaEscala({ colaborador_id: 'bia', faz_rodizio: false, entrada: '07:30', saida: '13:30', intervalo_saida: null, intervalo_retorno: null })).toEqual({
+    colaboradorId: 'bia', fazRodizio: false, horario: { entrada: '07:30', saida: '13:30' },
+  });
+  expect(paraDiaDaEscala({ colaborador_id: 'ana', dia: '2027-01-09T00:00:00', codigo: 'meio_periodo' })).toEqual({ colaboradorId: 'ana', dia: '2027-01-09', codigo: 'meio_periodo' });
+  expect(() => paraDiaDaEscala({ colaborador_id: 'ana', dia: '2027-01-09', codigo: 'Trabalha' })).toThrow(/desconhecido/);
 });

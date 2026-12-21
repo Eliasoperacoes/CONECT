@@ -38,6 +38,7 @@ import {
 } from '../servicos/linhasDoBanco';
 import type { MapaDePermissoes } from '../servicos/permissoes';
 import { chaveDeServico, chavePublica, criarLeitor, responder } from './bancoNoServidor';
+import { carregarEscala } from './escalaNoServidor';
 
 declare const Deno: {
   env: { get(nome: string): string | undefined };
@@ -137,6 +138,9 @@ const apurarUmDia = async (req: Request, corpo: Record<string, unknown>): Promis
   ]);
   if (!alvo[0]) return responder({ erro: 'Colaborador não encontrado.' }, 404);
 
+  // A escala da semana do dia: o horário e o previsto saem dela para quem está nela
+  await carregarEscala(ler, data, data);
+
   const decisao = decidirDiaNoServidor(
     {
       colaboradores: alvo.map((l) => paraColaboradorDaLinha(l, '')),
@@ -218,6 +222,9 @@ Deno.serve(async (req) => {
       // Opcional: antes de afastamentos.sql a tabela não existe, e ninguém está afastado
       ler<LinhaAfastamento>(`afastamentos?select=*&or=(fim.is.null,fim.gte.${inicio})`, true),
     ]);
+
+    // A escala importada dos dias revistos (escalaNoServidor.ts)
+    await carregarEscala(ler, inicio, hoje);
 
     const plano = planejarApuracao(
       {

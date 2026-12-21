@@ -125,6 +125,7 @@ esquema.
 | `encomendas-envio-notas.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (parte 2, o envio, 18/12/2026). Depois de `encomendas-sistema-notas.sql`. Só acrescenta: `fornecedores_b2b.codigo_rsys`, a data de corte `config_compras.integracao_notas_desde`, a tabela `encomendas_envio_notas` (o que foi aceito lá e o que falhou; ninguém lê pela API) e as funções do lote e do resultado, só para a chave de serviço. Para Compras e TI (a porta de sempre, `posso_atender_fila`): `integracao_notas_de_compras()` (a situação do envio, para o Painel) e `alterar_codigo_rsys()`. **Sem gatilho na tabela das encomendas**: os botões de Compras não mudam. Pode rodar de novo. Conferência: tudo true (inclusive `nada_para_enviar`, enquanto desligada) |
 | `encomendas-envio-agendar.sql` | **Só na hora de ligar a integração**, depois de publicar `enviar-encomendas-notas` e criar os Secrets: o agendamento de minuto em minuto, que só chama a função quando há o que enviar. O endereço em maiúsculas é trocado na entrega |
 | `conferir-encomendar-do-vendedor.sql` | **Consulta, quando o "Encomendar" não aparecer.** Só lê. O cartão esconde o botão em dois casos: cotação nos B2B de quem é do Callcenter, sem o fator digitado; e resposta do comprador sem opção. Com o nome completo, o setor e a loja de quem cotou em toda linha: quem é (e se monta o preço), as cotações nos B2B dos últimos 3 dias e o que pediu ao comprador nos últimos 7, com quantas opções vieram. Procura pelo começo do nome: trocar o filtro do `with` para outra pessoa |
+| `escala-importada.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (a escala da Dani, 21/12/2026). As tabelas `escala_pessoas` (horário e rodízio de cada um) e `escala_dias` (o código de cada dia). Lê quem lê as batidas (a própria pessoa, o RH, a alçada); ninguém grava pela API — só o SQL de importação. O mesmo bloco está no `esquema.sql`. Pode rodar de novo. Conferência: tudo true. Ver "A escala importada" abaixo |
 | `conferir-escala-colaboradores.sql` | **Consulta da escala nova (21/12/2026).** Só lê. Os ativos das cinco lojas da escala, com id, nome, loja e o horário da ficha em toda linha: liga os nomes (e apelidos) da planilha da Dani ao cadastro e compara os horários |
 | `conferir-divergencias-por-tipo.sql` | **Consulta, quando quiser.** Só lê. As divergências abertas de cada loja por tipo e maquininha, com as que abriram na última hora separadas das de antes, e o primeiro e o último dia |
 | `conferir-extratos-novos.sql` | **Consulta, depois de subir extratos.** Só lê. (1) Os extratos subidos hoje; (2) as divergências que abriram ou fecharam nas últimas 3 horas, por tipo; (3) cada "Cancelada na maquininha" aberta, com o lançamento, a duplicata e a autorização |
@@ -564,6 +565,34 @@ as outras; o que vier a mais no envio (dado de cliente) é descartado.
    `gravadas` = parcelas lidas. Depois, só o que mudou: mandar tudo a
    cada 5 minutos seriam ~57 chamadas por vez, e as chamadas de função
    contam no plano.
+
+### A escala importada (5x2 e rodízio de sábado, 21/12/2026)
+
+Desde 14/12/2026 o horário e o previsto de quem está na escala da Dani saem
+dela: o dia de 9h na semana com sábado, o sábado de 8h às 12h, a folga do
+rodízio, 24 e 31/12. Quem faz rodízio tem o que faltar para a semana
+ABONADO; quem não faz (e a 5x2) leva a diferença ao banco. Feriado de loja
+fechada vence a escala. Fora da escala vale a ficha, como sempre.
+
+| Peça | Onde |
+|---|---|
+| A regra | `src/servicos/escala.ts` (o dia e o abono), `escalaVigente.ts` (o que `turnoDe` e a apuração consultam) |
+| O banco | `escala-importada.sql` |
+| O importador | `scripts/importar-escala.ts` |
+
+**Importar (todo mês, quando a Dani mandar a planilha):**
+
+1. As planilhas e a ligação (`ligacao.json`: quem da planilha é qual
+   colaborador, com o horário e o rodízio trocados quando o Elias decidiu)
+   ficam numa pasta FORA do repositório — têm nome de gente.
+2. `bun scripts/importar-escala.ts <pasta> <pasta>/ligacao.json <saida.sql> <ano do 1º mês>`
+   gera o SQL; ele troca, numa transação, a escala das pessoas da ligação no
+   período da planilha, e termina com a conferência.
+3. Rodar o SQL no editor do Supabase.
+
+**Ligar pela primeira vez:** `escala-importada.sql`; o SQL da importação;
+colar de novo `apurar-ponto` e `lembrar-pendencias`; publicar o aplicativo;
+reabrir e reapurar desde 14/12, em seguida, como na meia hora a mais.
 
 ### As encomendas pelo sistema das notas (`receber-situacao-encomendas`, 18/12/2026)
 

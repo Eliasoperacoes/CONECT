@@ -4662,6 +4662,59 @@ begin
   end if;
 end $$;
 
+
+-- ============================================================
+-- A ESCALA IMPORTADA (escala-importada.sql, 21/12/2026): a escala da Dani
+-- (5x2 e rodízio de sábado), lida pela apuração e pelo horário do dia. Lê
+-- como o ponto; ninguém grava pela API. O mesmo texto do delta; há teste.
+-- ============================================================
+
+create table if not exists public.escala_pessoas (
+  colaborador_id    text primary key references public.colaboradores(id) on delete cascade,
+  faz_rodizio       boolean not null,
+  entrada           text not null check (entrada ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  saida             text not null check (saida ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  intervalo_saida   text check (intervalo_saida ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  intervalo_retorno text check (intervalo_retorno ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  importado_em      timestamptz not null default now(),
+  check (entrada < saida),
+  check ((intervalo_saida is null) = (intervalo_retorno is null)),
+  check (intervalo_saida is null or (entrada < intervalo_saida and intervalo_saida < intervalo_retorno and intervalo_retorno < saida))
+);
+
+create table if not exists public.escala_dias (
+  colaborador_id text not null references public.escala_pessoas(colaborador_id) on delete cascade,
+  dia            date not null,
+  codigo         text not null check (codigo in ('trabalha', 'folga', 'meio_periodo', 'ferias', 'falta', 'nao_se_aplica', 'feriado')),
+  primary key (colaborador_id, dia)
+);
+create index if not exists escala_dias_por_dia on public.escala_dias (dia);
+
+alter table public.escala_pessoas enable row level security;
+alter table public.escala_dias enable row level security;
+
+drop policy if exists escala_pessoas_leitura on public.escala_pessoas;
+create policy escala_pessoas_leitura on public.escala_pessoas
+  for select to authenticated
+  using (
+    colaborador_id = (select public.meu_colaborador_id())
+    or (select public.cuido_de_pessoas())
+    or colaborador_id in (select public.minha_alcada_de_jornada())
+  );
+
+drop policy if exists escala_dias_leitura on public.escala_dias;
+create policy escala_dias_leitura on public.escala_dias
+  for select to authenticated
+  using (
+    colaborador_id = (select public.meu_colaborador_id())
+    or (select public.cuido_de_pessoas())
+    or colaborador_id in (select public.minha_alcada_de_jornada())
+  );
+
+-- Sem política de escrita: só o SQL de importação (no editor) grava
+revoke insert, update, delete on table public.escala_pessoas from anon, authenticated;
+revoke insert, update, delete on table public.escala_dias from anon, authenticated;
+
 -- ============================================================
 -- NENHUMA FUNÇÃO PARA QUEM NÃO ESTÁ LOGADO (funcoes-sem-acesso-anonimo.sql,
 -- 13/10/2026) — o mesmo texto do delta; há teste conferindo. Fica no FIM
