@@ -45,6 +45,10 @@ export const registrarEscala = (pessoas: PessoaNaEscala[], dias: DiaDaEscala[]):
   registros = novos;
 };
 
+/** A pessoa na escala vigente (horário e rodízio), ou nulo. */
+export const pessoaNaEscalaDe = (colaboradorId: string | undefined): PessoaNaEscala | null =>
+  (colaboradorId && registros.get(colaboradorId)?.pessoa) || null;
+
 /** Esta pessoa tem este dia na escala? */
 export const estaNaEscala = (colaboradorId: string | undefined, dia: string | undefined): boolean =>
   !!colaboradorId && !!dia && !!registros.get(colaboradorId)?.porDia.has(dia);

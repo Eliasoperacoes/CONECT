@@ -85,6 +85,8 @@ import {
 // ciclo que já derrubou o aplicativo uma vez
 import { situacaoDoDia } from './justificativasCache';
 import { feriadoEm } from './feriadosCache';
+import { abonoDaSemanaDe, estaNaEscala, jornadaDaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
+import { minutosDoHorario as minutosDoHorarioDaEscala, segundaDaSemana, type CodigoDaEscala } from './escala';
 import { montarDocumento } from './documento';
 import { codigoDeVerificacao, dataHoraDeBrasilia } from './comprovanteDeHolerite';
 import { temComprovante, montarComprovante, textoDoAvisoDoComprovante } from './comprovanteDeBatida';
@@ -213,6 +215,17 @@ export const RECUSA_DE_DOMINGO = 'Domingo não tem jornada: o ponto não registr
  * Num lugar só porque a tela e o papel precisam dizer a MESMA coisa. Já
  * houve um caso neste sistema em que os dois divergiram.
  */
+/** O nome do dia sem trabalho da escala, como o espelho escreve. */
+export const ROTULO_DO_DIA_DA_ESCALA: Record<CodigoDaEscala, string> = {
+  trabalha: 'Trabalha',
+  folga: 'Folga',
+  meio_periodo: '8h às 12h',
+  ferias: 'Férias',
+  falta: 'Falta',
+  nao_se_aplica: 'Não se aplica',
+  feriado: 'Feriado',
+};
+
 export const motivoSemMarcacao = (
   data: string,
   tipo: TipoMarcacao,
@@ -245,6 +258,23 @@ export const motivoSemMarcacao = (
 
   const feriado = feriadoEm(data, colaborador?.loja);
   if (feriado) return feriado.nome;
+
+  /*
+    O DIA DA ESCALA SEM TRABALHO SE DIZ (21/12/2026): a folga do rodízio, as
+    férias e a falta marcadas na planilha da Dani. Sem isto o dia útil de
+    folga caía no fim e o espelho escrevia "Sem intervalo" nas quatro
+    colunas. A folga de quem não faz rodízio (24 ou 31/12) desconta do banco.
+  */
+  if (colaborador) {
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data);
+    if (daEscala && !daEscala.horario) {
+      return daEscala.codigo === 'folga' && daEscala.previstoMinutos > 0
+        ? 'Folga · desconta do banco'
+        : ROTULO_DO_DIA_DA_ESCALA[daEscala.codigo];
+    }
+    // 24 e 31/12 em dia útil: o almoço não existe porque o dia é das 8h às 12h
+    if (daEscala?.codigo === 'meio_periodo' && !ehSabado(data)) return ROTULO_DO_DIA_DA_ESCALA.meio_periodo;
+  }
 
   if (ehDiaDeFolga(data)) return 'Domingo';
   if (ehSabado(data)) return 'Sábado';
@@ -433,6 +463,13 @@ export interface TotaisDoEspelho {
   folgaConsumida: number;
   /** O saldo de compensação que segue para o mês seguinte. */
   compensacaoSegue: number;
+  /**
+   * O ABONADO PELA ESCALA (21/12/2026): o que a escala não pede para a
+   * jornada da semana fechar (a semana com sábado, 24 e 31/12) e a empresa
+   * paga. Fica FORA do saldo: o previsto do dia já é o da escala. Soma as
+   * semanas que começam dentro do período.
+   */
+  abonadoEscala: number;
 }
 
 /**
@@ -489,7 +526,22 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
       .filter((j) => resumo.diasSemBatidaForaDaConta.includes(j.data))
       .reduce((s, j) => s + j.minutosPrevistosEfetivos, 0),
     diasSemFechar: resumo.diasComPendencia,
+    abonadoEscala: abonadoPelaEscala(resumo),
   };
+};
+
+/** As segundas-feiras dentro do período do espelho, e o abono de cada semana. */
+const abonadoPelaEscala = (resumo: ResumoPontoColaborador): number => {
+  const datas = resumo.jornadas.map((j) => j.data).sort();
+  if (!datas.length) return 0;
+  const inicio = datas[0], fim = datas[datas.length - 1];
+  const loja = resumo.colaborador.loja;
+  const fechado = (dia: string) => {
+    const f = feriadoEm(dia, loja);
+    return !!f && f.minutosPrevistos === 0;
+  };
+  const segundas = [...new Set(datas.map(segundaDaSemana))].filter((s) => s >= inicio && s <= fim);
+  return segundas.reduce((soma, s) => soma + (abonoDaSemanaDe(resumo.colaborador.id, s, fechado) ?? 0), 0);
 };
 
 /**
@@ -503,14 +555,22 @@ export const totaisDoEspelho = (resumo: ResumoPontoColaborador): TotaisDoEspelho
  * assinado "mudaria" no fechamento do mês que vem sem nada dele ter mudado.
  */
 export const conteudoDoEspelho = (resumo: ResumoPontoColaborador, dataInicio: string, dataFim: string): string => {
-  const { saldoAcumulado: _foraDoMes, feriadoEmDobro, ...semDobro } = totaisDoEspelho(resumo);
+  const { saldoAcumulado: _foraDoMes, feriadoEmDobro, abonadoEscala, ...semDobro } = totaisDoEspelho(resumo);
   /*
     O DOBRO DO FERIADO SÓ ENTRA QUANDO EXISTE (09/12/2026). Um campo novo
     nos totais mudaria o texto — e o código — de TODO espelho já assinado,
     sem nada dele ter mudado. Mês sem feriado trabalhado fica byte a byte
     igual ao de antes.
   */
-  const totais = feriadoEmDobro ? { ...semDobro, feriadoEmDobro } : semDobro;
+  /*
+    O ABONADO PELA ESCALA, pelo mesmo motivo: só entra no texto quando
+    existe — os espelhos assinados antes da escala (21/12/2026) não mudam.
+  */
+  const totais = {
+    ...semDobro,
+    ...(feriadoEmDobro ? { feriadoEmDobro } : {}),
+    ...(abonadoEscala ? { abonadoEscala } : {}),
+  };
   const dias = resumo.jornadas.map((j) => {
     const l = linhaDoEspelho(j, resumo.colaborador);
     return [
@@ -678,6 +738,10 @@ export const linhasDoRodape = (t: TotaisDoEspelho): LinhaDoRodape[] => {
       ),
       alerta: incompleto,
     },
+    // Fora do saldo: é o que a empresa paga sem a escala pedir (21/12/2026)
+    ...(t.abonadoEscala > 0
+      ? [linha('Abonado pela escala (semana com sábado, 24 e 31/12) — pago pela empresa, fora do saldo', t.abonadoEscala, false)]
+      : []),
     linha('Saldo acumulado no banco de horas', t.saldoAcumulado, true, true),
     // O SALDO DE COMPENSAÇÃO DO SÁBADO, à parte: o que veio, o que juntou, o
     // que a folga consumiu e o que segue para o mês seguinte
@@ -3508,8 +3572,18 @@ class ServicoPonto {
           o turno, na linha ao lado, já diz o horário — repetir o almoço aqui
           só alongava a linha.
         */
-        const horarioContratado =
-          c.cargaHorariaDiariaMinutos != null
+        /*
+          QUEM ESTÁ NA ESCALA (21/12/2026): a jornada dela é o dia útil da
+          escala, e não o horário do primeiro dia do período — que, numa
+          semana com sábado, seria o dia de 9h.
+        */
+        const naEscala = pessoaNaEscalaDe(c.id);
+        const escalaNoPeriodo = !!naEscala && resumo.jornadas.some((j) => estaNaEscala(c.id, j.data));
+        const horarioContratado = escalaNoPeriodo
+          ? `${formatarMinutos(minutosDoHorarioDaEscala(naEscala!.horario))} por dia útil, pela escala${
+              naEscala!.fazRodizio ? ' · rodízio de sábado: 9h nos dias úteis da semana com sábado' : ''
+            }`
+          : c.cargaHorariaDiariaMinutos != null
             ? `${formatarMinutos(jornadaContratada)} por dia útil (carga própria da ficha)`
             : `${formatarMinutos(jornadaContratada)} por dia útil${
                 compensacao > 0 ? ` + ${formatarMinutos(compensacao)} de compensação do sábado` : ''

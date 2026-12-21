@@ -5291,3 +5291,80 @@ test('feriado em dobro: o rodapé ganha a linha própria e a conta continua fech
   expect(linhaDoEspelho(dia, resumo.colaborador).dobroDoFeriado).toBe(240);
   expect(conteudoDoEspelho(resumo, '2026-12-01', '2026-12-08')).toContain('"feriadoEmDobro":240');
 });
+
+// ============================================================
+// A ESCALA NO ESPELHO (21/12/2026): o dia sem trabalho da escala tem nome, e
+// o abonado da semana aparece no rodapé, fora do saldo. Dados INVENTADOS.
+// ============================================================
+
+test('a escala no espelho: a folga, as férias e a folga que desconta têm nome; o abonado vai ao rodapé, fora do saldo', async () => {
+  const { registrarEscala } = await import('./escalaVigente');
+  const { totaisDoEspelho, linhasDoRodape, conteudoDoEspelho } = await import('./ponto');
+  const horario = { entrada: '07:30', saida: '17:30', intervaloSaida: '12:36', intervaloRetorno: '14:12' };
+  const semana = (id: string, codigos: string[]) =>
+    codigos.map((codigo, i) => ({ colaboradorId: id, dia: `2026-09-${String(14 + i).padStart(2, '0')}`, codigo: codigo as any }));
+  registrarEscala(
+    [
+      { colaboradorId: ANA.id, fazRodizio: true, horario },
+      { colaboradorId: ELIAS.id, fazRodizio: false, horario },
+    ],
+    [...semana(ANA.id, ['folga', 'trabalha', 'trabalha', 'ferias', 'trabalha', 'trabalha']), ...semana(ELIAS.id, ['folga', 'trabalha'])]
+  );
+  try {
+    expect(motivoSemMarcacao('2026-09-14', 'entrada', ANA as any)).toBe('Folga');
+    expect(motivoSemMarcacao('2026-09-17', 'saida', ANA as any)).toBe('Férias');
+    // Quem não faz rodízio: a folga em dia útil prevê o dia, e vai ao banco
+    expect(motivoSemMarcacao('2026-09-14', 'entrada', ELIAS as any)).toBe('Folga · desconta do banco');
+    // O meio período em dia útil: o almoço não existe porque o dia é das 8h às 12h
+    registrarEscala(
+      [{ colaboradorId: ANA.id, fazRodizio: true, horario }],
+      [...semana(ANA.id, ['folga', 'trabalha', 'trabalha', 'ferias', 'meio_periodo', 'trabalha'])]
+    );
+    expect(motivoSemMarcacao('2026-09-18', 'saida_almoco', ANA as any)).toBe('8h às 12h');
+    expect(motivoSemMarcacao('2026-09-18', 'entrada', ANA as any)).toBeNull();
+    registrarEscala(
+      [
+        { colaboradorId: ANA.id, fazRodizio: true, horario },
+        { colaboradorId: ELIAS.id, fazRodizio: false, horario },
+      ],
+      [...semana(ANA.id, ['folga', 'trabalha', 'trabalha', 'ferias', 'trabalha', 'trabalha']), ...semana(ELIAS.id, ['folga', 'trabalha'])]
+    );
+    // Dia útil trabalhado: espera as quatro, nenhuma tem motivo
+    expect(motivoSemMarcacao('2026-09-15', 'saida_almoco', ANA as any)).toBeNull();
+
+    const resumo = servicoPonto.obterResumoDoPeriodo('2026-09-14', '2026-09-20').find((r) => r.colaborador.id === ANA.id)!;
+    const t = totaisDoEspelho(resumo);
+    // Semana com sábado: 3 dias de 9h + 4h, e as férias fora da jornada (4 × 8h24 = 33h36 − 31h = 2h36)
+    expect(t.abonadoEscala).toBe(156);
+    const linha = linhasDoRodape(t).find((l) => l.rotulo.startsWith('Abonado pela escala'));
+    expect(linha).toMatchObject({ minutos: 156, comSinal: false, destaque: false });
+    // Fora do saldo: o saldo do período continua sendo o do banco de horas
+    expect(t.saldoPeriodo).toBe(resumo.saldoPeriodoMinutos);
+    expect(conteudoDoEspelho(resumo, '2026-09-14', '2026-09-20')).toContain('"abonadoEscala":156');
+
+    // O papel diz a jornada da escala, e não o dia de 9h do primeiro dia do período
+    const papel = servicoPonto.gerarHtmlEspelho('2026-09-14', '2026-09-20', [ANA.id]);
+    expect(papel).toContain('8h24 por dia útil, pela escala · rodízio de sábado: 9h nos dias úteis da semana com sábado');
+    expect(papel).toContain('Abonado pela escala');
+
+    // Espelho que começa no meio da semana: a semana que começou antes não é dele
+    const doMeio = servicoPonto.obterResumoDoPeriodo('2026-09-16', '2026-09-20').find((r) => r.colaborador.id === ANA.id)!;
+    expect(totaisDoEspelho(doMeio).abonadoEscala).toBe(0);
+
+    // Feriado de loja fechada na sexta (escrita "trabalha"): sai da jornada da semana
+    const { gravarFeriados } = await import('./feriadosCache');
+    gravarFeriados([{ id: 'f-inventado', data: '2026-09-18', nome: 'Feriado inventado', minutosPrevistos: 0 } as any]);
+    const comFeriado = servicoPonto.obterResumoDoPeriodo('2026-09-14', '2026-09-20').find((r) => r.colaborador.id === ANA.id)!;
+    // 3 × 8h24 de jornada (segunda, terça, quarta) contra 2 dias de 9h + 4h
+    expect(totaisDoEspelho(comFeriado).abonadoEscala).toBe(192);
+    gravarFeriados([]);
+  } finally {
+    registrarEscala([], []);
+  }
+
+  // Sem escala: nem linha, nem campo no texto que se assina (os espelhos assinados não mudam)
+  const sem = servicoPonto.obterResumoDoPeriodo('2026-09-14', '2026-09-20').find((r) => r.colaborador.id === ANA.id)!;
+  expect(totaisDoEspelho(sem).abonadoEscala).toBe(0);
+  expect(linhasDoRodape(totaisDoEspelho(sem)).some((l) => l.rotulo.startsWith('Abonado'))).toBe(false);
+  expect(conteudoDoEspelho(sem, '2026-09-14', '2026-09-20')).not.toContain('abonadoEscala');
+});
