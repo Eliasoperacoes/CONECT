@@ -8,6 +8,7 @@
 import { test, expect, describe } from 'bun:test';
 import {
   abonoDaSemana,
+  diaNoPadrao,
   jornadaDaEscala,
   lerCodigoDaPlanilha,
   lerHorarioDaPlanilha,
@@ -146,5 +147,29 @@ describe('o abono da semana (quem faz rodízio)', () => {
     expect(['2026-12-14', '2026-12-19', '2026-12-20', '2026-12-21'].map(segundaDaSemana)).toEqual([
       '2026-12-14', '2026-12-14', '2026-12-14', '2026-12-21',
     ]);
+  });
+});
+
+describe('o padrão de quem não faz rodízio (a 5x2 não tem planilha mensal)', () => {
+  test('sem linha importada: segunda a sexta trabalha no horário da pessoa, sábado folga, domingo fora', () => {
+    // 01/03/2027 é segunda
+    const dias = ['2027-03-01', '2027-03-05', '2027-03-06', '2027-03-07'].map((d) => jornadaDaEscala(semRodizio, [], d));
+    expect(dias.map((j) => j && [j.codigo, j.previstoMinutos])).toEqual([['trabalha', 504], ['trabalha', 504], ['folga', 0], null]);
+    expect(dias[0]?.horario).toEqual(HORARIO);
+  });
+
+  test('o dia importado vence o padrão', () => {
+    const importado: DiaDaEscala[] = [{ colaboradorId: 'bia', dia: '2027-03-03', codigo: 'ferias' }];
+    expect(jornadaDaEscala(semRodizio, importado, '2027-03-03')?.codigo).toBe('ferias');
+  });
+
+  test('quem faz rodízio não tem padrão, e nada vale antes de 14/12/2026', () => {
+    expect(jornadaDaEscala(rodizio, [], '2027-03-01')).toBeNull();
+    expect(diaNoPadrao(semRodizio, '2026-12-11')).toBeNull();
+    expect(diaNoPadrao(semRodizio, '2026-12-14')?.codigo).toBe('trabalha');
+  });
+
+  test('o feriado vence o padrão, como vence a planilha', () => {
+    expect(jornadaDaEscala(semRodizio, [], '2027-03-01', (d) => d === '2027-03-01')?.codigo).toBe('feriado');
   });
 });

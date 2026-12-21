@@ -17,6 +17,7 @@ import type { Turno } from '../tipos';
 import {
   abonoDaSemana,
   diaDaSemana,
+  diaNoPadrao,
   jornadaDaEscala,
   type DiaDaEscala,
   type EhFeriado,
@@ -49,9 +50,11 @@ export const registrarEscala = (pessoas: PessoaNaEscala[], dias: DiaDaEscala[]):
 export const pessoaNaEscalaDe = (colaboradorId: string | undefined): PessoaNaEscala | null =>
   (colaboradorId && registros.get(colaboradorId)?.pessoa) || null;
 
-/** Esta pessoa tem este dia na escala? */
-export const estaNaEscala = (colaboradorId: string | undefined, dia: string | undefined): boolean =>
-  !!colaboradorId && !!dia && !!registros.get(colaboradorId)?.porDia.has(dia);
+/** Esta pessoa tem este dia na escala — importado, ou pelo padrão de quem não faz rodízio? */
+export const estaNaEscala = (colaboradorId: string | undefined, dia: string | undefined): boolean => {
+  const r = colaboradorId && dia ? registros.get(colaboradorId) : undefined;
+  return !!r && (r.porDia.has(dia!) || !!diaNoPadrao(r.pessoa, dia!));
+};
 
 /** O que a escala diz deste dia desta pessoa — ou nulo, quando ela não está na escala nesse dia. */
 export const jornadaDaEscalaDe = (colaboradorId: string | undefined, dia: string, ehFeriado?: EhFeriado): JornadaDaEscala | null => {

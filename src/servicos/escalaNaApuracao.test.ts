@@ -138,3 +138,28 @@ describe('fora da escala, nada muda', () => {
     expect(abonoDaSemanaDe('ana', '2027-01-04')).toBeNull();
   });
 });
+
+describe('a 5x2 depois da última planilha: o padrão (Elias, 21/12/2026)', () => {
+  test('dia útil sem linha importada: o horário da escala e 8h24, não o turno da ficha', () => {
+    dia('bia', '2027-03-02', ['07:30', '12:36', '14:12', '17:30']);
+    expect(estaNaEscala('bia', '2027-03-02')).toBe(true);
+    expect(turnoDe(BIA, '2027-03-02')).toMatchObject({ chave: 'ESCALA', entrada: '07:30', intervalo: { retorno: '14:12' } });
+    const j = jornadaDoDia('bia', '2027-03-02');
+    expect([j.minutosPrevistos, j.minutosTrabalhados, j.saldoMinutos]).toEqual([504, 504, 0]);
+  });
+
+  test('o sábado é folga: nada previsto, nenhuma batida esperada', () => {
+    expect([cargaPrevistaEmMinutos(BIA, '2027-03-06'), marcacoesEsperadas('2027-03-06', BIA)]).toEqual([0, []]);
+  });
+
+  test('feriado fechado continua vencendo o padrão', () => {
+    feriados.push({ data: '2027-03-03', nome: 'Feriado inventado', minutosPrevistos: 0 });
+    expect([cargaPrevistaEmMinutos(BIA, '2027-03-03'), marcacoesEsperadas('2027-03-03', BIA)]).toEqual([0, []]);
+  });
+
+  test('antes de 14/12/2026 vale o regime antigo; e quem faz rodízio não tem padrão', () => {
+    expect(estaNaEscala('bia', '2026-12-11')).toBe(false);
+    expect(turnoDe(BIA, '2026-12-11').chave).toBe('A');
+    expect(estaNaEscala('ana', '2027-03-02')).toBe(false);
+  });
+});

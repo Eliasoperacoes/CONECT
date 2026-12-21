@@ -4,6 +4,7 @@
  * Desde 14/12/2026 (Elias, 21/12/2026) a escala sai de uma planilha por loja:
  *
  *   - 5x2 (Descalvado, Palmeiras, Santa Rita): segunda a sexta, sábado folga.
+ *     É fixa: depois da última planilha, vale o padrão (`diaNoPadrao`).
  *   - RODÍZIO DE SÁBADO (Pirassununga, Porto Ferreira): 42h por semana, 8h24
  *     por dia útil. Quem trabalha o sábado (8h às 12h) folga um dia útil da
  *     mesma semana e, nessa semana, faz 9h por dia: mesma entrada e saída,
@@ -64,6 +65,8 @@ export const HORARIO_DO_SABADO_DA_ESCALA = { entrada: '08:00', saida: '12:00' } 
 export const MINUTOS_DO_SABADO_DA_ESCALA = 4 * 60;
 /** Na semana com sábado, o almoço encurta 36 min e o dia útil vira 9h. */
 export const ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO = 36;
+/** O primeiro dia da escala nova. Antes dele, vale o regime antigo (o turno da ficha). */
+export const INICIO_DA_ESCALA = '2026-12-14';
 
 // ---------------------------------------------------------------
 // LER A PLANILHA
@@ -173,6 +176,26 @@ const nenhumFeriado: EhFeriado = () => false;
 const codigoNoDia = (d: DiaDaEscala, ehFeriado: EhFeriado): CodigoDaEscala => (ehFeriado(d.dia) ? 'feriado' : d.codigo);
 
 /**
+ * O PADRÃO DE QUEM NÃO FAZ RODÍZIO, para o dia que a planilha não traz.
+ *
+ * As lojas da 5x2 não abrem no sábado, e a escala delas é sempre a mesma
+ * (Elias, 21/12/2026): segunda a sexta trabalha no horário da pessoa, sábado
+ * folga. Não há planilha mensal para isso. Sem o padrão, o primeiro dia depois
+ * da última planilha importada voltaria ao turno da ficha.
+ *
+ * O dia importado vence o padrão (24 e 31/12 de 8h às 12h, uma folga avulsa).
+ * O domingo fica de fora, como na planilha. Quem faz rodízio não tem padrão:
+ * sem planilha, o dia dele não está na escala. Férias e atestado não vêm
+ * daqui: a apuração os vê antes da escala (`situacaoEfetiva`).
+ */
+export const diaNoPadrao = (pessoa: PessoaNaEscala, dia: string): DiaDaEscala | null => {
+  if (pessoa.fazRodizio || dia < INICIO_DA_ESCALA) return null;
+  const semana = diaDaSemana(dia);
+  if (semana < 1 || semana > 6) return null;
+  return { colaboradorId: pessoa.colaboradorId, dia, codigo: semana === 6 ? 'folga' : 'trabalha' };
+};
+
+/**
  * O DIA DE UMA PESSOA PELA ESCALA.
  *
  * - Feriado, folga, férias, falta e "não se aplica": não é dia de trabalho.
@@ -189,7 +212,7 @@ export const jornadaDaEscala = (
   dia: string,
   ehFeriado: EhFeriado = nenhumFeriado
 ): JornadaDaEscala | null => {
-  const doDia = diasDaPessoa.find((d) => d.dia === dia);
+  const doDia = diasDaPessoa.find((d) => d.dia === dia) ?? diaNoPadrao(pessoa, dia);
   if (!doDia) return null;
   const codigo = codigoNoDia(doDia, ehFeriado);
   const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;

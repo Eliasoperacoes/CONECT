@@ -9,6 +9,7 @@ var MINUTOS_DIA_UTIL_DA_ESCALA = 8 * 60 + 24;
 var HORARIO_DO_SABADO_DA_ESCALA = { entrada: "08:00", saida: "12:00" };
 var MINUTOS_DO_SABADO_DA_ESCALA = 4 * 60;
 var ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO = 36;
+var INICIO_DA_ESCALA = "2026-12-14";
 var emMinutos = (hora) => {
   const [h, m] = hora.split(":").map(Number);
   return h * 60 + m;
@@ -31,8 +32,16 @@ var semanaComSabado = (diasDaPessoa, dia) => {
 };
 var nenhumFeriado = () => false;
 var codigoNoDia = (d, ehFeriado) => ehFeriado(d.dia) ? "feriado" : d.codigo;
+var diaNoPadrao = (pessoa, dia) => {
+  if (pessoa.fazRodizio || dia < INICIO_DA_ESCALA)
+    return null;
+  const semana = diaDaSemana(dia);
+  if (semana < 1 || semana > 6)
+    return null;
+  return { colaboradorId: pessoa.colaboradorId, dia, codigo: semana === 6 ? "folga" : "trabalha" };
+};
 var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => {
-  const doDia = diasDaPessoa.find((d) => d.dia === dia);
+  const doDia = diasDaPessoa.find((d) => d.dia === dia) ?? diaNoPadrao(pessoa, dia);
   if (!doDia)
     return null;
   const codigo = codigoNoDia(doDia, ehFeriado);
@@ -71,7 +80,10 @@ var registrarEscala = (pessoas, dias) => {
   }
   registros = novos;
 };
-var estaNaEscala = (colaboradorId, dia) => !!colaboradorId && !!dia && !!registros.get(colaboradorId)?.porDia.has(dia);
+var estaNaEscala = (colaboradorId, dia) => {
+  const r = colaboradorId && dia ? registros.get(colaboradorId) : undefined;
+  return !!r && (r.porDia.has(dia) || !!diaNoPadrao(r.pessoa, dia));
+};
 var jornadaDaEscalaDe = (colaboradorId, dia, ehFeriado) => {
   if (!estaNaEscala(colaboradorId, dia))
     return null;

@@ -574,13 +574,20 @@ rodízio, 24 e 31/12. Quem faz rodízio tem o que faltar para a semana
 ABONADO; quem não faz (e a 5x2) leva a diferença ao banco. Feriado de loja
 fechada vence a escala. Fora da escala vale a ficha, como sempre.
 
+**Quem não faz rodízio tem padrão** (a 5x2 inteira e quem não faz rodízio em
+Pirassununga): no dia que a planilha não traz, de segunda a sexta trabalha no
+horário da escala, sábado folga. As lojas da 5x2 não abrem no sábado, então
+**não há planilha mensal da 5x2**. Ela só é precisa para exceção (24 e 31/12
+de 8h às 12h, uma folga avulsa), e o dia importado vence o padrão. Férias e
+atestado continuam vindo do sistema, antes da escala.
+
 | Peça | Onde |
 |---|---|
 | A regra | `src/servicos/escala.ts` (o dia e o abono), `escalaVigente.ts` (o que `turnoDe` e a apuração consultam) |
 | O banco | `escala-importada.sql` |
 | O importador | `scripts/importar-escala.ts` |
 
-**Importar (todo mês, quando a Dani mandar a planilha):**
+**Importar (todo mês, a planilha do rodízio — Pirassununga e Porto Ferreira):**
 
 1. As planilhas e a ligação (`ligacao.json`: quem da planilha é qual
    colaborador, com o horário e o rodízio trocados quando o Elias decidiu)
