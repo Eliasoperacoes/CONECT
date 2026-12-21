@@ -1,0 +1,150 @@
+/**
+ * A ESCALA DA REDE (escala.ts): o que cada dia prevê pela planilha da Dani.
+ *
+ * A regra foi conferida contra as abas "Horas" das planilhas reais de
+ * Pirassununga e Porto Ferreira (572 semanas, todas iguais), fora do
+ * repositório. Aqui, os mesmos casos com dados INVENTADOS.
+ */
+import { test, expect, describe } from 'bun:test';
+import {
+  abonoDaSemana,
+  jornadaDaEscala,
+  lerCodigoDaPlanilha,
+  lerHorarioDaPlanilha,
+  segundaDaSemana,
+  semanaComSabado,
+  type CodigoDaEscala,
+  type DiaDaEscala,
+  type PessoaNaEscala,
+} from './escala';
+
+const HORARIO = { entrada: '07:30', saida: '17:30', intervaloSaida: '12:36', intervaloRetorno: '14:12' };
+const rodizio: PessoaNaEscala = { colaboradorId: 'ana', fazRodizio: true, horario: HORARIO };
+const semRodizio: PessoaNaEscala = { colaboradorId: 'bia', fazRodizio: false, horario: HORARIO };
+
+/** Uma semana de segunda a sábado, a partir de uma segunda, com os códigos dados. */
+const semana = (segunda: string, codigos: CodigoDaEscala[]): DiaDaEscala[] =>
+  codigos.map((codigo, i) => {
+    const [a, m, d] = segunda.split('-').map(Number);
+    const dia = new Date(Date.UTC(a, m - 1, d + i)).toISOString().slice(0, 10);
+    return { colaboradorId: 'x', dia, codigo };
+  });
+
+const T = 'trabalha' as const, F = 'folga' as const, M = 'meio_periodo' as const, H = 'feriado' as const;
+
+describe('ler a planilha', () => {
+  test('os códigos das duas planilhas (rodízio e 5x2), com e sem acento e caixa', () => {
+    const casos: [string, CodigoDaEscala | null][] = [
+      ['Trabalha', 'trabalha'], ['T', 'trabalha'], ['Folga', 'folga'], ['FOLGA', 'folga'],
+      ['8h às 12h', 'meio_periodo'], ['08h00 - 12h00', 'meio_periodo'], ['Férias', 'ferias'],
+      ['Falta', 'falta'], ['FALTA', 'falta'], ['Não se aplica', 'nao_se_aplica'],
+      ['Natal', 'feriado'], ['ANO NOVO', 'feriado'], ['Carnaval', 'feriado'], ['Domingo', null], ['', null],
+    ];
+    for (const [texto, codigo] of casos) expect([texto, lerCodigoDaPlanilha(texto)]).toEqual([texto, codigo]);
+    expect(() => lerCodigoDaPlanilha('Plantão')).toThrow(/desconhecido/);
+  });
+
+  test('o horário: quatro horas com almoço, duas sem almoço; "cobre quem folga" não tem horário', () => {
+    expect(lerHorarioDaPlanilha('07h30 – 17h30\nalmoço 12h36 – 14h12\nsemana c/ sábado: 12h36-13h36')).toEqual(HORARIO);
+    expect(lerHorarioDaPlanilha('8h às 18h | almoço 11h às 12h36')).toEqual({
+      entrada: '08:00', saida: '18:00', intervaloSaida: '11:00', intervaloRetorno: '12:36',
+    });
+    expect(lerHorarioDaPlanilha('7h30 às 13h30\nsem almoço')).toEqual({ entrada: '07:30', saida: '13:30' });
+    expect(lerHorarioDaPlanilha('cobre quem folga\nalmoço o de quem folga')).toBeNull();
+    // O almoço da semana com sábado não é o almoço do dia: sem almoço próprio, não há horário
+    expect(lerHorarioDaPlanilha('8h às 18h\nsemana c/ sábado: 11h-12h')).toBeNull();
+  });
+});
+
+describe('o dia', () => {
+  test('dia útil: o horário da pessoa, 8h24', () => {
+    const dias = semana('2027-01-04', [T, T, T, T, T, F]);
+    expect(jornadaDaEscala(rodizio, dias, '2027-01-05')).toEqual({ codigo: 'trabalha', horario: HORARIO, previstoMinutos: 504 });
+    expect(semanaComSabado(dias, '2027-01-05')).toBe(false);
+  });
+
+  test('semana com sábado: quem faz rodízio volta do almoço 36 min antes (9h); o sábado é 8h às 12h', () => {
+    const dias = semana('2027-01-04', [F, T, T, T, T, T]);
+    expect(jornadaDaEscala(rodizio, dias, '2027-01-05')).toEqual({
+      codigo: 'trabalha', horario: { ...HORARIO, intervaloRetorno: '13:36' }, previstoMinutos: 540,
+    });
+    expect(jornadaDaEscala(rodizio, dias, '2027-01-09')).toEqual({
+      codigo: 'trabalha', horario: { entrada: '08:00', saida: '12:00' }, previstoMinutos: 240,
+    });
+    expect(jornadaDaEscala(rodizio, dias, '2027-01-04')).toEqual({ codigo: 'folga', horario: null, previstoMinutos: 0 });
+    // Quem não faz rodízio não encurta o almoço
+    expect(jornadaDaEscala(semRodizio, dias, '2027-01-05')?.previstoMinutos).toBe(504);
+  });
+
+  test('o sábado de turma reduzida ("8h às 12h") também faz a semana de 9h', () => {
+    const dias = semana('2026-12-21', [T, T, T, F, H, M]);
+    expect(semanaComSabado(dias, '2026-12-21')).toBe(true);
+    expect(jornadaDaEscala(rodizio, dias, '2026-12-21')?.previstoMinutos).toBe(540);
+  });
+
+  test('quem não faz rodízio: folga e meio período em dia útil preveem o dia inteiro (a diferença vai ao banco)', () => {
+    const dias = semana('2026-12-28', [T, T, T, M, H, F]);
+    expect(jornadaDaEscala(semRodizio, dias, '2026-12-31')).toEqual({
+      codigo: 'meio_periodo', horario: { entrada: '08:00', saida: '12:00' }, previstoMinutos: 504,
+    });
+    const comFolga = semana('2026-12-21', [T, T, T, F, H, F]);
+    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-24')).toEqual({ codigo: 'folga', horario: null, previstoMinutos: 504 });
+    // O sábado de folga não é dia útil: zero para todos
+    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-26')?.previstoMinutos).toBe(0);
+    // Para quem faz rodízio, o meio período prevê 4h
+    expect(jornadaDaEscala(rodizio, dias, '2026-12-31')?.previstoMinutos).toBe(240);
+  });
+
+  test('feriado, férias, falta e "não se aplica" não preveem nada; dia fora da escala é nulo', () => {
+    const dias = semana('2027-01-04', ['feriado', 'ferias', 'falta', 'nao_se_aplica', T, F]);
+    for (const dia of ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07']) {
+      expect(jornadaDaEscala(semRodizio, dias, dia)).toMatchObject({ horario: null, previstoMinutos: 0 });
+    }
+    expect(jornadaDaEscala(rodizio, dias, '2027-02-01')).toBeNull();
+  });
+
+  test('o calendário vence o código: "Trabalha" num feriado é feriado', () => {
+    const dias = semana('2027-02-08', [T, T, T, T, F, T]);
+    const carnaval = (d: string) => d === '2027-02-09';
+    expect(jornadaDaEscala(rodizio, dias, '2027-02-09', carnaval)).toEqual({ codigo: 'feriado', horario: null, previstoMinutos: 0 });
+    expect(jornadaDaEscala(rodizio, dias, '2027-02-09')?.previstoMinutos).toBe(540);
+  });
+});
+
+describe('o abono da semana (quem faz rodízio)', () => {
+  test('semana com sábado: 4 dias de 9h + 4h = 40h, abona 2h', () => {
+    expect(abonoDaSemana(rodizio, semana('2027-01-04', [F, T, T, T, T, T]), '2027-01-04')).toBe(120);
+  });
+
+  test('sábado trabalhado sem folga na semana: passou da jornada, o abono é zero (nunca negativo)', () => {
+    expect(abonoDaSemana(rodizio, semana('2027-01-04', [T, T, T, T, T, T]), '2027-01-04')).toBe(0);
+  });
+
+  test('semana sem sábado: 42h cheias, nada a abonar', () => {
+    expect(abonoDaSemana(rodizio, semana('2027-01-04', [T, T, T, T, T, F]), '2027-01-04')).toBe(0);
+  });
+
+  test('semana do Natal sem sábado: 3 × 8h24 + 4h contra 33h36 = 4h24', () => {
+    expect(abonoDaSemana(rodizio, semana('2026-12-21', [T, T, T, M, H, F]), '2026-12-21')).toBe(264);
+  });
+
+  test('semana do Ano Novo com o sábado reduzido: 3 × 9h + 4h contra 33h36 = 2h36', () => {
+    expect(abonoDaSemana(rodizio, semana('2026-12-28', [T, T, T, F, H, M]), '2026-12-28')).toBe(156);
+  });
+
+  test('Carnaval trabalhado: o feriado sai da jornada e não conta como dia útil (2h36)', () => {
+    const dias = semana('2027-02-08', [T, T, T, T, F, T]);
+    expect(abonoDaSemana(rodizio, dias, '2027-02-08', (d) => d === '2027-02-09')).toBe(156);
+  });
+
+  test('férias a semana toda: nada a abonar; quem não faz rodízio nunca tem abono', () => {
+    expect(abonoDaSemana(rodizio, semana('2027-01-04', ['ferias', 'ferias', 'ferias', 'ferias', 'ferias', 'ferias']), '2027-01-04')).toBe(0);
+    expect(abonoDaSemana(semRodizio, semana('2027-01-04', [F, T, T, T, T, T]), '2027-01-04')).toBe(0);
+  });
+
+  test('a semana vai de segunda a domingo', () => {
+    expect(['2026-12-14', '2026-12-19', '2026-12-20', '2026-12-21'].map(segundaDaSemana)).toEqual([
+      '2026-12-14', '2026-12-14', '2026-12-14', '2026-12-21',
+    ]);
+  });
+});
