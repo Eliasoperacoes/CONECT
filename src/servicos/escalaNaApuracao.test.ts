@@ -5,7 +5,7 @@
  * servidor, batidas em UTC). Dados INVENTADOS.
  */
 import { test, expect, beforeEach, describe } from 'bun:test';
-import { usarFonteDaApuracao, minutosEmBrasilia, jornadaDoDia, marcacoesEsperadas, horariosEsperadosDoDia, cargaPrevistaEmMinutos } from './apuracaoDoDia';
+import { usarFonteDaApuracao, minutosEmBrasilia, jornadaDoDia, marcacoesEsperadas, horariosEsperadosDoDia, cargaPrevistaEmMinutos, decidirApuracao, decidirLevantamento } from './apuracaoDoDia';
 import { registrarEscala, abonoDaSemanaDe, estaNaEscala } from './escalaVigente';
 import { turnoDe } from '../tipos';
 import type { CodigoDaEscala, DiaDaEscala } from './escala';
@@ -20,6 +20,7 @@ const BIA = pessoa('bia'); // não faz rodízio
 
 let batidas: any[] = [];
 let feriados: any[] = [];
+let ajustes: Record<string, any> = {};
 
 const batida = (quem: string, data: string, tipo: string, hora: string) => {
   const [h, m] = hora.split(':').map(Number);
@@ -45,12 +46,13 @@ const T = 'trabalha' as const, F = 'folga' as const, M = 'meio_periodo' as const
 beforeEach(() => {
   batidas = [];
   feriados = [];
+  ajustes = {};
   usarFonteDaApuracao({
     colaborador: (id) => ({ ana: ANA, bia: BIA })[id as 'ana' | 'bia'],
     marcacoesDoDia: (id, data) => batidas.filter((b) => b.colaboradorId === id && b.data === data),
     situacaoDoDia: () => 'normal',
     feriadoEm: (data, loja) => feriados.find((f) => f.data === data && (!f.loja || f.loja === loja)),
-    ajusteDoDia: () => null,
+    ajusteDoDia: (id, data) => ajustes[`${id}|${data}`] ?? null,
     batePonto: () => true,
     hoje: () => '2027-03-01',
     minutosDoHorario: minutosEmBrasilia,
@@ -161,5 +163,36 @@ describe('a 5x2 depois da última planilha: o padrão (Elias, 21/12/2026)', () =
     expect(estaNaEscala('bia', '2026-12-11')).toBe(false);
     expect(turnoDe(BIA, '2026-12-11').chave).toBe('A');
     expect(estaNaEscala('ana', '2027-03-02')).toBe(false);
+  });
+});
+
+describe('a reabertura de 14/12: o que a regra antiga lançou, refeito pela escala', () => {
+  const faltaReaberta = (quem: string, data: string) => {
+    ajustes[`${quem}|${data}`] = {
+      id: `inc-${quem}-${data}`, colaboradorId: quem, data, tipo: 'dia_incompleto', minutos: 504,
+      minutosTrabalhados: 0, minutosPrevistos: 504, estado: 'pendente', origem: 'pendencia',
+      observacao: 'Reaberto: escala nova', criadoEm: '2026-12-15T06:00:00Z',
+    };
+  };
+  const opcoes = { agora: '2026-12-21T20:00:00Z', novoId: () => 'novo' };
+
+  test('falta lançada num dia útil que virou folga do rodízio: sai da fila com zero', () => {
+    faltaReaberta('ana', '2027-01-04');
+    // O levantamento não cria nem resolve: segue para a apuração do dia
+    expect(decidirLevantamento(ANA, '2027-01-04', opcoes.agora).acao).toBe('nada');
+    const d = decidirApuracao('ana', '2027-01-04', opcoes);
+    expect(d.acao === 'gravar' && [d.ajuste.estado, d.ajuste.minutos, d.ajuste.origem]).toEqual(['aprovado', 0, 'tolerancia_automatica']);
+  });
+
+  test('falta lançada na folga da 5x2 em dia útil: vira débito do dia inteiro, para o líder confirmar', () => {
+    registrarEscala(
+      [{ colaboradorId: 'bia', fazRodizio: false, horario: HORARIO }],
+      [{ colaboradorId: 'bia', dia: '2026-12-24', codigo: 'folga' }]
+    );
+    faltaReaberta('bia', '2026-12-24');
+    const d = decidirApuracao('bia', '2026-12-24', opcoes);
+    expect(d.acao === 'gravar' && [d.ajuste.tipo, d.ajuste.minutos, d.ajuste.estado, d.ajuste.observacao]).toEqual([
+      'debito', 504, 'pendente', 'Reaberto: escala nova',
+    ]);
   });
 });
