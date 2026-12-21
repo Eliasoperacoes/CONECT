@@ -1031,3 +1031,45 @@ test('os dias do ANO somam todos os períodos lançados', async () => {
   expect(diasDeFeriasNoAno(ANA.id, 2026)).toBe(30);
   expect(diasDeFeriasNoAno(ANA.id, 2025)).toBe(0);
 });
+
+/**
+ * QUEM ESTÁ NA ESCALA NÃO PEDE FOLGA DE SÁBADO (Elias, 21/12/2026).
+ *
+ * O sábado de quem está na escala importada já vem da planilha (rodízio) ou
+ * do padrão (5x2). Um pedido por cima não muda a apuração: só ficaria na
+ * fila de um líder que não tem como honrá-lo.
+ */
+const { registrarEscala } = await import('./escalaVigente');
+const HORARIO_DA_ESCALA = { entrada: '08:00', saida: '18:00', intervaloSaida: '11:00', intervaloRetorno: '12:36' };
+
+test('na escala: a pessoa não pede folga de sábado, e a liderança não lança', async () => {
+  registrarEscala([{ colaboradorId: ANA.id, fazRodizio: true, horario: HORARIO_DA_ESCALA }], []);
+  try {
+    const pedido = await solicitarAusencia({ dataInicio: '2027-01-09', dataFim: '2027-01-09', tipo: 'folga_sabado' });
+    expect(pedido.sucesso).toBe(false);
+    expect(pedido.erro).toContain('escala');
+
+    logado = CHEFE;
+    const lancada = await lancarAusenciaPelaLideranca({
+      colaboradorId: ANA.id, dataInicio: '2027-01-09', dataFim: '2027-01-09', tipo: 'folga_sabado',
+    });
+    expect(lancada.sucesso).toBe(false);
+    expect(lancada.erro).toContain('escala');
+  } finally {
+    registrarEscala([], []);
+  }
+});
+
+test('na escala: o atestado segue normal — a trava é só da folga de sábado', async () => {
+  registrarEscala([{ colaboradorId: ANA.id, fazRodizio: true, horario: HORARIO_DA_ESCALA }], []);
+  try {
+    expect((await pedirAtestado('2027-01-05', '2027-01-05')).sucesso).toBe(true);
+  } finally {
+    registrarEscala([], []);
+  }
+});
+
+test('fora da escala: a folga de sábado continua como sempre', async () => {
+  const pedido = await solicitarAusencia({ dataInicio: '2027-01-09', dataFim: '2027-01-09', tipo: 'folga_sabado' });
+  expect(pedido.sucesso).toBe(true);
+});

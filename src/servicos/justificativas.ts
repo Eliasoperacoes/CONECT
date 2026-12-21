@@ -55,6 +55,19 @@ import {
 } from './avisosDePonto';
 import { nuvem } from './nuvem';
 import { usandoNuvem } from './supabase';
+import { pessoaNaEscalaDe } from './escalaVigente';
+
+/**
+ * QUEM ESTÁ NA ESCALA NÃO TEM FOLGA DE SÁBADO A PEDIR (Elias, 21/12/2026).
+ *
+ * Desde 14/12 o sábado de quem está na escala importada já vem decidido: no
+ * rodízio, a planilha diz em que sábado a pessoa trabalha e em que dia útil
+ * ela folga; na 5x2, o sábado é sempre folga. Uma "folga de sábado" pedida
+ * por cima disso não muda a escala nem a apuração — só criaria um pedido que
+ * ninguém tem como honrar. Vale para o pedido da pessoa e para o lançamento
+ * da liderança: a regra é uma só, aqui.
+ */
+export const podePedirFolgaDeSabado = (colaboradorId: string): boolean => !pessoaNaEscalaDe(colaboradorId);
 
 /**
  * O armazenamento vive em `justificativasCache`, um módulo sem
@@ -203,6 +216,9 @@ export const solicitarAusencia = async (dados: {
    * primeiro levaria todos os sábados do mês.
    */
   if (dados.tipo === 'folga_sabado') {
+    if (!podePedirFolgaDeSabado(eu.id)) {
+      return { sucesso: false, erro: 'Os seus sábados já estão na escala da loja: folga e sábado trabalhado vêm de lá.' };
+    }
     if (dados.dataInicio !== dados.dataFim) {
       return { sucesso: false, erro: 'A folga é de um sábado só.' };
     }
@@ -343,6 +359,9 @@ export const lancarAusenciaPelaLideranca = async (dados: {
   }
 
   if (dados.tipo === 'folga_sabado') {
+    if (!podePedirFolgaDeSabado(pessoa.id)) {
+      return { sucesso: false, erro: `Os sábados de ${pessoa.nome} já estão na escala da loja.` };
+    }
     if (dados.dataInicio !== dados.dataFim) {
       return { sucesso: false, erro: 'A folga é de um sábado só.' };
     }

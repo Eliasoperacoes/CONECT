@@ -1,0 +1,252 @@
+/**
+ * Quadro da escala do mês — CONECTA / Malachias Autopeças
+ *
+ * A escala de Pirassununga e Porto Ferreira, como o sistema usa para o
+ * ponto: uma linha por pessoa, uma coluna por dia (segunda a sábado). A
+ * pergunta do gestor é "quem está na loja no dia 16" e "quem faz o sábado",
+ * e uma grade responde as duas sem abrir nada.
+ *
+ * SÓ LEITURA, por enquanto (etapa 1). A escala vem da planilha do RH; montar
+ * na tela é a etapa 2. O que cada dia é NÃO se calcula aqui: vem pronto de
+ * `montarEscalaDoMes`, a mesma leitura da apuração.
+ *
+ * O dia comum de trabalho fica quase em branco de propósito: num mês de 26
+ * dias e 30 pessoas, o que importa é a exceção — o sábado, a folga, o dia de
+ * 9h. Pintar tudo esconderia justamente isso.
+ */
+import React, { useMemo, useState } from 'react';
+import { Search, AlertTriangle } from 'lucide-react';
+import type { Loja } from '../tipos';
+import { formatarDataBR } from '../servicos/ponto';
+import { diaDaSemana, minutosDoHorario } from '../servicos/escala';
+import {
+  trabalhaNoDia,
+  textoDoHorario,
+  ROTULO_DA_MARCA,
+  type EscalaDoMes,
+  type MarcaDoDia,
+  type PessoaDoMes,
+  type DiaDaPessoaNaEscala,
+} from '../servicos/escalaDoMes';
+
+interface Props {
+  escala: EscalaDoMes;
+  /** O mês, com as setas — mora no topo do quadro. */
+  navegacaoDoMes: React.ReactNode;
+}
+
+const NOME_DO_DIA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+/** A cor de cada marca na célula e na legenda. A sigla e o nome vêm de `ROTULO_DA_MARCA`. */
+const COR_DA_MARCA: Record<MarcaDoDia, string> = {
+  trabalha: 'bg-[var(--c-superficie-2)]',
+  trabalha_9h: 'bg-[var(--c-acento-suave)] text-[var(--c-acento)]',
+  sabado: 'bg-[var(--c-acento)] text-[var(--c-sobre-acento)]',
+  folga: 'bg-amber-500/15 text-amber-700',
+  folga_banco: 'bg-red-500/10 text-red-600 ring-1 ring-inset ring-red-500/40',
+  meio_periodo: 'bg-sky-500/15 text-sky-700',
+  ferias: 'bg-teal-500/15 text-teal-700',
+  falta: 'bg-red-500/15 text-red-700',
+  feriado: 'bg-[var(--c-canvas)] text-[var(--c-texto-3)]',
+  nao_se_aplica: 'bg-[var(--c-canvas)] text-[var(--c-texto-3)]',
+  sem_planilha: 'border border-dashed border-[var(--c-borda-forte)] text-[var(--c-texto-3)]',
+};
+
+/** A ordem da legenda: do mais comum ao mais raro. */
+const ORDEM_DA_LEGENDA: MarcaDoDia[] = ['trabalha', 'trabalha_9h', 'sabado', 'folga', 'folga_banco', 'meio_periodo', 'ferias', 'feriado', 'sem_planilha'];
+
+const horas = (min: number): string => `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}`;
+
+/** O que aparece ao parar o mouse na célula: o dia, a marca e o horário. */
+const dicaDoDia = (p: PessoaDoMes, d: DiaDaPessoaNaEscala): string => {
+  const cabeca = `${p.colaborador.nome} · ${NOME_DO_DIA[diaDaSemana(d.dia)]} ${formatarDataBR(d.dia)}`;
+  const marca = ROTULO_DA_MARCA[d.marca].nome;
+  return d.horario ? `${cabeca}\n${marca}: ${textoDoHorario(d.horario)} (${horas(minutosDoHorario(d.horario))})` : `${cabeca}\n${marca}`;
+};
+
+export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes }) => {
+  const [busca, setBusca] = useState('');
+  const [loja, setLoja] = useState<Loja | 'todas'>('todas');
+
+  const pessoas = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    return escala.pessoas.filter(
+      (p) => (loja === 'todas' || p.colaborador.loja === loja) && (!termo || p.colaborador.nome.toLowerCase().includes(termo))
+    );
+  }, [escala.pessoas, busca, loja]);
+
+  /** Os grupos da grade: loja e regime, cada um com o seu título. */
+  const grupos = useMemo(() => {
+    const mapa = new Map<string, { titulo: string; pessoas: PessoaDoMes[] }>();
+    for (const p of pessoas) {
+      const chave = `${p.colaborador.loja}|${p.fazRodizio}`;
+      const titulo = `${p.colaborador.loja} · ${p.fazRodizio ? 'Rodízio de sábado' : 'Segunda a sexta'}`;
+      if (!mapa.has(chave)) mapa.set(chave, { titulo, pessoas: [] });
+      mapa.get(chave)!.pessoas.push(p);
+    }
+    return [...mapa.values()];
+  }, [pessoas]);
+
+  /** A contagem do rodapé segue o filtro: é a loja que o gestor está olhando. */
+  const trabalham = useMemo(() => {
+    const conta: Record<string, number> = {};
+    for (const dia of escala.dias) conta[dia] = 0;
+    for (const p of pessoas) for (const d of p.dias) if (trabalhaNoDia(d.marca)) conta[d.dia]++;
+    return conta;
+  }, [pessoas, escala.dias]);
+
+  const ehSabado = (dia: string) => diaDaSemana(dia) === 6;
+
+  return (
+    <div className="rounded-2xl border border-[var(--c-borda)] bg-[var(--c-superficie)] shadow-[var(--s-1)] overflow-hidden">
+      {/* Topo: o mês, a busca e a loja */}
+      <div className="px-3 py-2.5 flex flex-wrap items-center gap-2 border-b border-[var(--c-borda)]">
+        <div className="flex-shrink-0">{navegacaoDoMes}</div>
+
+        {escala.lojas.length > 1 && (
+          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-[var(--c-canvas)] border border-[var(--c-borda)]">
+            {(['todas', ...escala.lojas] as Array<Loja | 'todas'>).map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => setLoja(l)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  loja === l ? 'bg-[var(--c-superficie)] text-[var(--c-texto)] shadow-[var(--s-1)]' : 'text-[var(--c-texto-3)] hover:text-[var(--c-texto)]'
+                }`}
+              >
+                {l === 'todas' ? 'Todas' : l}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="relative ml-auto w-full sm:w-56">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--c-texto-3)]" />
+          <input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar pessoa"
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[var(--c-canvas)] border border-[var(--c-borda)] text-xs text-[var(--c-texto)]"
+          />
+        </div>
+      </div>
+
+      {/* Legenda: o que cada sigla quer dizer */}
+      <div className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--c-borda)]">
+        {ORDEM_DA_LEGENDA.filter((m) => m !== 'sem_planilha' || escala.faltaPlanilha).map((m) => (
+          <span key={m} className="flex items-center gap-1.5 text-[11px] text-[var(--c-texto-2)]">
+            <span className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-bold ${COR_DA_MARCA[m]}`}>
+              {ROTULO_DA_MARCA[m].sigla}
+            </span>
+            {ROTULO_DA_MARCA[m].nome}
+          </span>
+        ))}
+      </div>
+
+      {escala.faltaPlanilha && (
+        <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2 text-xs text-[var(--c-texto)]">
+          <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-px" />
+          <span>
+            A planilha do rodízio deste mês ainda não foi importada. Os dias marcados com <strong>?</strong> ainda não têm escala: o
+            ponto deles segue o turno da ficha até a importação.
+          </span>
+        </div>
+      )}
+
+      {pessoas.length === 0 ? (
+        <p className="px-4 py-10 text-center text-sm text-[var(--c-texto-3)]">
+          {escala.pessoas.length === 0
+            ? 'Ninguém da sua equipe está numa loja com rodízio de sábado. Quem trabalha de segunda a sexta não tem escala para montar.'
+            : 'Ninguém com esse nome na escala.'}
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-separate border-spacing-0 text-xs">
+            <thead>
+              <tr>
+                <th className="sticky left-0 z-20 bg-[var(--c-superficie)] text-left px-3 py-2 min-w-[118px] sm:min-w-[190px] border-b border-[var(--c-borda)] text-[11px] font-bold text-[var(--c-texto-3)]">
+                  Pessoa
+                </th>
+                {escala.dias.map((dia) => (
+                  <th
+                    key={dia}
+                    className={`px-0.5 py-1.5 border-b border-[var(--c-borda)] text-center font-bold min-w-[30px] ${
+                      ehSabado(dia) ? 'bg-[var(--c-acento-suave)] text-[var(--c-acento)]' : 'text-[var(--c-texto-2)]'
+                    }`}
+                  >
+                    <span className="block text-[9px] font-semibold opacity-70">{NOME_DO_DIA[diaDaSemana(dia)]}</span>
+                    <span className="block text-[11px] tabular-nums">{Number(dia.slice(8))}</span>
+                  </th>
+                ))}
+                <th className="px-2 py-1.5 border-b border-[var(--c-borda)] text-center text-[10px] font-bold text-[var(--c-texto-3)]" title="Sábados trabalhados no mês">
+                  Sáb.
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {grupos.map((g) => (
+                <React.Fragment key={g.titulo}>
+                  <tr>
+                    <td
+                      colSpan={escala.dias.length + 2}
+                      className="sticky left-0 bg-[var(--c-canvas)] px-3 py-1.5 text-[11px] font-bold text-[var(--c-texto-2)] border-b border-[var(--c-borda)]"
+                    >
+                      {g.titulo} <span className="font-normal text-[var(--c-texto-3)]">· {g.pessoas.length}</span>
+                    </td>
+                  </tr>
+                  {g.pessoas.map((p) => (
+                    <tr key={p.colaborador.id} className="group">
+                      <td className="sticky left-0 z-10 bg-[var(--c-superficie)] group-hover:bg-[var(--c-superficie-2)] px-3 py-1 border-b border-[var(--c-borda)]">
+                        <span className="block text-[12px] font-semibold text-[var(--c-texto)] truncate max-w-[110px] sm:max-w-[220px]" title={p.colaborador.nome}>
+                          {p.colaborador.nome}
+                        </span>
+                        {/* No celular o horário sai da coluna fixa: ela comeria metade da tela. Ele segue na dica de cada dia. */}
+                        <span className="hidden sm:block text-[10px] text-[var(--c-texto-3)] tabular-nums">{textoDoHorario(p.horario)}</span>
+                      </td>
+                      {p.dias.map((d) => {
+                        return (
+                          <td
+                            key={d.dia}
+                            className={`p-0.5 border-b border-[var(--c-borda)] ${ehSabado(d.dia) ? 'bg-[var(--c-acento-suave)]/40' : ''}`}
+                          >
+                            <span
+                              title={dicaDoDia(p, d)}
+                              className={`mx-auto w-[26px] h-[26px] rounded-md flex items-center justify-center text-[10px] font-bold cursor-default ${COR_DA_MARCA[d.marca]}`}
+                            >
+                              {ROTULO_DA_MARCA[d.marca].sigla}
+                            </span>
+                          </td>
+                        );
+                      })}
+                      <td className="px-2 border-b border-[var(--c-borda)] text-center text-[11px] font-bold tabular-nums text-[var(--c-texto-2)]">
+                        {p.sabadosTrabalhados || '–'}
+                      </td>
+                    </tr>
+                  ))}
+                </React.Fragment>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td className="sticky left-0 z-10 bg-[var(--c-superficie)] px-3 py-2 text-[11px] font-bold text-[var(--c-texto-2)]">
+                  Trabalham no dia
+                </td>
+                {escala.dias.map((dia) => (
+                  <td
+                    key={dia}
+                    className={`py-2 text-center text-[11px] font-bold tabular-nums ${
+                      ehSabado(dia) ? 'bg-[var(--c-acento-suave)] text-[var(--c-acento)]' : 'text-[var(--c-texto-2)]'
+                    }`}
+                  >
+                    {trabalham[dia]}
+                  </td>
+                ))}
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};

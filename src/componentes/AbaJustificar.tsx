@@ -51,6 +51,7 @@ import {
   solicitarAusencia,
   minhasJustificativas,
   assinarJustificativas,
+  podePedirFolgaDeSabado,
 } from '../servicos/justificativas';
 import { enviarAnexo } from '../servicos/anexos';
 import { formatarDataBR, dataDeHoje } from '../servicos/ponto';
@@ -432,7 +433,8 @@ export const AbaJustificar: React.FC<Props> = ({ colaboradorAtual }) => {
         {passo === 'motivo' ? (
           /* PASSO 1: cada motivo com o que ele é, e um toque para seguir */
           <ul className="py-2">
-            {MOTIVOS.map(({ tipo: t, Icone, descricao, cor }) => (
+            {/* Quem está na escala não vê a folga de sábado: o sábado dele já vem da escala */}
+            {MOTIVOS.filter((m) => m.tipo !== 'folga_sabado' || podePedirFolgaDeSabado(colaboradorAtual.id)).map(({ tipo: t, Icone, descricao, cor }) => (
               <li key={t}>
                 <button
                   type="button"

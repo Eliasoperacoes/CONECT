@@ -1,13 +1,17 @@
 /**
  * Escala de folgas — CONECTA / Malachias Autopeças
  *
- * A folga de sábado é direito mensal de cada colaborador, mas a loja não
- * pode ficar vazia: o gestor precisa ver o mês inteiro de uma vez para saber
- * quantas pessoas já estão de folga em cada sábado antes de autorizar mais
- * uma.
+ * DESDE 14/12/2026 A ESCALA VEM DA PLANILHA DO RH (Elias, 21/12/2026). Em
+ * Pirassununga e Porto Ferreira, quem trabalha em cada sábado e em que dia
+ * útil folga já está na escala importada — o quadro de sábados que esta aba
+ * era perdeu a função para essas pessoas. A aba passa a MOSTRAR a escala do
+ * mês (pessoa × dia), com impressão e exportação; montá-la aqui é a etapa 2.
  *
- * Por isso a tela é um CALENDÁRIO do mês, e não uma lista de pedidos. Uma
- * lista responde "quem pediu"; a pergunta do gestor é "quem falta no dia 19".
+ * O quadro de sábados antigo continua, só para quem está FORA da escala
+ * (estagiários e quem não entrou na planilha): para eles nada mudou.
+ *
+ * Continua sendo um CALENDÁRIO do mês, e não uma lista: a pergunta do gestor
+ * é "quem está na loja no dia 19".
  */
 import React, { useMemo, useState } from 'react';
 import {
@@ -28,8 +32,12 @@ import {
   decidirAusencia,
   assinarJustificativas,
   salvarEscalaDeFolgas,
+  podePedirFolgaDeSabado,
 } from '../servicos/justificativas';
 import { QuadroEscalaFolgas } from './QuadroEscalaFolgas';
+import { QuadroDaEscala } from './QuadroDaEscala';
+import { montarEscalaDoMes } from '../servicos/escalaDoMes';
+import { documentoDaEscalaDoMes, linhasDaEscalaEmCsv } from '../servicos/documentoDaEscala';
 import { bancoDados } from '../servicos/bancoDados';
 import {
   montarDocumento,
@@ -130,6 +138,23 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
     [colaboradorAtual.id]
   );
 
+  /** A escala do mês: quem está nela, numa loja com rodízio de sábado. */
+  const escalaDoMes = useMemo(() => {
+    void versao;
+    return montarEscalaDoMes(equipe, ano, mes);
+  }, [equipe, ano, mes, versao]);
+
+  /**
+   * O QUADRO DE SÁBADOS FICA SÓ PARA QUEM ESTÁ FORA DA ESCALA. Quem está nela
+   * tem o sábado decidido pela planilha; marcar folga por cima não muda a
+   * apuração (e `lancarAusenciaPelaLideranca` recusa). A regra de quem está
+   * dentro é `podePedirFolgaDeSabado`, a mesma do pedido e do lançamento.
+   */
+  const equipeDosSabados = useMemo(
+    () => equipe.filter((c) => podePedirFolgaDeSabado(c.id)),
+    [equipe, versao]
+  );
+
   const [salvandoEscala, setSalvandoEscala] = useState(false);
 
   /**
@@ -183,10 +208,10 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
 
   const sabados = useMemo(() => sabadosDoMes(ano, mes), [ano, mes]);
 
-  /** As folgas do mês, por sábado. Só de quem é da equipe. */
+  /** As folgas do mês, por sábado. Só de quem está no quadro de sábados. */
   const porSabado = useMemo(() => {
     void versao;
-    const idsDaEquipe = new Set(equipe.map((c) => c.id));
+    const idsDaEquipe = new Set(equipeDosSabados.map((c) => c.id));
     const mapa = new Map<string, JustificativaAusencia[]>();
 
     for (const j of lerJustificativas()) {
@@ -199,15 +224,15 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
       mapa.set(j.dataInicio, lista);
     }
     return mapa;
-  }, [equipe, sabados, versao]);
+  }, [equipeDosSabados, sabados, versao]);
 
   /** Quem ainda não marcou folga no mês — é a cobrança que o gestor faz. */
   const semFolga = useMemo(() => {
     const comFolga = new Set(
       [...porSabado.values()].flat().map((j) => j.colaboradorId)
     );
-    return equipe.filter((c) => !comFolga.has(c.id));
-  }, [equipe, porSabado]);
+    return equipeDosSabados.filter((c) => !comFolga.has(c.id));
+  }, [equipeDosSabados, porSabado]);
 
   const nomeDe = (id: string) => bancoDados.obterColaboradorPorId(id)?.nome || id;
 
@@ -226,8 +251,17 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
    * na mesa do RH os dois papéis não pareciam sair do mesmo sistema.
    *
    * O que é comum mora em `servicos/documento`. Aqui fica só o miolo.
+   *
+   * Com gente na escala, o papel é a ESCALA DO MÊS: uma folha por loja, em
+   * paisagem (são 26 colunas de dia). Sem ninguém na escala, continua o
+   * papel dos sábados de antes.
    */
-  const montarEscala = (): string => {
+  const montarEscala = (): string =>
+    escalaDoMes.pessoas.length > 0
+      ? documentoDaEscalaDoMes(escalaDoMes, `${NOMES_DOS_MESES[mes]} de ${ano}`)
+      : montarFolgasDeSabado();
+
+  const montarFolgasDeSabado = (): string => {
     const linhasDaTabela = sabados
       .map((sabado) => {
         const folgas = (porSabado.get(sabado) || []).filter(
@@ -262,7 +296,7 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
       ${cabecalho({
         titulo: 'ESCALA DE FOLGAS',
         subtitulo: colaboradorAtual.loja,
-        periodo: `${NOMES_DOS_MESES[mes]} de ${ano}<br>Equipe de ${colaboradorAtual.nome} · ${equipe.length} pessoas`,
+        periodo: `${NOMES_DOS_MESES[mes]} de ${ano}<br>Equipe de ${colaboradorAtual.nome} · ${equipeDosSabados.length} pessoas`,
       })}
 
       <table class="grade">
@@ -305,8 +339,9 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
 
   const exportarCsv = () => {
     // Ponto e vírgula: é o que o Excel em português abre sem perguntar nada
-    const linhas = ['Sabado;Quantidade;Colaborador;Situacao'];
-    for (const sabado of sabados) {
+    const comEscala = escalaDoMes.pessoas.length > 0;
+    const linhas = comEscala ? linhasDaEscalaEmCsv(escalaDoMes) : ['Sabado;Quantidade;Colaborador;Situacao'];
+    for (const sabado of comEscala ? [] : sabados) {
       const folgas = porSabado.get(sabado) || [];
       if (folgas.length === 0) {
         linhas.push(`${formatarDataBR(sabado)};0;;sem folga`);
@@ -326,7 +361,7 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
     const url = URL.createObjectURL(new Blob([conteudo], { type: 'text/csv' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `escala-folgas-${ano}-${String(mes + 1).padStart(2, '0')}.csv`;
+    link.download = `${comEscala ? 'escala' : 'escala-folgas'}-${ano}-${String(mes + 1).padStart(2, '0')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -364,9 +399,8 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
             Escala de folgas
           </h2>
           <p className="text-xs text-[var(--c-texto-3)]">
-            Cada pessoa tem uma folga de sábado por mês — e mais uma quem trabalhou
-            a folga do mês anterior (o selo 1/2 na lista). Veja o mês inteiro antes
-            de autorizar mais uma no mesmo dia.
+            A escala de Pirassununga e Porto Ferreira como o ponto a usa: quem trabalha,
+            quem folga e quem faz o sábado em cada dia. Ela vem da planilha do RH.
           </p>
         </div>
 
@@ -415,11 +449,11 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
 
 
 
-      {/* Navegação do mês — no computador, dentro do quadro (navegacaoDoMes) */}
-      {!embutida && navegacaoDoMes}
+      {/* A ESCALA DO MÊS: quem está na escala de uma loja com rodízio. */}
+      <QuadroDaEscala escala={escalaDoMes} navegacaoDoMes={navegacaoDoMes} />
 
       {/*
-        O QUADRO DA ESCALA.
+        O QUADRO DE SÁBADOS, só para quem está FORA da escala.
 
         Eram colunas de leitura: mostravam quem já tinha pedido folga e
         davam os botões de aprovar e recusar. Montar a escala de doze
@@ -430,16 +464,25 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
         `lancarAusenciaPelaLideranca`. Esta tela passa a equipe que a
         alçada já filtrou e pergunta; o banco responde.
       */}
-      <QuadroEscalaFolgas
-        equipe={equipe}
-        sabados={sabados}
-        porSabado={porSabado}
-        salvando={salvandoEscala}
-        aoSalvar={gravarEscala}
-        aoAprovar={(j) => decidir(j, true)}
-        aoRecusar={(j) => setRecusando(j)}
-        navegacaoDoMes={embutida ? navegacaoDoMes : undefined}
-      />
+      {equipeDosSabados.length > 0 && (
+        <div className="flex flex-col gap-2 mt-2">
+          <div>
+            <h3 className="text-sm font-bold text-[var(--c-texto)]">Folgas de sábado de quem está fora da escala</h3>
+            <p className="text-xs text-[var(--c-texto-3)]">
+              Estagiários e quem não entrou na planilha seguem como antes: uma folga de sábado por mês, marcada aqui.
+            </p>
+          </div>
+          <QuadroEscalaFolgas
+            equipe={equipeDosSabados}
+            sabados={sabados}
+            porSabado={porSabado}
+            salvando={salvandoEscala}
+            aoSalvar={gravarEscala}
+            aoAprovar={(j) => decidir(j, true)}
+            aoRecusar={(j) => setRecusando(j)}
+          />
+        </div>
+      )}
 
       {/*
         Quem ainda não marcou. É a cobrança que o gestor faz: folga é direito
