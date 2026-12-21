@@ -35,8 +35,21 @@ import {
   podePedirFolgaDeSabado,
 } from '../servicos/justificativas';
 import { QuadroEscalaFolgas } from './QuadroEscalaFolgas';
-import { QuadroDaEscala } from './QuadroDaEscala';
-import { montarEscalaDoMes } from '../servicos/escalaDoMes';
+import { QuadroDaEscala, type EdicaoNoQuadro } from './QuadroDaEscala';
+import { MenuDoDia, FichaNaEscala } from './EdicaoDaEscala';
+import {
+  montarEscalaDoMes,
+  chaveDoRascunho,
+  type RascunhoDaEscala,
+  type PessoaDoMes,
+  type DiaDaPessoaNaEscala,
+} from '../servicos/escalaDoMes';
+import { podeEditarEscalaDe, diaAceitaAlteracao, gerarRascunhoDoMes, salvarRascunho } from '../servicos/edicaoDaEscala';
+import { pessoaNaEscalaDe } from '../servicos/escalaVigente';
+import type { CodigoDaEscala } from '../servicos/escala';
+import { nuvem } from '../servicos/nuvem';
+import { batePonto, dataDeHoje } from '../servicos/ponto';
+import { Wand2, UserPlus, Save as SalvarIcone, Undo2 } from 'lucide-react';
 import { documentoDaEscalaDoMes, linhasDaEscalaEmCsv } from '../servicos/documentoDaEscala';
 import { bancoDados } from '../servicos/bancoDados';
 import {
@@ -49,6 +62,7 @@ import {
 import { imprimirDocumento } from '../servicos/visorDeDocumento';
 import { useTelaEmbutida, margemDaTela, AcaoNoCabecalho } from './TelaEmbutida';
 import { classeDoBotao } from './PadraoWeb';
+import { useVoltar } from '../servicos/voltar';
 
 interface Props {
   colaboradorAtual: Colaborador;
@@ -85,6 +99,8 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
   const [versao, setVersao] = useState(0);
   const [recusando, setRecusando] = useState<JustificativaAusencia | null>(null);
   const [motivo, setMotivo] = useState('');
+  // O voltar do celular fecha o "recusar folga", e não a aba
+  useVoltar(!!recusando, () => setRecusando(null));
   const [aviso, setAviso] = useState<{ texto: string; erro: boolean } | null>(null);
 
   const mostrar = (texto: string, erro = false) => {
@@ -138,11 +154,106 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
     [colaboradorAtual.id]
   );
 
-  /** A escala do mês: quem está nela, numa loja com rodízio de sábado. */
+  /**
+   * O RASCUNHO DA ESCALA (etapa 2): o que foi mexido e ainda não foi salvo.
+   * Montar o mês é tentativa — põe a Ana no sábado, vê a loja, tira —, e
+   * gravar cada toque encheria o registro de alterações desfeitas no segundo
+   * seguinte. Grava-se de uma vez, como no quadro de sábados.
+   */
+  const [rascunho, setRascunho] = useState<RascunhoDaEscala>(new Map());
+  const [diaAberto, setDiaAberto] = useState<{ pessoa: PessoaDoMes; dia: DiaDaPessoaNaEscala } | null>(null);
+  const [fichaAberta, setFichaAberta] = useState<PessoaDoMes | 'incluir' | null>(null);
+  const [salvandoRascunho, setSalvandoRascunho] = useState(false);
+
+  /** A escala do mês, com o rascunho por cima: quem está nela, numa loja com rodízio de sábado. */
   const escalaDoMes = useMemo(() => {
     void versao;
-    return montarEscalaDoMes(equipe, ano, mes);
-  }, [equipe, ano, mes, versao]);
+    return montarEscalaDoMes(equipe, ano, mes, undefined, rascunho);
+  }, [equipe, ano, mes, versao, rascunho]);
+
+  const hojeNaEscala = dataDeHoje();
+  /** Quem pode entrar na escala: bate ponto, está fora dela hoje e é de uma loja do rodízio que esta pessoa altera. */
+  const candidatos = useMemo(
+    () =>
+      equipe.filter(
+        (c) => c.ativo !== false && batePonto(c) && !pessoaNaEscalaDe(c.id, hojeNaEscala) && escalaDoMes.lojas.includes(c.loja) && podeEditarEscalaDe(c)
+      ),
+    [equipe, escalaDoMes.lojas, hojeNaEscala, versao]
+  );
+  const editaAlguem = escalaDoMes.pessoas.some((p) => podeEditarEscalaDe(p.colaborador));
+  /** Há dia do rodízio sem escala neste mês, de hoje em diante: o mês ainda não foi montado. */
+  const mesPorMontar = escalaDoMes.pessoas.some(
+    (p) => p.fazRodizio && podeEditarEscalaDe(p.colaborador) && p.dias.some((d) => d.marca === 'sem_planilha' && d.dia >= hojeNaEscala)
+  );
+
+  const mudarDia = (pessoa: PessoaDoMes, dia: string, codigo: CodigoDaEscala | null | undefined) => {
+    setRascunho((atual) => {
+      const novo = new Map(atual);
+      const chave = chaveDoRascunho(pessoa.colaborador.id, dia);
+      if (codigo === undefined) novo.delete(chave);
+      else novo.set(chave, codigo);
+      return novo;
+    });
+    setDiaAberto(null);
+  };
+
+  const gerarMes = () => {
+    const proposto = gerarRascunhoDoMes(escalaDoMes, ano, mes);
+    if (proposto.size === 0) {
+      mostrar('Nada a gerar: o mês já está montado, ou não há semanas anteriores para seguir o rodízio.', true);
+      return;
+    }
+    setRascunho((atual) => new Map([...proposto, ...atual]));
+    mostrar(`Rascunho de ${NOMES_DOS_MESES[mes]} gerado: ${proposto.size} dias. Confira as turmas de cada sábado e salve.`);
+  };
+
+  const salvarEscala = async () => {
+    setSalvandoRascunho(true);
+    const res = await salvarRascunho(rascunho);
+    setSalvandoRascunho(false);
+    if (res.erro) {
+      mostrar(res.erro, true);
+      return;
+    }
+    setRascunho(new Map());
+    setVersao((v) => v + 1);
+    if (res.recusados.length === 0) {
+      mostrar(`Escala salva: ${res.gravados} dia(s) alterado(s).`);
+      return;
+    }
+    mostrar(
+      `${res.gravados} salvo(s). Ficaram de fora: ${res.recusados
+        .map((r) => `${nomeDe(r.colaboradorId)} em ${formatarDataBR(r.dia)} (${r.motivo})`)
+        .join(' · ')}`,
+      true
+    );
+  };
+
+  const edicao: EdicaoNoQuadro | undefined =
+    editaAlguem || candidatos.length > 0
+      ? {
+          podeEditar: (p) => podeEditarEscalaDe(p.colaborador),
+          diaAceita: (id, dia) => diaAceitaAlteracao(id, dia, hojeNaEscala),
+          aoTocarDia: (pessoa, dia) => setDiaAberto({ pessoa, dia }),
+          aoTocarPessoa: (p) => setFichaAberta(p),
+          acoes: (
+            <>
+              {mesPorMontar && (
+                <button type="button" onClick={gerarMes} className={classeDoBotao.secundario} title="Monta o rascunho do mês seguindo o rodízio das últimas semanas">
+                  <Wand2 className="w-4 h-4" />
+                  Gerar {NOMES_DOS_MESES[mes].toLowerCase()}
+                </button>
+              )}
+              {candidatos.length > 0 && (
+                <button type="button" onClick={() => setFichaAberta('incluir')} className={classeDoBotao.secundario}>
+                  <UserPlus className="w-4 h-4" />
+                  Incluir pessoa
+                </button>
+              )}
+            </>
+          ),
+        }
+      : undefined;
 
   /**
    * O QUADRO DE SÁBADOS FICA SÓ PARA QUEM ESTÁ FORA DA ESCALA. Quem está nela
@@ -450,7 +561,66 @@ export const EscalaDeFolgas: React.FC<Props> = ({ colaboradorAtual }) => {
 
 
       {/* A ESCALA DO MÊS: quem está na escala de uma loja com rodízio. */}
-      <QuadroDaEscala escala={escalaDoMes} navegacaoDoMes={navegacaoDoMes} />
+      <QuadroDaEscala escala={escalaDoMes} navegacaoDoMes={navegacaoDoMes} edicao={edicao} />
+
+      {/* O RASCUNHO: quantas alterações esperam, e os dois caminhos — salvar ou jogar fora */}
+      {rascunho.size > 0 && (
+        <div className="sticky bottom-3 z-30 mx-auto w-full max-w-xl px-3 py-2.5 rounded-2xl bg-[var(--c-texto)] text-[var(--c-superficie)] shadow-xl flex items-center gap-3">
+          <span className="flex-1 min-w-0 text-xs font-bold">
+            {rascunho.size} {rascunho.size === 1 ? 'dia alterado' : 'dias alterados'} no rascunho
+            <span className="block font-normal opacity-75">Contornados na grade. Nada muda até salvar.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setRascunho(new Map())}
+            disabled={salvandoRascunho}
+            className="px-3 py-2 rounded-xl text-xs font-bold border border-white/25 hover:bg-white/10 flex items-center gap-1.5"
+          >
+            <Undo2 className="w-4 h-4" />
+            Desfazer
+          </button>
+          <button
+            type="button"
+            onClick={salvarEscala}
+            disabled={salvandoRascunho}
+            className="px-3 py-2 rounded-xl text-xs font-bold bg-[var(--c-acento)] text-[var(--c-sobre-acento)] hover:brightness-110 flex items-center gap-1.5"
+          >
+            <SalvarIcone className="w-4 h-4" />
+            {salvandoRascunho ? 'Salvando…' : 'Salvar escala'}
+          </button>
+        </div>
+      )}
+
+      {diaAberto && (
+        <MenuDoDia
+          pessoa={diaAberto.pessoa}
+          dia={diaAberto.dia}
+          aoEscolher={(codigo) => mudarDia(diaAberto.pessoa, diaAberto.dia.dia, codigo)}
+          aoFechar={() => setDiaAberto(null)}
+        />
+      )}
+
+      {fichaAberta && (
+        <FichaNaEscala
+          pessoa={fichaAberta === 'incluir' ? undefined : fichaAberta}
+          candidatos={fichaAberta === 'incluir' ? candidatos : undefined}
+          aoSalvar={async (dados) => {
+            const res = await nuvem.salvarPessoaNaEscala(dados);
+            if (!res.sucesso) return res.erro || 'Não foi possível salvar.';
+            setVersao((v) => v + 1);
+            mostrar(fichaAberta === 'incluir' ? `${nomeDe(dados.colaboradorId)} entrou na escala a partir de ${formatarDataBR(dados.desde)}.` : `Horário de ${nomeDe(dados.colaboradorId)} salvo, a partir de ${formatarDataBR(dados.desde)}.`);
+            return null;
+          }}
+          aoTirar={async (id, desde) => {
+            const res = await nuvem.tirarDaEscala(id, desde);
+            if (!res.sucesso) return res.erro || 'Não foi possível tirar da escala.';
+            setVersao((v) => v + 1);
+            mostrar(`${nomeDe(id)} sai da escala a partir de ${formatarDataBR(desde)}.`);
+            return null;
+          }}
+          aoFechar={() => setFichaAberta(null)}
+        />
+      )}
 
       {/*
         O QUADRO DE SÁBADOS, só para quem está FORA da escala.

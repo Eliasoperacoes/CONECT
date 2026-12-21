@@ -67,10 +67,16 @@ var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => 
 
 // src/servicos/escalaVigente.ts
 var registros = new Map;
+var inicioDe = (p) => p.desde ?? "";
 var registrarEscala = (pessoas, dias) => {
   const novos = new Map;
-  for (const pessoa of pessoas)
-    novos.set(pessoa.colaboradorId, { pessoa, dias: [], porDia: new Set });
+  for (const pessoa of pessoas) {
+    const r = novos.get(pessoa.colaboradorId) ?? { periodos: [], dias: [], porDia: new Set };
+    r.periodos.push(pessoa);
+    novos.set(pessoa.colaboradorId, r);
+  }
+  for (const r of novos.values())
+    r.periodos.sort((a, b) => inicioDe(a).localeCompare(inicioDe(b)));
   for (const d of dias) {
     const r = novos.get(d.colaboradorId);
     if (!r)
@@ -80,15 +86,27 @@ var registrarEscala = (pessoas, dias) => {
   }
   registros = novos;
 };
+var periodoNoDia = (r, dia) => {
+  if (!r)
+    return null;
+  let vigente = null;
+  for (const p of r.periodos)
+    if (inicioDe(p) <= dia)
+      vigente = p;
+  return vigente && !vigente.fora ? vigente : null;
+};
 var estaNaEscala = (colaboradorId, dia) => {
-  const r = colaboradorId && dia ? registros.get(colaboradorId) : undefined;
-  return !!r && (r.porDia.has(dia) || !!diaNoPadrao(r.pessoa, dia));
+  if (!colaboradorId || !dia)
+    return false;
+  const r = registros.get(colaboradorId);
+  const p = periodoNoDia(r, dia);
+  return !!p && (r.porDia.has(dia) || !!diaNoPadrao(p, dia));
 };
 var jornadaDaEscalaDe = (colaboradorId, dia, ehFeriado) => {
   if (!estaNaEscala(colaboradorId, dia))
     return null;
   const r = registros.get(colaboradorId);
-  return jornadaDaEscala(r.pessoa, r.dias, dia, ehFeriado);
+  return jornadaDaEscala(periodoNoDia(r, dia), r.dias, dia, ehFeriado);
 };
 var turnoDaEscala = (colaboradorId, dia) => {
   if (!colaboradorId || !dia || !estaNaEscala(colaboradorId, dia))
@@ -1545,8 +1563,11 @@ var paraPessoaNaEscala = (l) => ({
     entrada: l.entrada,
     saida: l.saida,
     ...l.intervalo_saida && l.intervalo_retorno ? { intervaloSaida: l.intervalo_saida, intervaloRetorno: l.intervalo_retorno } : {}
-  }
+  },
+  ...l.desde ? { desde: String(l.desde).slice(0, 10) } : {},
+  ...l.fora === true ? { fora: true } : {}
 });
+var COLUNAS_DA_ESCALA_PESSOAS = "colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno,desde,fora";
 var paraDiaDaEscala = (l) => ({
   colaboradorId: l.colaborador_id,
   dia: String(l.dia).slice(0, 10),
@@ -1644,7 +1665,7 @@ var domingoDaSemana = (dia) => {
 };
 var carregarEscala = async (ler, desde, ate) => {
   const [pessoas, dias] = await Promise.all([
-    ler("escala_pessoas?select=colaborador_id,faz_rodizio,entrada,saida,intervalo_saida,intervalo_retorno&order=colaborador_id", true),
+    ler(`escala_pessoas?select=${COLUNAS_DA_ESCALA_PESSOAS}&order=colaborador_id,desde`, true),
     ler(`escala_dias?select=colaborador_id,dia,codigo&dia=gte.${segundaDaSemana(desde)}&dia=lte.${domingoDaSemana(ate)}&order=colaborador_id,dia`, true)
   ]);
   registrarEscala(pessoas.map(paraPessoaNaEscala), dias.map(paraDiaDaEscala));

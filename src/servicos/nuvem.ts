@@ -55,6 +55,7 @@ import { nuvemComunicacao } from './nuvemComunicacao';
 import { aplicarJustificativasDaNuvem, gravarAfastamentos, gravarDiasAbonados } from './justificativasCache';
 import { aplicarFeriadosDaNuvem } from './feriadosCache';
 import { aplicarEscalaDaNuvem, esquecerEscala } from './escalaCache';
+import type { CodigoDaEscala } from './escala';
 import { COLUNAS_DA_ESCALA_PESSOAS, paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from './linhasDoBanco';
 import { buscarTodasAsLinhas } from './paginacao';
 import { sincronizarPeloQueMudou, type ConsultaSincronizavel } from './sincronizacaoIncremental';
@@ -2010,6 +2011,81 @@ class PonteNuvem {
     aplicarEscalaDaNuvem((pessoas.data as LinhaEscalaPessoa[]).map(paraPessoaNaEscala), dias.map(paraDiaDaEscala));
     this.avisar();
     return true;
+  }
+
+  /**
+   * A ESCALA EDITADA NA TELA (escala-editavel.sql). Quem grava é a função do
+   * banco, que confere a alçada, o dia e o código — a tela só pergunta. Depois
+   * de gravar, a escala é lida de novo: o que a tela mostra é o que ficou.
+   */
+  private explicarErroDaEscala(error: { code?: string; message: string }): string {
+    if (error.code === '42501' || error.code === '22023') return error.message;
+    if (error.code === '23514') return 'Horário inválido: confira a entrada, o almoço e a saída.';
+    return 'Não foi possível salvar a escala. Tente de novo.';
+  }
+
+  async salvarDiasDaEscala(
+    dias: Array<{ colaboradorId: string; dia: string; codigo: CodigoDaEscala | null }>
+  ): Promise<{ gravados: number; recusados: Array<{ colaboradorId: string; dia: string; motivo: string }>; erro?: string }> {
+    if (!supabase) return { gravados: 0, recusados: [], erro: 'A escala só se altera com o banco ligado.' };
+    const { data, error } = await supabase.rpc('salvar_dias_da_escala', {
+      p_dias: dias.map((d) => ({ colaborador_id: d.colaboradorId, dia: d.dia, codigo: d.codigo })),
+    });
+    if (error) return { gravados: 0, recusados: [], erro: this.explicarErroDaEscala(error) };
+    const r = data as { gravados: number; recusados: Array<{ colaborador_id: string; dia: string; motivo: string }> };
+    await this.sincronizarEscala();
+    return { gravados: r.gravados, recusados: r.recusados.map((x) => ({ colaboradorId: x.colaborador_id, dia: x.dia, motivo: x.motivo })) };
+  }
+
+  async salvarPessoaNaEscala(dados: {
+    colaboradorId: string;
+    desde: string;
+    fazRodizio: boolean;
+    horario: { entrada: string; saida: string; intervaloSaida?: string; intervaloRetorno?: string };
+  }): Promise<{ sucesso: boolean; erro?: string }> {
+    if (!supabase) return { sucesso: false, erro: 'A escala só se altera com o banco ligado.' };
+    const { error } = await supabase.rpc('salvar_pessoa_na_escala', {
+      p_colaborador: dados.colaboradorId,
+      p_desde: dados.desde,
+      p_faz_rodizio: dados.fazRodizio,
+      p_entrada: dados.horario.entrada,
+      p_saida: dados.horario.saida,
+      p_intervalo_saida: dados.horario.intervaloSaida || null,
+      p_intervalo_retorno: dados.horario.intervaloRetorno || null,
+    });
+    if (error) return { sucesso: false, erro: this.explicarErroDaEscala(error) };
+    await this.sincronizarEscala();
+    return { sucesso: true };
+  }
+
+  async tirarDaEscala(colaboradorId: string, desde: string): Promise<{ sucesso: boolean; erro?: string }> {
+    if (!supabase) return { sucesso: false, erro: 'A escala só se altera com o banco ligado.' };
+    const { error } = await supabase.rpc('tirar_da_escala', { p_colaborador: colaboradorId, p_desde: desde });
+    if (error) return { sucesso: false, erro: this.explicarErroDaEscala(error) };
+    await this.sincronizarEscala();
+    return { sucesso: true };
+  }
+
+  /** As últimas alterações da escala de uma pessoa (o banco só entrega a quem a lê). */
+  async alteracoesDaEscala(colaboradorId: string): Promise<
+    Array<{ feitoEm: string; autorNome: string; oQue: string; dia: string | null; antes: string | null; depois: string | null }>
+  > {
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('escala_alteracoes')
+      .select('feito_em,autor_nome,o_que,dia,antes,depois')
+      .eq('colaborador_id', colaboradorId)
+      .order('feito_em', { ascending: false })
+      .limit(30);
+    if (error || !data) return [];
+    return (data as Array<Record<string, string | null>>).map((l) => ({
+      feitoEm: String(l.feito_em),
+      autorNome: String(l.autor_nome ?? ''),
+      oQue: String(l.o_que),
+      dia: l.dia ? String(l.dia).slice(0, 10) : null,
+      antes: l.antes,
+      depois: l.depois,
+    }));
   }
 
   /** Grava um ou vários de uma vez, sem upsert: ver salvarAjuste. */

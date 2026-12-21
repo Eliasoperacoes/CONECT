@@ -71,6 +71,9 @@ const periodoNoDia = (r: Registro | undefined, dia: string): PessoaNaEscala | nu
 export const pessoaNaEscalaDe = (colaboradorId: string | undefined, dia: string): PessoaNaEscala | null =>
   colaboradorId ? periodoNoDia(registros.get(colaboradorId), dia) : null;
 
+/** Os dias da pessoa na escala (o que veio do banco) — para a tela que edita e o gerador. */
+export const diasNaEscalaDe = (colaboradorId: string): DiaDaEscala[] => [...(registros.get(colaboradorId)?.dias ?? [])];
+
 /** Todos os períodos da pessoa, do mais antigo ao mais novo — para a tela que edita. */
 export const periodosNaEscalaDe = (colaboradorId: string): PessoaNaEscala[] => [...(registros.get(colaboradorId)?.periodos ?? [])];
 

@@ -29,10 +29,25 @@ import {
   type DiaDaPessoaNaEscala,
 } from '../servicos/escalaDoMes';
 
+/**
+ * A EDIÇÃO (etapa 2). Sem ela, o quadro só mostra. Com ela, o dia que aceita
+ * alteração vira botão e o nome abre a ficha da pessoa na escala. Quem pode
+ * e que dia aceita vêm de fora (`edicaoDaEscala.ts`); o banco confere de novo.
+ */
+export interface EdicaoNoQuadro {
+  podeEditar: (p: PessoaDoMes) => boolean;
+  diaAceita: (colaboradorId: string, dia: string) => boolean;
+  aoTocarDia: (p: PessoaDoMes, d: DiaDaPessoaNaEscala) => void;
+  aoTocarPessoa: (p: PessoaDoMes) => void;
+  /** Botões do topo: gerar o mês, incluir pessoa. */
+  acoes?: React.ReactNode;
+}
+
 interface Props {
   escala: EscalaDoMes;
   /** O mês, com as setas — mora no topo do quadro. */
   navegacaoDoMes: React.ReactNode;
+  edicao?: EdicaoNoQuadro;
 }
 
 const NOME_DO_DIA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -65,7 +80,7 @@ const dicaDoDia = (p: PessoaDoMes, d: DiaDaPessoaNaEscala): string => {
   return d.horario ? `${cabeca}\n${marca}: ${textoDoHorario(d.horario)} (${horas(minutosDoHorario(d.horario))})` : `${cabeca}\n${marca}`;
 };
 
-export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes }) => {
+export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes, edicao }) => {
   const [busca, setBusca] = useState('');
   const [loja, setLoja] = useState<Loja | 'todas'>('todas');
 
@@ -120,6 +135,8 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes }) => {
             ))}
           </div>
         )}
+
+        {edicao?.acoes && <div className="flex items-center gap-1.5">{edicao.acoes}</div>}
 
         <div className="relative ml-auto w-full sm:w-56">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--c-texto-3)]" />
@@ -198,24 +215,49 @@ export const QuadroDaEscala: React.FC<Props> = ({ escala, navegacaoDoMes }) => {
                   {g.pessoas.map((p) => (
                     <tr key={p.colaborador.id} className="group">
                       <td className="sticky left-0 z-10 bg-[var(--c-superficie)] group-hover:bg-[var(--c-superficie-2)] px-3 py-1 border-b border-[var(--c-borda)]">
-                        <span className="block text-[12px] font-semibold text-[var(--c-texto)] truncate max-w-[110px] sm:max-w-[220px]" title={p.colaborador.nome}>
-                          {p.colaborador.nome}
-                        </span>
+                        {edicao?.podeEditar(p) ? (
+                          <button
+                            type="button"
+                            onClick={() => edicao.aoTocarPessoa(p)}
+                            className="block text-left text-[12px] font-semibold text-[var(--c-texto)] truncate max-w-[110px] sm:max-w-[220px] hover:text-[var(--c-acento)] hover:underline underline-offset-2"
+                            title={`${p.colaborador.nome} · horário, rodízio e saída da escala`}
+                          >
+                            {p.colaborador.nome}
+                          </button>
+                        ) : (
+                          <span className="block text-[12px] font-semibold text-[var(--c-texto)] truncate max-w-[110px] sm:max-w-[220px]" title={p.colaborador.nome}>
+                            {p.colaborador.nome}
+                          </span>
+                        )}
                         {/* No celular o horário sai da coluna fixa: ela comeria metade da tela. Ele segue na dica de cada dia. */}
                         <span className="hidden sm:block text-[10px] text-[var(--c-texto-3)] tabular-nums">{textoDoHorario(p.horario)}</span>
                       </td>
                       {p.dias.map((d) => {
+                        const editavel = !!edicao && edicao.podeEditar(p) && edicao.diaAceita(p.colaborador.id, d.dia);
+                        // O que está no rascunho, ainda não salvo, aparece contornado
+                        const classe = `mx-auto w-[26px] h-[26px] rounded-md flex items-center justify-center text-[10px] font-bold ${COR_DA_MARCA[d.marca]} ${
+                          d.alterado ? 'outline outline-2 outline-dashed outline-offset-1 outline-[var(--c-acento)]' : ''
+                        }`;
                         return (
                           <td
                             key={d.dia}
                             className={`p-0.5 border-b border-[var(--c-borda)] ${ehSabado(d.dia) ? 'bg-[var(--c-acento-suave)]/40' : ''}`}
                           >
-                            <span
-                              title={dicaDoDia(p, d)}
-                              className={`mx-auto w-[26px] h-[26px] rounded-md flex items-center justify-center text-[10px] font-bold cursor-default ${COR_DA_MARCA[d.marca]}`}
-                            >
-                              {ROTULO_DA_MARCA[d.marca].sigla}
-                            </span>
+                            {editavel ? (
+                              <button
+                                type="button"
+                                title={dicaDoDia(p, d)}
+                                aria-label={dicaDoDia(p, d).replace('\n', ' · ')}
+                                onClick={() => edicao!.aoTocarDia(p, d)}
+                                className={`${classe} cursor-pointer hover:brightness-95 hover:ring-2 hover:ring-[var(--c-acento)]/50`}
+                              >
+                                {ROTULO_DA_MARCA[d.marca].sigla}
+                              </button>
+                            ) : (
+                              <span title={dicaDoDia(p, d)} className={`${classe} cursor-default ${edicao ? 'opacity-70' : ''}`}>
+                                {ROTULO_DA_MARCA[d.marca].sigla}
+                              </span>
+                            )}
                           </td>
                         );
                       })}

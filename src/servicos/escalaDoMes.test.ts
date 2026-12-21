@@ -145,3 +145,23 @@ describe('quem aparece', () => {
     expect(m.trabalhamNoDia['2027-01-06']).toBe(2);
   });
 });
+
+describe('o rascunho da tela', () => {
+  test('marcar o sábado da Ana já mostra a semana de 9h, antes de salvar', () => {
+    const rascunho = new Map([
+      ['ana|2027-01-16', 'trabalha' as const],
+      ['ana|2027-01-11', 'folga' as const],
+    ]);
+    const m = montarEscalaDoMes(EQUIPE, 2027, 0, feriado, rascunho);
+    const semana = m.pessoas.find((p) => p.colaborador.id === 'ana')!.dias.filter((d) => d.dia >= '2027-01-11' && d.dia <= '2027-01-16');
+    expect(semana.map((d) => d.marca)).toEqual(['folga', 'trabalha_9h', 'trabalha_9h', 'trabalha_9h', 'trabalha_9h', 'sabado']);
+    expect(semana.map((d) => !!d.alterado)).toEqual([true, false, false, false, false, true]);
+    // O banco não mudou: sem o rascunho, a semana é a de antes
+    expect(marcas('ana', '2027-01-16', '2027-01-16')).toEqual(['folga']);
+  });
+
+  test('nulo devolve o dia ao padrão', () => {
+    const m = montarEscalaDoMes(EQUIPE, 2027, 0, feriado, new Map([['bia|2027-01-06', null]]));
+    expect(m.pessoas.find((p) => p.colaborador.id === 'bia')!.dias.find((d) => d.dia === '2027-01-06')!.marca).toBe('trabalha');
+  });
+});

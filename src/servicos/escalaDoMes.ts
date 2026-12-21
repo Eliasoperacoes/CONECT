@@ -18,8 +18,16 @@
  */
 import type { Colaborador, Feriado, Loja } from '../tipos';
 import { feriadoEm } from './feriadosCache';
-import { jornadaDaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
-import { diaDaSemana, minutosDoHorario, type HorarioDaEscala, type PessoaNaEscala } from './escala';
+import { diasNaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
+import {
+  diaDaSemana,
+  jornadaDaEscala,
+  minutosDoHorario,
+  type CodigoDaEscala,
+  type DiaDaEscala,
+  type HorarioDaEscala,
+  type PessoaNaEscala,
+} from './escala';
 
 /** O que a célula de um dia mostra. */
 export type MarcaDoDia =
@@ -45,6 +53,8 @@ export type MarcaDoDia =
 export interface DiaDaPessoaNaEscala {
   dia: string;
   marca: MarcaDoDia;
+  /** O dia foi mexido no rascunho, ainda não salvo. */
+  alterado?: boolean;
   /** O horário do dia, quando é de trabalho. */
   horario: HorarioDaEscala | null;
   previstoMinutos: number;
@@ -127,11 +137,14 @@ export const marcaDoDia = (
   colaboradorId: string,
   dia: string,
   loja: Loja,
-  feriado: FeriadoDaLoja = feriadoEm
+  feriado: FeriadoDaLoja = feriadoEm,
+  /** Os dias da pessoa — os do banco, ou os do rascunho por cima deles. */
+  diasDaPessoa: DiaDaEscala[] = diasNaEscalaDe(colaboradorId)
 ): DiaDaPessoaNaEscala => {
   const p = pessoaNaEscalaDe(colaboradorId, dia);
   if (!p) return { dia, marca: 'fora_da_escala', horario: null, previstoMinutos: 0 };
-  const j = jornadaDaEscalaDe(colaboradorId, dia, fechadoNaLoja(loja, feriado));
+  // A mesma conta de jornadaDaEscalaDe (apuração e espelho), sobre os dias dados
+  const j = jornadaDaEscala(p, diasDaPessoa, dia, fechadoNaLoja(loja, feriado));
   if (!j) return { dia, marca: 'sem_planilha', horario: null, previstoMinutos: 0 };
   const sabado = diaDaSemana(dia) === 6;
   const base = { dia, horario: j.horario, previstoMinutos: j.previstoMinutos };
@@ -163,11 +176,29 @@ export const marcaDoDia = (
  * (`podeDecidirSobre`), filtrada pela tela. Aqui só se separa quem está na
  * escala de uma loja do rodízio.
  */
+/** O rascunho da tela: `id|dia` → o código novo (nulo: volta ao padrão). */
+export type RascunhoDaEscala = Map<string, CodigoDaEscala | null>;
+export const chaveDoRascunho = (colaboradorId: string, dia: string): string => `${colaboradorId}|${dia}`;
+
+/** Os dias do banco com o rascunho por cima: o que a escala vai ser depois de salvar. */
+export const diasComRascunho = (colaboradorId: string, rascunho: RascunhoDaEscala): DiaDaEscala[] => {
+  const mudancas = [...rascunho].filter(([k]) => k.slice(0, k.lastIndexOf('|')) === colaboradorId);
+  if (!mudancas.length) return diasNaEscalaDe(colaboradorId);
+  const porDia = new Map(diasNaEscalaDe(colaboradorId).map((d) => [d.dia, d]));
+  for (const [k, codigo] of mudancas) {
+    const dia = k.slice(k.lastIndexOf('|') + 1);
+    if (codigo) porDia.set(dia, { colaboradorId, dia, codigo });
+    else porDia.delete(dia);
+  }
+  return [...porDia.values()];
+};
+
 export const montarEscalaDoMes = (
   equipe: Colaborador[],
   ano: number,
   mes: number,
-  feriado: FeriadoDaLoja = feriadoEm
+  feriado: FeriadoDaLoja = feriadoEm,
+  rascunho: RascunhoDaEscala = new Map()
 ): EscalaDoMes => {
   const dias = diasDaEscalaNoMes(ano, mes);
 
@@ -187,7 +218,11 @@ export const montarEscalaDoMes = (
   const pessoas: PessoaDoMes[] = naEscala
     .filter((x) => lojasDoRodizio.has(x.c.loja))
     .map(({ c, p }) => {
-      const doMes = dias.map((dia) => marcaDoDia(c.id, dia, c.loja, feriado));
+      const seus = diasComRascunho(c.id, rascunho);
+      const doMes = dias.map((dia) => ({
+        ...marcaDoDia(c.id, dia, c.loja, feriado, seus),
+        ...(rascunho.has(chaveDoRascunho(c.id, dia)) ? { alterado: true } : {}),
+      }));
       return {
         colaborador: c,
         fazRodizio: p.fazRodizio,
