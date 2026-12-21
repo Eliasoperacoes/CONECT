@@ -3,7 +3,7 @@
  * torta não derruba nada; o Sair a apaga. Dados INVENTADOS.
  */
 import { test, expect } from 'bun:test';
-import { carregarEscalaDoAparelho, CHAVE_ESCALA } from './escalaCache';
+import { carregarEscalaDoAparelho, CHAVE_ESCALA, esquecerEscala } from './escalaCache';
 import { estaNaEscala, registrarEscala } from './escalaVigente';
 import { limparAoSair } from './limpezaDoAparelho';
 
@@ -25,6 +25,16 @@ test('nada guardado, ou guardado torto: a escala fica como estava, sem erro', ()
   carregarEscalaDoAparelho(guardado('{torto'));
   carregarEscalaDoAparelho(guardado('{"pessoas": 3}'));
   expect(estaNaEscala('ana', '2027-01-05')).toBe(false);
+});
+
+test('o Sair esvazia a escala da memória da aba: quem entra depois não herda a de quem saiu', async () => {
+  carregarEscalaDoAparelho(guardado(JSON.stringify(ESCALA)));
+  expect(estaNaEscala('ana', '2027-01-05')).toBe(true);
+  esquecerEscala();
+  expect(estaNaEscala('ana', '2027-01-05')).toBe(false);
+  const nuvem = await Bun.file(new URL('./nuvem.ts', import.meta.url)).text();
+  const sair = nuvem.slice(nuvem.indexOf('async sair(): Promise<void> {'), nuvem.indexOf('async temSessao()'));
+  expect(sair).toContain('esquecerEscala();');
 });
 
 test('o Sair apaga a escala guardada (é dado das pessoas)', () => {

@@ -4711,9 +4711,12 @@ create policy escala_dias_leitura on public.escala_dias
     or colaborador_id in (select public.minha_alcada_de_jornada())
   );
 
--- Sem política de escrita: só o SQL de importação (no editor) grava
-revoke insert, update, delete on table public.escala_pessoas from anon, authenticated;
-revoke insert, update, delete on table public.escala_dias from anon, authenticated;
+-- Sem política de escrita: só o SQL de importação (no editor) grava. E o
+-- Supabase dá TUDO às tabelas novas, inclusive TRUNCATE, que passa por cima
+-- do RLS: tira-se tudo de todos e devolve-se só a leitura a quem entrou
+-- (revisão de segurança, 21/12/2026).
+revoke all on table public.escala_pessoas, public.escala_dias from anon, authenticated;
+grant select on table public.escala_pessoas, public.escala_dias to authenticated;
 
 -- ============================================================
 -- NENHUMA FUNÇÃO PARA QUEM NÃO ESTÁ LOGADO (funcoes-sem-acesso-anonimo.sql,

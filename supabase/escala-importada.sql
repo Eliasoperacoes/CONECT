@@ -63,9 +63,12 @@ create policy escala_dias_leitura on public.escala_dias
     or colaborador_id in (select public.minha_alcada_de_jornada())
   );
 
--- Sem política de escrita: só o SQL de importação (no editor) grava
-revoke insert, update, delete on table public.escala_pessoas from anon, authenticated;
-revoke insert, update, delete on table public.escala_dias from anon, authenticated;
+-- Sem política de escrita: só o SQL de importação (no editor) grava. E o
+-- Supabase dá TUDO às tabelas novas, inclusive TRUNCATE, que passa por cima
+-- do RLS: tira-se tudo de todos e devolve-se só a leitura a quem entrou
+-- (revisão de segurança, 21/12/2026).
+revoke all on table public.escala_pessoas, public.escala_dias from anon, authenticated;
+grant select on table public.escala_pessoas, public.escala_dias to authenticated;
 
 notify pgrst, 'reload schema';
 
@@ -76,4 +79,7 @@ select
   (to_regclass('public.escala_pessoas') is not null and to_regclass('public.escala_dias') is not null) as tabelas,
   (select bool_and(relrowsecurity) from pg_class where oid in ('public.escala_pessoas'::regclass, 'public.escala_dias'::regclass)) as rls_ligada,
   (select count(*) = 2 from pg_policies where schemaname = 'public' and policyname in ('escala_pessoas_leitura', 'escala_dias_leitura')) as leitura_como_o_ponto,
-  not has_table_privilege('authenticated', 'public.escala_dias', 'insert') as ninguem_grava_pela_api;
+  not (has_table_privilege('authenticated', 'public.escala_dias', 'insert, update, delete, truncate')
+       or has_table_privilege('authenticated', 'public.escala_pessoas', 'insert, update, delete, truncate')) as ninguem_grava_pela_api,
+  not (has_table_privilege('anon', 'public.escala_dias', 'select')
+       or has_table_privilege('anon', 'public.escala_pessoas', 'select')) as anonimo_nao_le;

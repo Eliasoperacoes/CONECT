@@ -14,6 +14,9 @@ const RH = '00000000-0000-0000-0000-0000000000c1';
 beforeAll(async () => {
   banco = await montarBancoLocal();
   await banco.db.exec(lerSql('escala-importada.sql'));
+  // O que o Supabase faz com toda tabela nova: dá tudo a todos. O delta,
+  // rodado de novo, tem de tirar
+  await banco.db.exec('grant all on table public.escala_pessoas, public.escala_dias to anon, authenticated;');
   await banco.db.exec(lerSql('escala-importada.sql'));
   await banco.db.exec(`
     alter table auth.users disable trigger all;
@@ -54,10 +57,31 @@ test('ninguém grava pela API — nem o RH; só o SQL de importação', async ()
       await expect(banco.db.query(`insert into public.escala_dias (colaborador_id, dia, codigo) values ('ana', '2027-01-05', 'folga')`)).rejects.toThrow(/permission denied/);
       await expect(banco.db.query(`update public.escala_pessoas set faz_rodizio = false`)).rejects.toThrow(/permission denied/);
       await expect(banco.db.query(`delete from public.escala_dias`)).rejects.toThrow(/permission denied/);
+      // TRUNCATE passa por cima do RLS: só a falta do privilégio o segura
+      await expect(banco.db.query(`truncate public.escala_dias`)).rejects.toThrow(/permission denied/);
     } finally {
       await banco.como(null);
     }
   }
+});
+
+test('o anônimo não lê nem apaga a escala', async () => {
+  await banco.db.exec('set role anon;');
+  try {
+    await expect(banco.db.query(`select 1 from public.escala_dias`)).rejects.toThrow(/permission denied/);
+    await expect(banco.db.query(`select 1 from public.escala_pessoas`)).rejects.toThrow(/permission denied/);
+    await expect(banco.db.query(`truncate public.escala_dias`)).rejects.toThrow(/permission denied/);
+  } finally {
+    await banco.como(null);
+  }
+});
+
+test('a conferência do delta dá tudo true', async () => {
+  const sql = lerSql('escala-importada.sql');
+  const conferencia = sql.slice(sql.lastIndexOf('select\n'));
+  const linha = (await banco.db.query<Record<string, boolean>>(conferencia)).rows[0];
+  expect(Object.keys(linha)).toContain('anonimo_nao_le');
+  expect(Object.values(linha).every((v) => v === true)).toBe(true);
 });
 
 test('o banco recusa escala torta: código, horário e almoço pela metade', async () => {
@@ -76,7 +100,7 @@ test('o banco recusa escala torta: código, horário e almoço pela metade', asy
 test('o esquema.sql traz o mesmo bloco do delta', () => {
   const bloco = (sql: string) => {
     const i = sql.indexOf('create table if not exists public.escala_pessoas');
-    const fim = 'revoke insert, update, delete on table public.escala_dias from anon, authenticated;\n';
+    const fim = 'grant select on table public.escala_pessoas, public.escala_dias to authenticated;\n';
     return i < 0 ? '' : sql.slice(i, sql.indexOf(fim, i) + fim.length);
   };
   const doDelta = bloco(lerSql('escala-importada.sql'));

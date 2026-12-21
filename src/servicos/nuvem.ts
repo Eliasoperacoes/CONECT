@@ -54,7 +54,7 @@ import { nuvemComunicacao } from './nuvemComunicacao';
  */
 import { aplicarJustificativasDaNuvem, gravarAfastamentos, gravarDiasAbonados } from './justificativasCache';
 import { aplicarFeriadosDaNuvem } from './feriadosCache';
-import { aplicarEscalaDaNuvem } from './escalaCache';
+import { aplicarEscalaDaNuvem, esquecerEscala } from './escalaCache';
 import { paraDiaDaEscala, paraPessoaNaEscala, type LinhaEscalaDia, type LinhaEscalaPessoa } from './linhasDoBanco';
 import { buscarTodasAsLinhas } from './paginacao';
 import { sincronizarPeloQueMudou, type ConsultaSincronizavel } from './sincronizacaoIncremental';
@@ -732,6 +732,8 @@ class PonteNuvem {
     localStorage.removeItem(CHAVE_REGISTROS_PONTO);
     nuvemComunicacao.limparCache();
     esquecerAssinaturas();
+    // A escala carregada na memória da aba (a guardada sai com o resto)
+    esquecerEscala();
     // E todo o resto do CONECTA — atestados, banco de horas, fichas, a
     // senha que ficava guardada —, menos as preferências do aparelho
     limparAoSair();

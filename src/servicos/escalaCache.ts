@@ -26,6 +26,13 @@ export const aplicarEscalaDaNuvem = (pessoas: PessoaNaEscala[], dias: DiaDaEscal
   registrarEscala(pessoas, dias);
 };
 
+/**
+ * O Sair esvazia também a escala da MEMÓRIA da aba. Sem isto, se o login
+ * seguinte não alcança o banco, quem entra herda a escala de quem saiu — a
+ * do RH é a da rede inteira (revisão de segurança, 21/12/2026).
+ */
+export const esquecerEscala = (): void => registrarEscala([], []);
+
 /** A última escala guardada vira a vigente (abertura do aplicativo). */
 export const carregarEscalaDoAparelho = (armazenamento: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): void => {
   const texto = armazenamento?.getItem(CHAVE_ESCALA);
