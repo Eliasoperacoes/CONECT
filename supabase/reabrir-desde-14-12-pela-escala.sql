@@ -19,7 +19,11 @@
 -- 2) as funções apurar-ponto e lembrar-pendencias republicadas; 3) o
 -- aplicativo publicado; 4) este; 5) apuracao-rodar-agora.sql.
 --
--- Pode rodar de novo: o que já está pendente não é tocado.
+-- JÁ RODADO em 21/12/2026 (82 reabertos; apuração às 12:56). Rodar de
+-- novo DEPOIS da apuração reabria também o que a própria apuração acabara
+-- de zerar (aconteceu: 151 voltaram à fila). Por isso só reabre o que foi
+-- decidido ANTES dessa apuração e ainda não leva a anotação; rodado de
+-- novo agora, não toca nada.
 -- ============================================================
 
 update public.ajustes_jornada a
@@ -36,7 +40,9 @@ where e.colaborador_id = a.colaborador_id
   and a.data >= '2026-12-14'
   and a.data < (now() at time zone 'America/Sao_Paulo')::date
   and a.estado = 'aprovado'
-  and a.tipo in ('hora_extra', 'debito', 'dia_incompleto');
+  and a.tipo in ('hora_extra', 'debito', 'dia_incompleto')
+  and a.decidido_em < '2026-12-21 15:56:00+00'
+  and coalesce(a.observacao, '') not like '%Reaberto em 21/12/2026: a escala nova%';
 
 -- ------------------------------------------------------------
 -- CONFERÊNCIA: o que foi reaberto, por loja e dia.
