@@ -189,11 +189,33 @@ describe('14/12/2026: a escala vale, mas o almoço ainda era de 1h30 (Elias, 22/
     expect(jornadaDaEscala(semRodizio, [], '2026-12-15')?.previstoMinutos).toBe(504);
   });
 
-  test('almoço de outro tamanho na planilha não muda: não foi o almoço dela que mudou', () => {
+  test('horário de outro tamanho que 8h24 (próprio da planilha) não muda', () => {
     const proprio = { entrada: '08:00', saida: '18:00', intervaloSaida: '12:00', intervaloRetorno: '13:00' };
     expect(jornadaDaEscala({ ...semRodizio, horario: proprio }, [], '2026-12-14')?.previstoMinutos).toBe(540);
     const direto = { entrada: '08:00', saida: '14:00' };
     expect(jornadaDaEscala({ ...semRodizio, horario: direto }, [], '2026-12-14')?.previstoMinutos).toBe(360);
+    // 7h54 com almoço de 2h06: não é o 8h24 da rede
+    const seteE54 = { entrada: '08:00', saida: '18:00', intervaloSaida: '10:54', intervaloRetorno: '13:00' };
+    expect(jornadaDaEscala({ ...semRodizio, horario: seteE54 }, [], '2026-12-14')?.horario).toEqual(seteE54);
+    // Nem com a entrada fora da meia hora: só o 8h24 perdeu os 6 min
+    const entra0806 = { entrada: '08:06', saida: '18:00', intervaloSaida: '11:00', intervaloRetorno: '13:00' };
+    expect(jornadaDaEscala({ ...semRodizio, horario: entra0806 }, [], '2026-12-14')?.previstoMinutos).toBe(474);
+  });
+
+  test('8h24 com almoço de 1h30: a ponta fora da meia hora volta em 14/12 (Descalvado e Palmeiras)', () => {
+    const em14 = (h: typeof HORARIO) => jornadaDaEscala({ ...semRodizio, horario: h }, [], '2026-12-14');
+    const em15 = (h: typeof HORARIO) => jornadaDaEscala({ ...semRodizio, horario: h }, [], '2026-12-15');
+    // Entrada 08:36 (turno D era 08:30)
+    const d = { entrada: '08:36', saida: '18:30', intervaloSaida: '11:00', intervaloRetorno: '12:30' };
+    expect(em14(d)).toEqual({ codigo: 'trabalha', horario: { ...d, entrada: '08:30' }, previstoMinutos: 510 });
+    expect(em15(d)?.previstoMinutos).toBe(504);
+    // Saída 17:54 (turno C era 18:00)
+    const c = { entrada: '08:00', saida: '17:54', intervaloSaida: '12:30', intervaloRetorno: '14:00' };
+    expect(em14(c)).toEqual({ codigo: 'trabalha', horario: { ...c, saida: '18:00' }, previstoMinutos: 510 });
+    // Volta do almoço às 13:06 (almoço de 2h06)
+    const r = { entrada: '08:00', saida: '18:30', intervaloSaida: '11:00', intervaloRetorno: '13:06' };
+    expect(em14(r)).toEqual({ codigo: 'trabalha', horario: { ...r, intervaloRetorno: '13:00' }, previstoMinutos: 510 });
+    expect(em15(r)?.horario).toEqual(r);
   });
 
   test('na semana com sábado, o 14/12 encurta 36 min a partir do almoço de 1h30', () => {

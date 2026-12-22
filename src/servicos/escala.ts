@@ -98,13 +98,27 @@ const ALMOCO_ANTIGO = 90;
  * onde eram 510: a data da mudança do almoço não foi respeitada.
  *
  * Antes de `ALMOCO_DE_1H36`, quem tem almoço de 1h36 na escala volta 6 min
- * mais cedo. Almoço de outro tamanho (horário próprio da planilha) fica como
- * está: não era o almoço da rede que mudou.
+ * mais cedo.
+ *
+ * Quem chegou às 8h24 por outro caminho também fez 8h30 em 14/12, "normal
+ * como o resto da rede" (Elias, 22/12/2026, sobre Descalvado e Palmeiras). A
+ * planilha tirou os 6 min de uma ponta, que ficou fora da meia hora: entrada
+ * às 08:36 (era 08:30), saída às 17:54 (era 18:00) ou volta do almoço às
+ * 13:06 (era 13:00). É essa ponta que volta. Horário de outro tamanho (7h54,
+ * 8h30) fica como está: não era o 8h24 da rede.
  */
 export const horarioDaPessoaNoDia = (h: HorarioDaEscala, dia: string): HorarioDaEscala => {
-  if (dia >= ALMOCO_DE_1H36 || !h.intervaloSaida || !h.intervaloRetorno) return h;
-  if (emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) !== ALMOCO_NOVO) return h;
-  return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida) + ALMOCO_ANTIGO) };
+  if (dia >= ALMOCO_DE_1H36) return h;
+  const almoco = h.intervaloSaida && h.intervaloRetorno ? emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) : 0;
+  if (almoco === ALMOCO_NOVO) return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida!) + ALMOCO_ANTIGO) };
+  if (minutosDoHorario(h) !== MINUTOS_DIA_UTIL_DA_ESCALA) return h;
+  const SEIS = ALMOCO_NOVO - ALMOCO_ANTIGO;
+  if (emMinutos(h.entrada) % 30 === SEIS) return { ...h, entrada: deMinutos(emMinutos(h.entrada) - SEIS) };
+  if (emMinutos(h.saida) % 30 === 30 - SEIS) return { ...h, saida: deMinutos(emMinutos(h.saida) + SEIS) };
+  if (h.intervaloRetorno && emMinutos(h.intervaloRetorno) % 30 === SEIS) {
+    return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - SEIS) };
+  }
+  return h;
 };
 
 // ---------------------------------------------------------------

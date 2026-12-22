@@ -14,11 +14,22 @@ var ALMOCO_DE_1H36 = "2026-12-15";
 var ALMOCO_NOVO = 96;
 var ALMOCO_ANTIGO = 90;
 var horarioDaPessoaNoDia = (h, dia) => {
-  if (dia >= ALMOCO_DE_1H36 || !h.intervaloSaida || !h.intervaloRetorno)
+  if (dia >= ALMOCO_DE_1H36)
     return h;
-  if (emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) !== ALMOCO_NOVO)
+  const almoco = h.intervaloSaida && h.intervaloRetorno ? emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) : 0;
+  if (almoco === ALMOCO_NOVO)
+    return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida) + ALMOCO_ANTIGO) };
+  if (minutosDoHorario(h) !== MINUTOS_DIA_UTIL_DA_ESCALA)
     return h;
-  return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida) + ALMOCO_ANTIGO) };
+  const SEIS = ALMOCO_NOVO - ALMOCO_ANTIGO;
+  if (emMinutos(h.entrada) % 30 === SEIS)
+    return { ...h, entrada: deMinutos(emMinutos(h.entrada) - SEIS) };
+  if (emMinutos(h.saida) % 30 === 30 - SEIS)
+    return { ...h, saida: deMinutos(emMinutos(h.saida) + SEIS) };
+  if (h.intervaloRetorno && emMinutos(h.intervaloRetorno) % 30 === SEIS) {
+    return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - SEIS) };
+  }
+  return h;
 };
 var emMinutos = (hora) => {
   const [h, m] = hora.split(":").map(Number);
