@@ -36,12 +36,13 @@ import {
   turnoDoHorarioProprio,
   mesmoHorarioProprio,
   trocarHorarioProprio,
+  mudouOContrato,
 } from '../tipos';
 import { formatarMinutos, batePonto, dataDeHoje } from '../servicos/ponto';
 import { bancoDados } from '../servicos/bancoDados';
 import { useVoltar } from '../servicos/voltar';
 import { AfastamentoNaFicha } from './AfastamentoNaFicha';
-import { SeletorDeHorario, SeletorDeSabado } from './HorarioDaFicha';
+import { SeletorDeHorario, SeletorDeSabado, ContratoValeDesde } from './HorarioDaFicha';
 import { carregarEstabelecimentos, cnpjDaFichaValido, soDigitos, Estabelecimento } from '../servicos/estabelecimentos';
 
 interface PropsModalCadastroColaborador {
@@ -90,6 +91,13 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
   const [horarioGravado, setHorarioGravado] = useState<HorarioProprio | undefined>(undefined);
   const [horarioValeDesde, setHorarioValeDesde] = useState(dataDeHoje());
   /*
+    A FICHA GRAVADA e a partir de quando vale a mudança de contrato
+    (22/12/2026): cargo, setor ou jornada mudados valem de uma data em
+    diante, e os dias de antes seguem com o contrato de antes.
+  */
+  const [fichaGravada, setFichaGravada] = useState<Colaborador | undefined>(undefined);
+  const [contratoValeDesde, setContratoValeDesde] = useState(dataDeHoje());
+  /*
     OS CNPJs EM QUE SE REGISTRA (estabelecimentos.ts): com eles cadastrados,
     o CNPJ da ficha é uma escolha entre eles, e obrigatória — o registrador
     de ponto numera tudo por CNPJ. Sem nenhum, o campo é o texto de antes.
@@ -119,6 +127,8 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
     setErro(null);
     setHorarioGravado(gravado.turno === TURNO_PROPRIO ? gravado.horarioProprio : undefined);
     setHorarioValeDesde(dataDeHoje());
+    setFichaGravada(gravado);
+    setContratoValeDesde(dataDeHoje());
     setForm({
       nome: gravado.nome,
       cargo: gravado.cargo,
@@ -159,6 +169,18 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
     !!form.horarioProprio &&
     !mesmoHorarioProprio(horarioGravado, form.horarioProprio);
 
+  // O contrato do formulário, como vai ser gravado — comparado com o gravado
+  const contratoDoForm = {
+    cargo: form.cargo.trim() || 'Colaborador',
+    setor: form.setor,
+    turno: form.turno,
+    cargaHorariaDiariaMinutos: form.cargaHorariaDiariaMinutos,
+    cargaSemanalMinutos: form.cargaSemanalMinutos,
+    trabalhaSabado: form.trabalhaSabado,
+    temIntervalo: form.temIntervalo,
+  };
+  const mudouContrato = !!fichaGravada && mudouOContrato(fichaGravada, contratoDoForm);
+
   /**
    * Trocar de contrato pode deixar a pessoa num turno que não existe mais
    * para ela — um estagiário com o Turno A de 8h10. Aqui o turno cai para
@@ -193,6 +215,10 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
       setErro('Informe a partir de quando vale o horário novo.');
       return;
     }
+    if (mudouContrato && !/^\d{4}-\d{2}-\d{2}$/.test(contratoValeDesde)) {
+      setErro('Informe a partir de quando vale a mudança de contrato.');
+      return;
+    }
     if (!cnpjDaFichaValido(form.cnpj, estabelecimentos, batePonto(colaborador))) {
       setErro('Escolha o CNPJ em que a pessoa está registrada.');
       return;
@@ -225,7 +251,7 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
       temIntervalo: form.temIntervalo,
       observacoes: form.observacoes.trim(),
       ativo: form.ativo,
-    });
+    }, mudouContrato ? { contratoValeDesde } : {});
     setSalvando(false);
 
     if (res.sucesso) {
@@ -358,6 +384,20 @@ export const ModalCadastroColaborador: React.FC<PropsModalCadastroColaborador> =
               valeDesde={horarioValeDesde}
               aoMudarValeDesde={setHorarioValeDesde}
             />
+
+            {fichaGravada && (
+              <div className="mt-2">
+                <ContratoValeDesde
+                  id="cad-contrato-desde"
+                  mudou={mudouContrato}
+                  contratoGravado={`${fichaGravada.cargo} · ${fichaGravada.setor} · ${turnoDe(fichaGravada).nome}`}
+                  valeDesde={contratoValeDesde}
+                  aoMudar={setContratoValeDesde}
+                  campo={campo}
+                  rotuloCampo={rotuloCampo}
+                />
+              </div>
+            )}
 
             {/*
               O QUE O TURNO ESCOLHIDO IMPLICA, à vista.

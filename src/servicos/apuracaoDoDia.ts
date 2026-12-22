@@ -269,11 +269,11 @@ export const marcacoesEsperadas = (
 
   if (ehSabado(data)) {
     // Não trabalha aos sábados: não há batida a esperar, e o dia não é dela
-    if (colaborador && !trabalhaNoSabado(colaborador)) return [];
+    if (colaborador && !trabalhaNoSabado(colaborador, data)) return [];
     return ['entrada', 'saida'];
   }
 
-  if (colaborador && !temIntervaloNoDia(colaborador)) return ['entrada', 'saida'];
+  if (colaborador && !temIntervaloNoDia(colaborador, data)) return ['entrada', 'saida'];
 
   return ORDEM_MARCACOES;
 };
@@ -294,7 +294,7 @@ export const marcacoesEsperadas = (
 export const sequenciaDoDia = (data: string, colaborador?: Colaborador): TipoMarcacao[] => {
   const esperadas = marcacoesEsperadas(data, colaborador);
   if (esperadas.length > 0) return esperadas;
-  if (ehSabado(data) || (colaborador && !temIntervaloNoDia(colaborador))) return ['entrada', 'saida'];
+  if (ehSabado(data) || (colaborador && !temIntervaloNoDia(colaborador, data))) return ['entrada', 'saida'];
   return ORDEM_MARCACOES;
 };
 
@@ -460,7 +460,7 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
    * avisa.
    */
   if (ehSabado(data)) {
-    if (!trabalhaNoSabado(colaborador)) return 0;
+    if (!trabalhaNoSabado(colaborador, data)) return 0;
 
     const turno = turnoDe(colaborador, data);
 
@@ -506,7 +506,7 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
      * O estagiário de 6h (E1) continua com sábado ZERO: a sobra dele é
      * nada, e o teto não inventa hora onde não falta.
      */
-    return Math.min(MINUTOS_SABADO, Math.max(0, cargaSemanalDe(colaborador) - uteis));
+    return Math.min(MINUTOS_SABADO, Math.max(0, cargaSemanalDe(colaborador, data) - uteis));
   }
 
   /**

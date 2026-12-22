@@ -223,3 +223,36 @@ export const SeletorDeSabado: React.FC<{
     </select>
   </div>
 );
+
+/**
+ * A PARTIR DE QUANDO VALE A MUDANÇA DE CONTRATO (Elias, 22/12/2026).
+ *
+ * O Isaac saiu do estágio para auxiliar de estoque, o RH mudou a ficha e o
+ * espelho INTEIRO dele passou a ser contado como de efetivo. Aparece quando
+ * cargo, setor, turno ou jornada mudam numa ficha que já existe: os dias
+ * antes desta data continuam contados com o contrato de antes
+ * (`trocarContrato`). Um componente, as duas telas de cadastro.
+ */
+export const ContratoValeDesde: React.FC<{
+  id: string;
+  /** O contrato do formulário difere do gravado (`mudouOContrato`). */
+  mudou: boolean;
+  /** Como o contrato gravado se descreve: "Estagiário · Estágio · E3". */
+  contratoGravado: string;
+  valeDesde: string;
+  aoMudar: (valor: string) => void;
+  campo: string;
+  rotuloCampo: string;
+}> = ({ id, mudou, contratoGravado, valeDesde, aoMudar, campo, rotuloCampo }) =>
+  !mudou ? null : (
+    <div className="rounded-lg border border-[var(--c-borda)] bg-[var(--c-canvas)] px-3 py-2">
+      <label htmlFor={id} className={rotuloCampo}>
+        A mudança de contrato vale a partir de
+      </label>
+      <input id={id} type="date" value={valeDesde || ''} onChange={(e) => aoMudar(e.target.value)} className={campo} required />
+      <span className="text-[11px] text-[var(--c-texto-3)] block mt-1">
+        Até {valeDesde && /^\d{4}-\d{2}-\d{2}$/.test(valeDesde) ? formatarDataBR(vespera(valeDesde)) : 'a véspera'}, o espelho
+        continua contado como {contratoGravado}.
+      </span>
+    </div>
+  );

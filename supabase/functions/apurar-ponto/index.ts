@@ -280,7 +280,8 @@ var minutosPausaDoTurno = (turno) => {
   return emMinutos2(turno.intervalo.retorno) - emMinutos2(turno.intervalo.saida);
 };
 var turnosDoPerfil = (ehEstagio) => TURNOS.filter((t) => t.perfil === (ehEstagio ? "estagio" : "integral"));
-var turnoDe = (colaborador, data) => {
+var turnoDe = (colaboradorDeHoje, data) => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   const daEscala = turnoDaEscala(colaborador?.id, data);
   if (daEscala)
     return daEscala;
@@ -305,6 +306,25 @@ var horarioProprioNaData = (h, data) => {
     return h;
   const valeu = [...h.anteriores].sort((x, y) => x.ate.localeCompare(y.ate)).find((a) => data <= a.ate);
   return valeu ? relogioDoHorario(valeu) : h;
+};
+var contratoDe = (c) => ({
+  cargo: c.cargo ?? "",
+  setor: c.setor ?? "",
+  turno: c.turno,
+  cargaHorariaDiariaMinutos: c.cargaHorariaDiariaMinutos ?? undefined,
+  cargaSemanalMinutos: c.cargaSemanalMinutos ?? undefined,
+  trabalhaSabado: c.trabalhaSabado ?? undefined,
+  temIntervalo: c.temIntervalo ?? undefined,
+  horarioProprio: c.horarioProprio
+});
+var fichaNaData = (colaborador, data) => {
+  if (!colaborador || !data || !colaborador.contratosAnteriores?.length)
+    return colaborador;
+  const valeu = [...colaborador.contratosAnteriores].sort((a, b) => a.ate.localeCompare(b.ate)).find((a) => data <= a.ate);
+  if (!valeu)
+    return colaborador;
+  const { ate: _ate, ...contrato } = valeu;
+  return { ...colaborador, ...contratoDe(contrato), contratosAnteriores: undefined };
 };
 var TURNO_PROPRIO = "P";
 var PAUSA_QUE_NAO_DESCONTA_MINUTOS = 15;
@@ -347,9 +367,10 @@ var turnoDoHorarioProprio = (h, ehEstagio) => {
 };
 var MINUTOS_SABADO = emMinutos2(TURNO_SABADO.saida) - emMinutos2(TURNO_SABADO.entrada);
 var JORNADA_CLT_DIA_UTIL = 8 * 60;
-var compensacaoDoSabadoDe = (colaborador, data) => {
+var compensacaoDoSabadoDe = (colaboradorDeHoje, data) => {
   if (!temOs10Minutos(data))
     return 0;
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   if (colaborador?.cargaHorariaDiariaMinutos != null)
     return 0;
   const turno = turnoDe(colaborador, data);
@@ -362,16 +383,26 @@ var MINUTOS_SEMANA_PADRAO = CARGA_HORARIA_PADRAO_MINUTOS * 5 + MINUTOS_SABADO;
 var MINUTOS_SEMANA_ESTAGIO = 30 * 60;
 var MINUTOS_DIA_ESTAGIO = 6 * 60;
 var ehDeEstagio = (colaborador) => (colaborador?.setor || "").toLowerCase().includes("está") || (colaborador?.setor || "").toLowerCase().includes("esta") || (colaborador?.cargo || "").toLowerCase().includes("estagi");
-var minutosDeDiaUtilDe = (colaborador, data) => colaborador?.cargaHorariaDiariaMinutos != null ? colaborador.cargaHorariaDiariaMinutos : minutosDoTurno(turnoDe(colaborador, data)) - compensacaoDoSabadoDe(colaborador, data);
-var cargaSemanalDe = (colaborador, data) => {
+var minutosDeDiaUtilDe = (colaborador, data) => {
+  const naData = fichaNaData(colaborador, data);
+  return naData?.cargaHorariaDiariaMinutos != null ? naData.cargaHorariaDiariaMinutos : minutosDoTurno(turnoDe(naData, data)) - compensacaoDoSabadoDe(naData, data);
+};
+var cargaSemanalDe = (colaboradorDeHoje, data) => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   if (colaborador?.cargaSemanalMinutos != null) {
     return colaborador.cargaSemanalMinutos;
   }
   const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
-  return uteis + (trabalhaNoSabado(colaborador) ? MINUTOS_SABADO : 0);
+  return uteis + (trabalhaNoSabado(colaborador, data) ? MINUTOS_SABADO : 0);
 };
-var trabalhaNoSabado = (colaborador) => colaborador?.trabalhaSabado ?? turnoDe(colaborador).sabado;
-var temIntervaloNoDia = (colaborador) => colaborador?.temIntervalo ?? !!turnoDe(colaborador).intervalo?.desconta;
+var trabalhaNoSabado = (colaboradorDeHoje, data) => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
+  return colaborador?.trabalhaSabado ?? turnoDe(colaborador, data).sabado;
+};
+var temIntervaloNoDia = (colaboradorDeHoje, data) => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
+  return colaborador?.temIntervalo ?? !!turnoDe(colaborador, data).intervalo?.desconta;
+};
 var TOLERANCIA_PONTO_PADRAO_MINUTOS = 10;
 var TOLERANCIA_POR_MARCACAO_PADRAO_MINUTOS = 5;
 var TOLERANCIA_INTERVALO_PADRAO_MINUTOS = 5;
@@ -578,11 +609,11 @@ var marcacoesEsperadas = (data, colaborador) => {
   if (ehDiaDeFolga(data))
     return [];
   if (ehSabado(data)) {
-    if (colaborador && !trabalhaNoSabado(colaborador))
+    if (colaborador && !trabalhaNoSabado(colaborador, data))
       return [];
     return ["entrada", "saida"];
   }
-  if (colaborador && !temIntervaloNoDia(colaborador))
+  if (colaborador && !temIntervaloNoDia(colaborador, data))
     return ["entrada", "saida"];
   return ORDEM_MARCACOES;
 };
@@ -606,13 +637,13 @@ var cargaPrevistaEmMinutos = (colaborador, data) => {
   if (feriado)
     return feriado.minutosPrevistos;
   if (ehSabado(data)) {
-    if (!trabalhaNoSabado(colaborador))
+    if (!trabalhaNoSabado(colaborador, data))
       return 0;
     const turno = turnoDe(colaborador, data);
     if (turno.perfil !== "estagio")
       return MINUTOS_SABADO;
     const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
-    return Math.min(MINUTOS_SABADO, Math.max(0, cargaSemanalDe(colaborador) - uteis));
+    return Math.min(MINUTOS_SABADO, Math.max(0, cargaSemanalDe(colaborador, data) - uteis));
   }
   return minutosDeDiaUtilDe(colaborador, data);
 };
@@ -1486,6 +1517,21 @@ var deLinhaHorarioProprio = (l) => l?.entrada && l.saida ? {
     anteriores: l.anteriores.filter((a) => a?.entrada && a.saida && a.ate).map((a) => ({ entrada: a.entrada, saida: a.saida, ...intervaloDaLinha(a), ate: a.ate }))
   } : {}
 } : undefined;
+var DIA = /^\d{4}-\d{2}-\d{2}$/;
+var deLinhaContratosAnteriores = (l) => {
+  const lidos = (Array.isArray(l) ? l : []).filter((a) => a && typeof a.ate === "string" && DIA.test(a.ate) && typeof a.cargo === "string" && typeof a.setor === "string").map((a) => ({
+    ate: a.ate,
+    cargo: a.cargo,
+    setor: a.setor,
+    ...a.turno ? { turno: a.turno } : {},
+    ...a.carga_horaria_diaria_minutos != null ? { cargaHorariaDiariaMinutos: a.carga_horaria_diaria_minutos } : {},
+    ...a.carga_semanal_minutos != null ? { cargaSemanalMinutos: a.carga_semanal_minutos } : {},
+    ...a.trabalha_sabado != null ? { trabalhaSabado: a.trabalha_sabado } : {},
+    ...a.tem_intervalo != null ? { temIntervalo: a.tem_intervalo } : {},
+    ...a.horario_proprio ? { horarioProprio: deLinhaHorarioProprio(a.horario_proprio) } : {}
+  })).sort((a, b) => a.ate.localeCompare(b.ate));
+  return lidos.length ? lidos : undefined;
+};
 var paraColaboradorDaLinha = (linha, foto) => ({
   id: linha.id,
   nome: linha.nome,
@@ -1510,6 +1556,7 @@ var paraColaboradorDaLinha = (linha, foto) => ({
   cargaHorariaDiariaMinutos: linha.carga_horaria_diaria_minutos ?? undefined,
   turno: linha.turno || undefined,
   horarioProprio: deLinhaHorarioProprio(linha.horario_proprio),
+  contratosAnteriores: deLinhaContratosAnteriores(linha.contratos_anteriores),
   turnoConfirmadoEm: linha.turno_confirmado_em || undefined,
   cargaSemanalMinutos: linha.carga_semanal_minutos ?? undefined,
   trabalhaSabado: linha.trabalha_sabado ?? undefined,

@@ -78,7 +78,8 @@ const { nuvem } = await import('./nuvem');
 const AGORA = Date.parse('2026-10-30T13:00:00.000Z');
 const cadastros = () => JSON.parse(armazenamento.getItem('conecta_v4_colaboradores') || '[]').map((c: any) => c.nome);
 /** A lista inteira desceu: o diretório e as fichas reservadas */
-const BAIXOU_TUDO = ['colaboradores_versao', 'colaboradores', 'fichas_reservadas'];
+// O histórico de contratos (contrato-com-data.sql, 22/12/2026) desce junto das fichas reservadas
+const BAIXOU_TUDO = ['colaboradores_versao', 'colaboradores', 'fichas_reservadas', 'contratos_anteriores'];
 
 beforeEach(() => {
   armazenamento.clear();

@@ -4980,6 +4980,61 @@ revoke all on function public.tirar_da_escala(text, date) from public, anon;
 grant execute on function public.tirar_da_escala(text, date) to authenticated;
 
 -- ============================================================
+-- O CONTRATO TEM DATA (contrato-com-data.sql, 22/12/2026): os contratos
+-- de antes do atual, cada um até o dia `ate`, para os dias passados
+-- seguirem contados com eles — o mesmo texto do delta; há teste conferindo.
+-- ============================================================
+
+alter table public.colaboradores
+  add column if not exists contratos_anteriores jsonb;
+
+alter table public.colaboradores drop constraint if exists colaboradores_contratos_anteriores_lista;
+alter table public.colaboradores
+  add constraint colaboradores_contratos_anteriores_lista
+  check (contratos_anteriores is null or jsonb_typeof(contratos_anteriores) = 'array');
+
+create or replace function public.contrato_anterior_so_do_rh()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- Sem usuário (`auth.uid()` nulo) é o SQL Editor do TI
+  if auth.uid() is null or public.cuido_de_pessoas() then
+    return new;
+  end if;
+  new.contratos_anteriores := old.contratos_anteriores;
+  return new;
+end;
+$$;
+
+revoke all on function public.contrato_anterior_so_do_rh() from public, anon, authenticated;
+
+drop trigger if exists colaboradores_contrato_anterior_so_do_rh on public.colaboradores;
+create trigger colaboradores_contrato_anterior_so_do_rh
+  before update of contratos_anteriores on public.colaboradores
+  for each row execute function public.contrato_anterior_so_do_rh();
+
+create or replace function public.contratos_anteriores()
+returns table (id text, contratos_anteriores jsonb)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  with eu as (select public.meu_colaborador_id() as id, public.cuido_de_pessoas() as rh)
+  select c.id, c.contratos_anteriores
+    from public.colaboradores c, eu
+   where eu.id is not null
+     and c.contratos_anteriores is not null
+     and (c.id = eu.id or eu.rh or public.posso_decidir_jornada(c.id));
+$$;
+
+revoke all on function public.contratos_anteriores() from public, anon;
+grant execute on function public.contratos_anteriores() to authenticated;
+
+-- ============================================================
 -- NENHUMA FUNÇÃO PARA QUEM NÃO ESTÁ LOGADO (funcoes-sem-acesso-anonimo.sql,
 -- 13/10/2026) — o mesmo texto do delta; há teste conferindo. Fica no FIM
 -- do esquema de propósito: alcança todas as funções criadas acima.

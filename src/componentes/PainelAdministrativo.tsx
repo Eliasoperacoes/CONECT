@@ -9,7 +9,7 @@ import {
   niveisQuePossoDar,
 } from '../tipos';
 import { ModalCadastroColaborador } from './ModalCadastroColaborador';
-import { SeletorDeHorario, SeletorDeSabado } from './HorarioDaFicha';
+import { SeletorDeHorario, SeletorDeSabado, ContratoValeDesde } from './HorarioDaFicha';
 import { AfastamentoNaFicha } from './AfastamentoNaFicha';
 import {
   ShieldCheck,
@@ -72,6 +72,7 @@ import {
   problemaNoHorarioProprio,
   mesmoHorarioProprio,
   trocarHorarioProprio,
+  mudouOContrato,
   SETORES,
   INFORMACOES_LOJAS,
   cuidaDePessoas,
@@ -264,6 +265,8 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
   */
   const [horarioGravado, setHorarioGravado] = useState<HorarioProprio | undefined>(undefined);
   const [horarioValeDesde, setHorarioValeDesde] = useState(dataDeHoje());
+  // A partir de quando vale a mudança de contrato (22/12/2026): `trocarContrato`
+  const [contratoValeDesde, setContratoValeDesde] = useState(dataDeHoje());
 
   // Modal Novo Canal/Grupo
   const [modalGrupoAberto, setModalGrupoAberto] = useState(false);
@@ -526,6 +529,7 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
   // Abre modal para editar colaborador
   const abrirModalEditarColab = (colab: Colaborador) => {
     setColabEditando(colab);
+    setContratoValeDesde(dataDeHoje());
     setHorarioGravado(colab.turno === TURNO_PROPRIO ? colab.horarioProprio : undefined);
     setHorarioValeDesde(dataDeHoje());
     setConfirmandoReset(false);
@@ -616,6 +620,22 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
       ? { horarioProprio: trocarHorarioProprio(colabEditando ? horarioGravado : undefined, novoHorario, horarioValeDesde) }
       : {};
 
+    // O contrato gravado mudou: pede a partir de quando vale, como a ficha do RH
+    const fichaGravada = colabEditando ? bancoDados.obterColaboradorPorId(colabEditando.id) || colabEditando : undefined;
+    const mudouContrato =
+      !!fichaGravada &&
+      mudouOContrato(fichaGravada, {
+        cargo: formColab.cargo.trim(),
+        setor: formColab.setor,
+        turno,
+        cargaHorariaDiariaMinutos: formColab.cargaHorariaDiariaMinutos,
+        trabalhaSabado: formColab.trabalhaSabado,
+      });
+    if (mudouContrato && !/^\d{4}-\d{2}-\d{2}$/.test(contratoValeDesde)) {
+      exibirToast('Informe a partir de quando vale a mudança de contrato.', true);
+      return;
+    }
+
     if (colabEditando) {
       const res = await bancoDados.atualizarColaborador(colabEditando.id, {
         nome: formColab.nome.trim(),
@@ -634,7 +654,7 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
         turno,
         ...horario,
         trabalhaSabado: formColab.trabalhaSabado,
-      });
+      }, mudouContrato ? { contratoValeDesde } : {});
       if (res.sucesso) {
         exibirToast(`Colaborador ${formColab.nome} atualizado com sucesso.`);
         setModalColabAberto(false);
@@ -2348,6 +2368,25 @@ export const PainelAdministrativo: React.FC<PropsPainelAdministrativo> = ({
                   valeDesde={horarioValeDesde}
                   aoMudarValeDesde={setHorarioValeDesde}
                 />
+                {colabEditando && (
+                  <div className="mt-2">
+                    <ContratoValeDesde
+                      id="campo-contrato-desde"
+                      mudou={mudouOContrato(bancoDados.obterColaboradorPorId(colabEditando.id) || colabEditando, {
+                        cargo: formColab.cargo.trim(),
+                        setor: formColab.setor,
+                        turno: formColab.turno,
+                        cargaHorariaDiariaMinutos: formColab.cargaHorariaDiariaMinutos,
+                        trabalhaSabado: formColab.trabalhaSabado,
+                      })}
+                      contratoGravado={`${colabEditando.cargo} · ${colabEditando.setor} · ${turnoDe(colabEditando).nome}`}
+                      valeDesde={contratoValeDesde}
+                      aoMudar={setContratoValeDesde}
+                      campo={CAMPO_DO_PAINEL}
+                      rotuloCampo={ROTULO_DO_PAINEL}
+                    />
+                  </div>
+                )}
                 <p className="mt-1 text-[11px] text-[var(--c-texto-3)]">
                   {formColab.cargaHorariaDiariaMinutos != null
                     ? 'Com carga própria o sistema não conhece o horário de cada batida: a tolerância vale só pelo total do dia. Escolha o turno para a regra completa.'

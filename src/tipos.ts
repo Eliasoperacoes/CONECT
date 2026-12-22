@@ -267,6 +267,13 @@ export interface Colaborador {
    */
   horarioProprio?: HorarioProprio;
   /**
+   * OS CONTRATOS QUE VALERAM ANTES DO ATUAL (Elias, 22/12/2026), do mais
+   * antigo ao mais novo. Cada um vale até o dia `ate`, inclusive. Quem saiu
+   * do estágio continua contado como estagiário nos dias de estágio — ver
+   * `fichaNaData`. Só o RH e o TI gravam (o banco devolve o antigo).
+   */
+  contratosAnteriores?: ContratoAnterior[];
+  /**
    * Quando o turno foi confirmado — pela própria pessoa, na primeira
    * batida, ou pelo RH/TI ao escolhê-lo. Vazio = ainda vale o padrão que
    * ninguém escolheu, e a batida pergunta. Quem grava é o banco
@@ -786,15 +793,18 @@ export const turnosDoPerfil = (ehEstagio: boolean): Turno[] =>
  * data, é o horário de hoje em diante: o do cadastro e o da ficha.
  */
 export const turnoDe = (
-  colaborador?: {
+  colaboradorDeHoje?: {
     id?: string;
     turno?: string;
     setor?: string;
     cargo?: string;
     horarioProprio?: HorarioProprio;
+    contratosAnteriores?: ContratoAnterior[];
   },
   data?: string
 ): Turno => {
+  // O contrato que valia NAQUELE dia (`fichaNaData`): o estágio de quem saiu dele
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   /**
    * A ESCALA VENCE A FICHA NOS DIAS DELA (Elias, 21/12/2026): desde 14/12 o
    * horário de quem está na escala da Dani sai da escala — inclusive o dia de
@@ -891,6 +901,105 @@ export const vespera = (data: string): string => {
   const d = new Date(`${data}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
+};
+
+/**
+ * ===================================================================
+ * O CONTRATO TEM DATA (Elias, 22/12/2026)
+ * ===================================================================
+ *
+ * O Isaac saiu do estágio (E3, 5h) para auxiliar de estoque em 16/12. O RH
+ * mudou a ficha, e o espelho INTEIRO dele passou a ser contado como de
+ * efetivo: os dias de estágio viraram débito. A ficha valia para todos os
+ * dias, inclusive os de antes da mudança — só o horário próprio tinha data.
+ *
+ * Agora a mudança de contrato (cargo, setor, turno, carga, sábado,
+ * intervalo) guarda o contrato de antes até a véspera do novo, e toda conta
+ * de um dia pergunta pela ficha DAQUELE dia (`fichaNaData`). O horário
+ * próprio segue com o histórico dele (`trocarHorarioProprio`), que vai
+ * junto dentro de cada contrato guardado.
+ */
+export interface ContratoAnterior {
+  /** AAAA-MM-DD: o último dia em que este contrato valeu. */
+  ate: string;
+  cargo: string;
+  setor: string;
+  turno?: string;
+  cargaHorariaDiariaMinutos?: number;
+  cargaSemanalMinutos?: number;
+  trabalhaSabado?: boolean;
+  temIntervalo?: boolean;
+  horarioProprio?: HorarioProprio;
+}
+
+/** Os campos da ficha que formam o contrato — os que `fichaNaData` troca. */
+type CamposDoContrato = Omit<ContratoAnterior, 'ate'>;
+
+const contratoDe = (c: Partial<CamposDoContrato>): CamposDoContrato => ({
+  cargo: c.cargo ?? '',
+  setor: c.setor ?? '',
+  turno: c.turno,
+  cargaHorariaDiariaMinutos: c.cargaHorariaDiariaMinutos ?? undefined,
+  cargaSemanalMinutos: c.cargaSemanalMinutos ?? undefined,
+  trabalhaSabado: c.trabalhaSabado ?? undefined,
+  temIntervalo: c.temIntervalo ?? undefined,
+  horarioProprio: c.horarioProprio,
+});
+
+/**
+ * A FICHA QUE VALIA NESTE DIA. Sem data, ou sem contrato anterior, a de
+ * hoje. A devolvida não traz o histórico: pedir de novo não muda nada.
+ */
+export const fichaNaData = <T extends { contratosAnteriores?: ContratoAnterior[] }>(
+  colaborador: T | undefined,
+  data?: string
+): T | undefined => {
+  if (!colaborador || !data || !colaborador.contratosAnteriores?.length) return colaborador;
+  const valeu = [...colaborador.contratosAnteriores].sort((a, b) => a.ate.localeCompare(b.ate)).find((a) => data <= a.ate);
+  if (!valeu) return colaborador;
+  const { ate: _ate, ...contrato } = valeu;
+  return { ...colaborador, ...contratoDe(contrato), contratosAnteriores: undefined };
+};
+
+/** O contrato mudou entre as duas fichas? (O horário próprio tem o histórico dele.) */
+export const mudouOContrato = (antes: Partial<CamposDoContrato>, depois: Partial<CamposDoContrato>): boolean => {
+  const a = contratoDe(antes);
+  const d = contratoDe({ ...antes, ...depois });
+  return (
+    a.cargo.trim() !== d.cargo.trim() ||
+    a.setor !== d.setor ||
+    (a.turno || TURNO_PADRAO) !== (d.turno || TURNO_PADRAO) ||
+    a.cargaHorariaDiariaMinutos !== d.cargaHorariaDiariaMinutos ||
+    a.cargaSemanalMinutos !== d.cargaSemanalMinutos ||
+    a.trabalhaSabado !== d.trabalhaSabado ||
+    a.temIntervalo !== d.temIntervalo
+  );
+};
+
+/**
+ * O HISTÓRICO DEPOIS DE UMA MUDANÇA DE CONTRATO que vale desde `valeDesde`.
+ *
+ * O contrato de antes vale até a véspera. Se `valeDesde` não passa do
+ * começo do contrato atual, é CORREÇÃO (escolheu errado): o novo toma o
+ * lugar do atual, sem virar histórico — senão o errado ficaria valendo
+ * para algum dia. Contrato que valia depois de `valeDesde` sai: o novo
+ * manda dali em diante.
+ */
+export const trocarContrato = (
+  antes: Partial<CamposDoContrato> & { contratosAnteriores?: ContratoAnterior[] },
+  valeDesde: string
+): ContratoAnterior[] => {
+  const todos = [...(antes.contratosAnteriores || [])].sort((a, b) => a.ate.localeCompare(b.ate));
+  const dia = vespera(valeDesde);
+  // Os que terminaram até a véspera ficam como estão
+  const ficam = todos.filter((a) => a.ate <= dia);
+  const anteriorAte = ficam.length ? ficam[ficam.length - 1].ate : null;
+  // O que valia na véspera passa a terminar nela — se ele já valia ali
+  const cobria = todos.find((a) => a.ate > dia);
+  if (cobria) return anteriorAte === dia ? ficam : [...ficam, { ...cobria, ate: dia }];
+  // O atual começou depois da véspera: trocá-lo é correção, não histórico
+  if (anteriorAte === dia) return ficam;
+  return [...ficam, { ate: dia, ...contratoDe(antes) }];
 };
 
 /**
@@ -1042,16 +1151,18 @@ export const JORNADA_CLT_DIA_UTIL = 8 * 60;
  * hoje em diante.
  */
 export const compensacaoDoSabadoDe = (
-  colaborador?: {
+  colaboradorDeHoje?: {
     cargaHorariaDiariaMinutos?: number | null;
     turno?: string;
     setor?: string;
     cargo?: string;
     horarioProprio?: HorarioProprio;
+    contratosAnteriores?: ContratoAnterior[];
   },
   data?: string
 ): number => {
   if (!temOs10Minutos(data)) return 0;
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   // `!= null`: ver `minutosDeDiaUtilDe`
   if (colaborador?.cargaHorariaDiariaMinutos != null) return 0;
   const turno = turnoDe(colaborador, data);
@@ -1152,15 +1263,19 @@ export const minutosDeDiaUtilDe = (
     setor?: string;
     cargo?: string;
     horarioProprio?: HorarioProprio;
+    contratosAnteriores?: ContratoAnterior[];
   },
   /** O dia contado: até 30/11/2026 o turno tinha os 10 minutos. */
   data?: string
-): number =>
-  colaborador?.cargaHorariaDiariaMinutos != null
-    ? colaborador.cargaHorariaDiariaMinutos
+): number => {
+  // A carga própria que valia NAQUELE dia (`fichaNaData`)
+  const naData = fichaNaData(colaborador, data);
+  return naData?.cargaHorariaDiariaMinutos != null
+    ? naData.cargaHorariaDiariaMinutos
     : // O relógio do turno menos a compensação do sábado: o A e o B dão 8h
       // (8h10 − 10 até 30/11/2026; 8h − 0 desde 01/12)
-      minutosDoTurno(turnoDe(colaborador, data)) - compensacaoDoSabadoDe(colaborador, data);
+      minutosDoTurno(turnoDe(naData, data)) - compensacaoDoSabadoDe(naData, data);
+};
 
 /**
  * A carga da semana desta pessoa.
@@ -1201,14 +1316,17 @@ export const minutosDeDiaUtilDe = (
  * que os dias dela somam — e não o contrato de hoje ao lado do previsto
  * de então.
  */
-export const cargaSemanalDe = (colaborador?: {
+export const cargaSemanalDe = (colaboradorDeHoje?: {
   cargaSemanalMinutos?: number | null;
   cargaHorariaDiariaMinutos?: number | null;
   turno?: string;
   trabalhaSabado?: boolean;
   setor?: string;
   cargo?: string;
+  contratosAnteriores?: ContratoAnterior[];
 }, data?: string): number => {
+  // O contrato que valia NAQUELE dia (`fichaNaData`)
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
   // `!= null`: ver `minutosDeDiaUtilDe`. Era `!== undefined`, e o banco
   // guarda `null` — a função devolvia `null`, que vira zero na conta.
   if (colaborador?.cargaSemanalMinutos != null) {
@@ -1217,7 +1335,7 @@ export const cargaSemanalDe = (colaborador?: {
 
   const uteis = minutosDeDiaUtilDe(colaborador, data) * 5;
 
-  return uteis + (trabalhaNoSabado(colaborador) ? MINUTOS_SABADO : 0);
+  return uteis + (trabalhaNoSabado(colaborador, data) ? MINUTOS_SABADO : 0);
 };
 
 /**
@@ -1227,12 +1345,20 @@ export const cargaSemanalDe = (colaborador?: {
  * de segunda a sexta; o de 5h (E2, E3) vem, e o sábado completa as 29h.
  * A ficha só vence o turno quando diz algo de propósito.
  */
-export const trabalhaNoSabado = (colaborador?: {
-  trabalhaSabado?: boolean;
-  turno?: string;
-  setor?: string;
-  cargo?: string;
-}): boolean => colaborador?.trabalhaSabado ?? turnoDe(colaborador).sabado;
+export const trabalhaNoSabado = (
+  colaboradorDeHoje?: {
+    trabalhaSabado?: boolean;
+    turno?: string;
+    setor?: string;
+    cargo?: string;
+    contratosAnteriores?: ContratoAnterior[];
+  },
+  /** O dia: vale o contrato daquele dia (`fichaNaData`). Sem ele, o de hoje. */
+  data?: string
+): boolean => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
+  return colaborador?.trabalhaSabado ?? turnoDe(colaborador, data).sabado;
+};
 
 /**
  * O dia desta pessoa tem intervalo?
@@ -1248,12 +1374,20 @@ export const trabalhaNoSabado = (colaborador?: {
  * A ficha ainda vence quando alguém marca explicitamente — é a exceção
  * combinada com a área, e some junto do campo se um dia ele sair.
  */
-export const temIntervaloNoDia = (colaborador?: {
-  temIntervalo?: boolean;
-  turno?: string;
-  setor?: string;
-  cargo?: string;
-}): boolean => colaborador?.temIntervalo ?? !!turnoDe(colaborador).intervalo?.desconta;
+export const temIntervaloNoDia = (
+  colaboradorDeHoje?: {
+    temIntervalo?: boolean;
+    turno?: string;
+    setor?: string;
+    cargo?: string;
+    contratosAnteriores?: ContratoAnterior[];
+  },
+  /** O dia: vale o contrato daquele dia (`fichaNaData`). Sem ele, o de hoje. */
+  data?: string
+): boolean => {
+  const colaborador = fichaNaData(colaboradorDeHoje, data);
+  return colaborador?.temIntervalo ?? !!turnoDe(colaborador, data).intervalo?.desconta;
+};
 
 /**
  * O intervalo contratado desta pessoa, em minutos.

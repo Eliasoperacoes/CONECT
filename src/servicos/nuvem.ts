@@ -76,6 +76,7 @@ import {
   LinhaMarcacaoOriginal,
   comprovanteDaOriginal,
   paraLinhaHorarioProprio,
+  paraLinhaContratosAnteriores,
   paraAfastamento,
   paraLinhaAfastamento,
   type LinhaAfastamento,
@@ -298,6 +299,9 @@ const paraLinha = (c: Colaborador) => ({
   // Só quando a ficha tem um: sem a coluna no banco (antes de
   // horario-proprio.sql) a gravação inteira seria recusada
   ...(c.horarioProprio !== undefined ? { horario_proprio: paraLinhaHorarioProprio(c.horarioProprio) } : {}),
+  // Os contratos de antes (contrato-com-data.sql): só quando a ficha diz algo,
+  // senão salvar uma ficha qualquer antes do SQL seria recusado inteiro
+  ...(c.contratosAnteriores !== undefined ? { contratos_anteriores: paraLinhaContratosAnteriores(c.contratosAnteriores) } : {}),
   /**
    * Null quando não foi definido: é o que diz "siga o padrão do setor".
    * Gravar um número inventado aqui congelaria a pessoa numa jornada que
@@ -782,7 +786,16 @@ class PonteNuvem {
       if (!comPonto.error || !['42703', '42501'].includes(comPonto.error.code)) return comPonto;
       return supabase!.from('colaboradores').select(COLUNAS_DO_DIRETORIO).order('nome');
     };
-    const [diretorio, reservadas] = await Promise.all([lerDiretorio(), supabase.rpc('fichas_reservadas')]);
+    const [diretorio, reservadas, contratos] = await Promise.all([
+      lerDiretorio(),
+      supabase.rpc('fichas_reservadas'),
+      /*
+        OS CONTRATOS DE ANTES (contrato-com-data.sql, 22/12/2026), de quem a
+        pessoa pode ver a jornada. Banco ainda sem a função: ninguém tem
+        histórico, e a conta segue com a ficha de hoje — como era.
+      */
+      supabase.rpc('contratos_anteriores'),
+    ]);
     if (reservadas.error) {
       if (reservadas.error.code !== 'PGRST202' && reservadas.error.code !== '42883') return null;
       const { data, error } = await supabase.from('colaboradores').select('*').order('nome');
@@ -790,7 +803,20 @@ class PonteNuvem {
     }
     if (diretorio.error || !diretorio.data) return null;
     const porId = new Map(((reservadas.data || []) as Array<{ id: string }>).map((r) => [r.id, r]));
-    return (diretorio.data as unknown as LinhaColaborador[]).map((d) => ({ ...d, ...(porId.get(d.id) || {}) }) as LinhaColaborador);
+    const contratosPorId = new Map(
+      (contratos.error ? [] : ((contratos.data || []) as Array<{ id: string; contratos_anteriores: unknown }>)).map((r) => [
+        r.id,
+        r.contratos_anteriores,
+      ])
+    );
+    return (diretorio.data as unknown as LinhaColaborador[]).map(
+      (d) =>
+        ({
+          ...d,
+          ...(porId.get(d.id) || {}),
+          ...(contratosPorId.has(d.id) ? { contratos_anteriores: contratosPorId.get(d.id) } : {}),
+        }) as LinhaColaborador
+    );
   }
 
   /**

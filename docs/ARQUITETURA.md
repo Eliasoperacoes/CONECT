@@ -64,6 +64,7 @@ outra** — a do banco é a que vale de verdade.
 | `organograma.ts` | Alçada e cadeia | Aprovação, painel de gestão, visibilidade |
 | `ferramentas.ts` | Toda tela do sistema | Painel de permissões, barra de navegação |
 | `minutosDeDiaUtilDe` (`tipos.ts`) | Quanto é um dia útil desta pessoa — a ficha vence o turno | Previsto do dia, sobra do sábado, carga semanal, cabeçalho do Banco de Horas, ficha |
+| `fichaNaData` (`tipos.ts`) | Qual contrato valia NESTE dia — cargo, setor, turno, carga, sábado, intervalo (`contratosAnteriores`, 22/12/2026). Mudar o contrato com data não refaz o passado | `turnoDe`, `minutosDeDiaUtilDe`, `compensacaoDoSabadoDe`, `cargaSemanalDe`, `trabalhaNoSabado`, `temIntervaloNoDia` — e por elas o espelho, a apuração e o banco de horas. Quem conta um dia passa a data |
 | `obterJornadaDoDia().saldoMinutos` | Quanto sobrou ou faltou NESTE dia | Espelho, CSV, Banco de Horas, aba Ponto, `apurarSemana`, `apurarDia` |
 | `apuracaoDoDia.ts` | As regras do dia — previsto, batidas esperadas, falta, saldo, o que vira pedido. Lê os dados por uma **fonte** trocável | O aplicativo (fonte = cache, ligada em `ponto.ts`) e a função de servidor `apurar-ponto` (fonte = banco, relógio de Brasília). Só importa `tipos` e `toleranciaDoPonto`, para ir inteira ao servidor |
 | `mural.ts` | Quem alcança uma publicação, quem devia ler, quem pode editar | Central, painel da publicação, chat, contador de leitura |

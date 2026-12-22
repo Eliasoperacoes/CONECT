@@ -18,6 +18,8 @@ import {
   publicaComunicado,
   cuidaDePessoas,
   niveisQuePossoDar,
+  mudouOContrato,
+  trocarContrato,
   TURNO_PROPRIO,
   HorarioProprio,
   problemaNoHorarioProprio,
@@ -1325,7 +1327,16 @@ class BancoDadosConecta {
 
   async atualizarColaborador(
     id: string,
-    dados: Partial<Colaborador>
+    dados: Partial<Colaborador>,
+    opcoes: {
+      /**
+       * A partir de quando vale a mudança de CONTRATO (cargo, setor, turno,
+       * carga, sábado, intervalo). O contrato de antes fica guardado até a
+       * véspera (`trocarContrato`): os dias passados continuam contados com
+       * ele. Sem data, a mudança vale para todos os dias — é correção.
+       */
+      contratoValeDesde?: string;
+    } = {}
   ): Promise<{ sucesso: boolean; erro?: string }> {
     const atual = this.obterColaboradorAtual();
     const ehAdmin = atual.nivel >= NIVEL_TI;
@@ -1491,6 +1502,16 @@ class BancoDadosConecta {
         (c) => c.id !== id && c.login?.toLowerCase() === dadosParaAplicar.login?.toLowerCase()
       );
       if (duplicado) return { sucesso: false, erro: 'Login já em uso por outro colaborador.' };
+    }
+
+    /*
+      O CONTRATO TEM DATA (Elias, 22/12/2026): o Isaac saiu do estágio e o
+      espelho inteiro dele passou a ser contado como de efetivo. Só chega
+      aqui o que quem edita pode mudar (o filtro acima): a pessoa editando a
+      si mesma não muda contrato, e o banco devolve o histórico antigo.
+    */
+    if (opcoes.contratoValeDesde && mudouOContrato(colaboradores[indice], dadosParaAplicar)) {
+      dadosParaAplicar.contratosAnteriores = trocarContrato(colaboradores[indice], opcoes.contratoValeDesde);
     }
 
     colaboradores[indice] = {

@@ -29,6 +29,7 @@ import {
   TipoAjuste,
   TipoMarcacao,
   HorarioProprio,
+  ContratoAnterior,
   Afastamento,
   MotivoAfastamento,
 } from '../tipos';
@@ -135,6 +136,58 @@ export const paraLinhaHorarioProprio = (h?: HorarioProprio | null): LinhaHorario
       }
     : null;
 
+/**
+ * O CONTRATO ANTERIOR como o banco guarda (jsonb, contrato-com-data.sql,
+ * 22/12/2026): uma lista, do mais antigo ao mais novo, cada um até `ate`.
+ * O que vier torto fica de fora — sem `ate`, não se sabe até quando valeu.
+ */
+export interface LinhaContratoAnterior {
+  ate: string;
+  cargo: string;
+  setor: string;
+  turno?: string | null;
+  carga_horaria_diaria_minutos?: number | null;
+  carga_semanal_minutos?: number | null;
+  trabalha_sabado?: boolean | null;
+  tem_intervalo?: boolean | null;
+  horario_proprio?: LinhaHorarioProprio | null;
+}
+
+const DIA = /^\d{4}-\d{2}-\d{2}$/;
+
+export const deLinhaContratosAnteriores = (l?: LinhaContratoAnterior[] | null): ContratoAnterior[] | undefined => {
+  const lidos = (Array.isArray(l) ? l : [])
+    .filter((a) => a && typeof a.ate === 'string' && DIA.test(a.ate) && typeof a.cargo === 'string' && typeof a.setor === 'string')
+    .map((a) => ({
+      ate: a.ate,
+      cargo: a.cargo,
+      setor: a.setor,
+      ...(a.turno ? { turno: a.turno } : {}),
+      ...(a.carga_horaria_diaria_minutos != null ? { cargaHorariaDiariaMinutos: a.carga_horaria_diaria_minutos } : {}),
+      ...(a.carga_semanal_minutos != null ? { cargaSemanalMinutos: a.carga_semanal_minutos } : {}),
+      ...(a.trabalha_sabado != null ? { trabalhaSabado: a.trabalha_sabado } : {}),
+      ...(a.tem_intervalo != null ? { temIntervalo: a.tem_intervalo } : {}),
+      ...(a.horario_proprio ? { horarioProprio: deLinhaHorarioProprio(a.horario_proprio) } : {}),
+    }))
+    .sort((a, b) => a.ate.localeCompare(b.ate));
+  return lidos.length ? lidos : undefined;
+};
+
+export const paraLinhaContratosAnteriores = (c?: ContratoAnterior[] | null): LinhaContratoAnterior[] | null =>
+  c?.length
+    ? c.map((a) => ({
+        ate: a.ate,
+        cargo: a.cargo,
+        setor: a.setor,
+        turno: a.turno ?? null,
+        carga_horaria_diaria_minutos: a.cargaHorariaDiariaMinutos ?? null,
+        carga_semanal_minutos: a.cargaSemanalMinutos ?? null,
+        trabalha_sabado: a.trabalhaSabado ?? null,
+        tem_intervalo: a.temIntervalo ?? null,
+        horario_proprio: paraLinhaHorarioProprio(a.horarioProprio),
+      }))
+    : null;
+
 export interface LinhaColaborador {
   id: string;
   nome: string;
@@ -161,6 +214,8 @@ export interface LinhaColaborador {
   turno: string | null;
   /** O horário digitado (turno 'P'). Ausente até rodar `horario-proprio.sql`. */
   horario_proprio?: LinhaHorarioProprio | null;
+  /** Os contratos de antes do atual. Ausente até rodar `contrato-com-data.sql`. */
+  contratos_anteriores?: LinhaContratoAnterior[] | null;
   /** Ausente até rodar `turno-escolhido-uma-vez.sql`. */
   turno_confirmado_em?: string | null;
   carga_semanal_minutos: number | null;
@@ -202,6 +257,7 @@ export const paraColaboradorDaLinha = (linha: LinhaColaborador, foto: string): C
   cargaHorariaDiariaMinutos: linha.carga_horaria_diaria_minutos ?? undefined,
   turno: linha.turno || undefined,
   horarioProprio: deLinhaHorarioProprio(linha.horario_proprio),
+  contratosAnteriores: deLinhaContratosAnteriores(linha.contratos_anteriores),
   turnoConfirmadoEm: linha.turno_confirmado_em || undefined,
   /**
    * A jornada da pessoa. Vazio no banco quer dizer "vale o padrão do
