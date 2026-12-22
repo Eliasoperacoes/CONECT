@@ -143,6 +143,25 @@ test('o levantamento: dia útil sem batida vira falta; abonado e domingo, nada',
   expect(decidirLevantamento(ANA, '2026-10-08', 'agora').acao).toBe('nada');
 });
 
+test('a falta pendente com o previsto velho é posta em dia; a decidida e a certa ficam (Elias, 22/12/2026)', () => {
+  // Levantada quando o dia previa 530; hoje ele prevê 480
+  ajustes.push({ id: 'inc-ana-2026-10-06', colaboradorId: 'ana', data: '2026-10-06', tipo: 'dia_incompleto',
+    minutos: 530, minutosTrabalhados: 0, minutosPrevistos: 530, estado: 'pendente', observacao: 'da líder', criadoEm: 'antes' });
+  expect(decidirLevantamento(ANA, '2026-10-06', 'agora')).toEqual({
+    acao: 'corrigirFalta',
+    ajuste: { id: 'inc-ana-2026-10-06', colaboradorId: 'ana', data: '2026-10-06', tipo: 'dia_incompleto',
+      minutos: 480, minutosTrabalhados: 0, minutosPrevistos: 480, estado: 'pendente', observacao: 'da líder', criadoEm: 'antes' },
+  });
+
+  // Já com o previsto do dia: nada a fazer
+  ajustes = [{ ...ajustes[0], minutos: 480, minutosPrevistos: 480 }];
+  expect(decidirLevantamento(ANA, '2026-10-06', 'agora').acao).toBe('nada');
+
+  // Decidida não muda, mesmo com o número velho
+  ajustes = [{ ...ajustes[0], minutos: 530, minutosPrevistos: 530, estado: 'aprovado' }];
+  expect(decidirLevantamento(ANA, '2026-10-06', 'agora').acao).toBe('nada');
+});
+
 test('o dia que fechou com pedido de "dia sem fechar" pendente é reapurado', () => {
   diaInteiro('2026-10-06', ['07:30', '12:30', '14:00', '17:10']);
   ajustes.push({ id: 'inc', colaboradorId: 'ana', data: '2026-10-06', tipo: 'dia_incompleto', estado: 'pendente' });

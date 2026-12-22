@@ -849,6 +849,17 @@ var decidirLevantamento = (pessoa, data, agora) => {
   }
   if (!jornada.falta)
     return { acao: "nada" };
+  if (existente?.tipo === "dia_incompleto" && existente.estado === "pendente" && (existente.minutos !== jornada.minutosPrevistos || existente.minutosPrevistos !== jornada.minutosPrevistos)) {
+    return {
+      acao: "corrigirFalta",
+      ajuste: {
+        ...existente,
+        minutos: jornada.minutosPrevistos,
+        minutosTrabalhados: jornada.minutosTrabalhados,
+        minutosPrevistos: jornada.minutosPrevistos
+      }
+    };
+  }
   if (existente)
     return { acao: "nada" };
   return {
@@ -1408,7 +1419,7 @@ var planejarApuracao = (dados, opcoes) => {
         faltas++;
         continue;
       }
-      if (levantamento.acao === "resolverPorAusencia") {
+      if (levantamento.acao === "resolverPorAusencia" || levantamento.acao === "corrigirFalta") {
         registrar(levantamento.ajuste, false);
         apurados++;
         continue;

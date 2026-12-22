@@ -113,6 +113,17 @@ test('rodar de novo com o que gravou não grava nada: a madrugada é idempotente
   expect(segunda.novosNaFila).toEqual([]);
 });
 
+test('a falta pendente com o previsto velho é posta em dia, sem entrar de novo na fila (Elias, 22/12/2026)', () => {
+  const semTerca = semanaCerta().filter((b) => b.data !== '2026-10-06');
+  const sabado = [batida('ana', '2026-10-03', 'entrada', '08:00'), batida('ana', '2026-10-03', 'saida', '12:00')];
+  const velha = { id: 'inc-ana-2026-10-06', colaboradorId: 'ana', data: '2026-10-06', tipo: 'dia_incompleto',
+    minutos: 530, minutosTrabalhados: 0, minutosPrevistos: 530, estado: 'pendente', origem: 'pendencia', criadoEm: 'antes' } as any;
+  const plano = planejarApuracao(dados({ batidas: [...semTerca, ...sabado], ajustes: [velha] }), opcoes);
+  expect(plano.gravar).toEqual([{ ...velha, minutos: 480, minutosPrevistos: 480 }]);
+  expect(plano.novosNaFila).toEqual([]);
+  expect(plano.resumo).toMatchObject({ faltas: 0, apurados: 1 });
+});
+
 test('dia decidido não é reaberto, e ausência aprovada não vira falta', () => {
   const semTerca = semanaCerta().filter((b) => b.data !== '2026-10-06' && b.data !== '2026-10-07');
   const sabado = [batida('ana', '2026-10-03', 'entrada', '08:00'), batida('ana', '2026-10-03', 'saida', '12:00')];

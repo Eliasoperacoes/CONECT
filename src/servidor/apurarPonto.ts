@@ -201,8 +201,9 @@ export const planejarApuracao = (
         faltas++;
         continue;
       }
-      // O pendente de um dia que ganhou ausência aprovada sai da fila
-      if (levantamento.acao === 'resolverPorAusencia') {
+      // O pendente de um dia que ganhou ausência aprovada sai da fila; a
+      // falta pendente com o previsto velho é posta em dia (sem novo aviso)
+      if (levantamento.acao === 'resolverPorAusencia' || levantamento.acao === 'corrigirFalta') {
         registrar(levantamento.ajuste, false);
         apurados++;
         continue;

@@ -1202,11 +1202,14 @@ export const decidirApuracao = (
  *                  pendente: apurado de novo, ele sai da fila ou vira o
  *                  valor de verdade
  *   'criarFalta' — dia útil sem batida nenhuma: vai para a fila do líder
+ *   'corrigirFalta' — a falta pendente com o previsto velho: posta em dia,
+ *                  sem entrar de novo na fila
  */
 export type DecisaoDoLevantamento =
   | { acao: 'nada' }
   | { acao: 'reapurar' }
   | { acao: 'criarFalta'; ajuste: AjusteJornada }
+  | { acao: 'corrigirFalta'; ajuste: AjusteJornada }
   | { acao: 'resolverPorAusencia'; ajuste: AjusteJornada };
 
 export const decidirLevantamento = (
@@ -1297,6 +1300,32 @@ export const decidirLevantamento = (
     que lê as batidas na hora e some sozinho quando a batida é lançada.
   */
   if (!jornada.falta) return { acao: 'nada' };
+
+  /*
+    A FALTA PENDENTE ACOMPANHA O PREVISTO DO DIA (Elias, 22/12/2026).
+
+    A falta guarda o previsto de quando foi levantada — é o débito que ela
+    vira se o líder confirmar. Era levantada uma vez e nunca mais revista:
+    o horário do dia corrigido depois (o 14/12 da escala, que passou de
+    8h24 a 8h30) deixava na fila a falta com o número velho — 530 e 480
+    onde o dia previa 510. Pendente, ela é posta em dia; decidida, não muda.
+    Não é pedido novo: o líder já a tem na fila, e não é avisado de novo.
+  */
+  if (
+    existente?.tipo === 'dia_incompleto' &&
+    existente.estado === 'pendente' &&
+    (existente.minutos !== jornada.minutosPrevistos || existente.minutosPrevistos !== jornada.minutosPrevistos)
+  ) {
+    return {
+      acao: 'corrigirFalta',
+      ajuste: {
+        ...existente,
+        minutos: jornada.minutosPrevistos,
+        minutosTrabalhados: jornada.minutosTrabalhados,
+        minutosPrevistos: jornada.minutosPrevistos,
+      },
+    };
+  }
 
   // Já levantado, decidido ou coberto por ausência aprovada: não repete
   if (existente) return { acao: 'nada' };
