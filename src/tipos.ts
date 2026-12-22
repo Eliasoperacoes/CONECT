@@ -4,6 +4,7 @@
  */
 
 import { turnoDaEscala } from './servicos/escalaVigente';
+import { ALMOCO_DE_1H36 } from './servicos/escala';
 export type Setor =
   | 'TI'
   | 'Diretoria'
@@ -625,8 +626,12 @@ export const temASaidaSemAMeiaHora = (data?: string): boolean => !!data && data 
  * Quem continuar voltando com 1h30 trabalha 6 min além do previsto: cabe
  * na tolerância do dia (10), e o saldo fecha zero (medido em
  * `almocoDe1h36.test.ts`).
+ *
+ * A data mora em `escala.ts` (22/12/2026): a escala também precisa dela —
+ * em 14/12 o horário da planilha ainda tinha o almoço de 1h30 — e
+ * `escala.ts` não pode importar daqui (`tipos.ts` já importa a escala).
  */
-export const ALMOCO_DE_1H36 = '2026-12-15';
+export { ALMOCO_DE_1H36 };
 
 /** O almoço de A, B, C e D até 14/12/2026: 1h30. */
 const ALMOCO_DE_1H30: Record<string, NonNullable<Turno['intervalo']>> = {

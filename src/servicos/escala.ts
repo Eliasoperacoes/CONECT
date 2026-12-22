@@ -80,6 +80,33 @@ export const ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO = 36;
 /** O primeiro dia da escala nova. Antes dele, vale o regime antigo (o turno da ficha). */
 export const INICIO_DA_ESCALA = '2026-12-14';
 
+/**
+ * O PRIMEIRO DIA DO ALMOÇO DE 1H36 (Elias, 14/12/2026). A história da data
+ * está em `tipos.ts`, que a usa nos turnos A–D; ela mora aqui porque a escala
+ * também precisa dela e este arquivo não importa nada.
+ */
+export const ALMOCO_DE_1H36 = '2026-12-15';
+const ALMOCO_NOVO = 96;
+const ALMOCO_ANTIGO = 90;
+
+/**
+ * O HORÁRIO DA PESSOA NAQUELE DIA (Elias, 22/12/2026).
+ *
+ * A planilha escreve o horário de hoje: almoço de 1h36, dia de 8h24. Mas a
+ * escala vale desde 14/12, e em 14/12 o almoço ainda era de 1h30 — o dia
+ * tinha 8h30. Contar o 14/12 pelo horário da planilha deu 504 de previsto
+ * onde eram 510: a data da mudança do almoço não foi respeitada.
+ *
+ * Antes de `ALMOCO_DE_1H36`, quem tem almoço de 1h36 na escala volta 6 min
+ * mais cedo. Almoço de outro tamanho (horário próprio da planilha) fica como
+ * está: não era o almoço da rede que mudou.
+ */
+export const horarioDaPessoaNoDia = (h: HorarioDaEscala, dia: string): HorarioDaEscala => {
+  if (dia >= ALMOCO_DE_1H36 || !h.intervaloSaida || !h.intervaloRetorno) return h;
+  if (emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) !== ALMOCO_NOVO) return h;
+  return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida) + ALMOCO_ANTIGO) };
+};
+
 // ---------------------------------------------------------------
 // LER A PLANILHA
 // ---------------------------------------------------------------
@@ -228,7 +255,9 @@ export const jornadaDaEscala = (
   if (!doDia) return null;
   const codigo = codigoNoDia(doDia, ehFeriado);
   const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;
-  const diaInteiro = minutosDoHorario(pessoa.horario);
+  // O horário que valia NAQUELE dia (em 14/12, o almoço de 1h30)
+  const h = horarioDaPessoaNoDia(pessoa.horario, dia);
+  const diaInteiro = minutosDoHorario(h);
 
   if (codigo === 'feriado' || codigo === 'ferias' || codigo === 'falta' || codigo === 'nao_se_aplica') {
     return { codigo, horario: null, previstoMinutos: 0 };
@@ -241,7 +270,6 @@ export const jornadaDaEscala = (
     return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: previsto };
   }
   // Dia útil trabalhado
-  const h = pessoa.horario;
   if (pessoa.fazRodizio && h.intervaloSaida && h.intervaloRetorno && semanaComSabado(diasDaPessoa, dia)) {
     const curto = { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO) };
     return { codigo, horario: curto, previstoMinutos: minutosDoHorario(curto) };
@@ -267,8 +295,16 @@ export const abonoDaSemana = (
   const daSemana = diasDaPessoa.filter((d) => segundaDaSemana(d.dia) === segunda);
   const neutros = new Set<CodigoDaEscala>(['feriado', 'ferias', 'falta', 'nao_se_aplica']);
   const conta = daSemana.filter((d) => !neutros.has(codigoNoDia(d, ehFeriado)));
-  const uteisQueContam = conta.filter((d) => diaDaSemana(d.dia) >= 1 && diaDaSemana(d.dia) <= 5).length;
-  const jornada = uteisQueContam * MINUTOS_DIA_UTIL_DA_ESCALA;
+  // O dia útil da jornada é 8h24. No dia TRABALHADO de 14/12 (almoço de
+  // 1h30) o previsto tem 6 min a mais; a jornada sobe junto, para o abono
+  // não mudar. Folga em 14/12 não sobe nada: não se paga o almoço de quem
+  // não veio.
+  const util = (d: DiaDaEscala) => diaDaSemana(d.dia) >= 1 && diaDaSemana(d.dia) <= 5;
+  const aMaisNoDia = (d: DiaDaEscala) =>
+    jornadaDaEscala(pessoa, diasDaPessoa, d.dia, ehFeriado)?.codigo === 'trabalha'
+      ? minutosDoHorario(horarioDaPessoaNoDia(pessoa.horario, d.dia)) - minutosDoHorario(pessoa.horario)
+      : 0;
+  const jornada = conta.filter(util).reduce((soma, d) => soma + MINUTOS_DIA_UTIL_DA_ESCALA + aMaisNoDia(d), 0);
   const previsto = conta.reduce((soma, d) => soma + (jornadaDaEscala(pessoa, diasDaPessoa, d.dia, ehFeriado)?.previstoMinutos ?? 0), 0);
   return Math.max(0, jornada - previsto);
 };

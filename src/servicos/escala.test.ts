@@ -173,3 +173,38 @@ describe('o padrão de quem não faz rodízio (a 5x2 não tem planilha mensal)',
     expect(jornadaDaEscala(semRodizio, [], '2027-03-01', (d) => d === '2027-03-01')?.codigo).toBe('feriado');
   });
 });
+
+describe('14/12/2026: a escala vale, mas o almoço ainda era de 1h30 (Elias, 22/12/2026)', () => {
+  // O almoço de 1h36 começou em 15/12. A planilha escreve o horário de hoje
+  // (8h24); contar o 14/12 por ele deu 504 onde o dia tinha 510.
+  const dias = semana('2026-12-14', [T, T, T, T, T, F]);
+
+  test('em 14/12 o dia útil é de 8h30 (volta do almoço 6 min antes); em 15/12 já é 8h24', () => {
+    expect(jornadaDaEscala(rodizio, dias, '2026-12-14')).toEqual({
+      codigo: 'trabalha', horario: { ...HORARIO, intervaloRetorno: '14:06' }, previstoMinutos: 510,
+    });
+    expect(jornadaDaEscala(rodizio, dias, '2026-12-15')?.previstoMinutos).toBe(504);
+    // O padrão de quem não faz rodízio, também
+    expect(jornadaDaEscala(semRodizio, [], '2026-12-14')?.previstoMinutos).toBe(510);
+    expect(jornadaDaEscala(semRodizio, [], '2026-12-15')?.previstoMinutos).toBe(504);
+  });
+
+  test('almoço de outro tamanho na planilha não muda: não foi o almoço dela que mudou', () => {
+    const proprio = { entrada: '08:00', saida: '18:00', intervaloSaida: '12:00', intervaloRetorno: '13:00' };
+    expect(jornadaDaEscala({ ...semRodizio, horario: proprio }, [], '2026-12-14')?.previstoMinutos).toBe(540);
+    const direto = { entrada: '08:00', saida: '14:00' };
+    expect(jornadaDaEscala({ ...semRodizio, horario: direto }, [], '2026-12-14')?.previstoMinutos).toBe(360);
+  });
+
+  test('na semana com sábado, o 14/12 encurta 36 min a partir do almoço de 1h30', () => {
+    const comSabado = semana('2026-12-14', [T, F, T, T, T, T]);
+    expect(jornadaDaEscala(rodizio, comSabado, '2026-12-14')?.previstoMinutos).toBe(546);
+    expect(jornadaDaEscala(rodizio, comSabado, '2026-12-16')?.previstoMinutos).toBe(540);
+  });
+
+  test('o abono da semana de 14/12 não muda: a jornada do dia sobe junto com o previsto', () => {
+    expect(abonoDaSemana(rodizio, semana('2026-12-14', [T, T, T, T, T, F]), '2026-12-14')).toBe(0);
+    expect(abonoDaSemana(rodizio, semana('2026-12-14', [T, F, T, T, T, T]), '2026-12-14')).toBe(120);
+    expect(abonoDaSemana(rodizio, semana('2026-12-14', [F, T, T, T, T, T]), '2026-12-14')).toBe(120);
+  });
+});

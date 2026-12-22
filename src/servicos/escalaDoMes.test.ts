@@ -98,6 +98,12 @@ describe('quem não faz rodízio, numa loja do rodízio', () => {
   test('horário de 8h30 o ano inteiro não vira "dia de 9h"', () => {
     expect(marcas('caio', '2027-01-04', '2027-01-08')).toEqual(['trabalha', 'trabalha', 'trabalha', 'trabalha', 'trabalha']);
   });
+
+  test('o 14/12/2026 (almoço ainda de 1h30, 8h30) não vira "dia de 9h"', () => {
+    const dezembro = montarEscalaDoMes(EQUIPE, 2026, 11, feriado);
+    const dias = dezembro.pessoas.find((p) => p.colaborador.id === 'bia')!.dias.filter((d) => d.dia === '2026-12-14' || d.dia === '2026-12-15');
+    expect(dias.map((d) => [d.marca, d.previstoMinutos])).toEqual([['trabalha', 510], ['trabalha', 504]]);
+  });
 });
 
 describe('o feriado', () => {

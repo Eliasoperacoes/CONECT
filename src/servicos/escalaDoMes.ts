@@ -21,6 +21,7 @@ import { feriadoEm } from './feriadosCache';
 import { diasNaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
 import {
   diaDaSemana,
+  horarioDaPessoaNoDia,
   jornadaDaEscala,
   minutosDoHorario,
   type CodigoDaEscala,
@@ -161,7 +162,7 @@ export const marcaDoDia = (
         pessoa (o almoço encurtado da semana com sábado). Comparar com 8h24
         fixas marcaria como 9h quem tem horário de 8h30 o ano inteiro.
       */
-      const maisLongo = j.previstoMinutos > minutosDoHorario(p.horario);
+      const maisLongo = j.previstoMinutos > minutosDoHorario(horarioDaPessoaNoDia(p.horario, dia));
       return { ...base, marca: maisLongo ? 'trabalha_9h' : 'trabalha' };
     }
     default:

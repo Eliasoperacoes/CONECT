@@ -10,6 +10,16 @@ var HORARIO_DO_SABADO_DA_ESCALA = { entrada: "08:00", saida: "12:00" };
 var MINUTOS_DO_SABADO_DA_ESCALA = 4 * 60;
 var ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO = 36;
 var INICIO_DA_ESCALA = "2026-12-14";
+var ALMOCO_DE_1H36 = "2026-12-15";
+var ALMOCO_NOVO = 96;
+var ALMOCO_ANTIGO = 90;
+var horarioDaPessoaNoDia = (h, dia) => {
+  if (dia >= ALMOCO_DE_1H36 || !h.intervaloSaida || !h.intervaloRetorno)
+    return h;
+  if (emMinutos(h.intervaloRetorno) - emMinutos(h.intervaloSaida) !== ALMOCO_NOVO)
+    return h;
+  return { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloSaida) + ALMOCO_ANTIGO) };
+};
 var emMinutos = (hora) => {
   const [h, m] = hora.split(":").map(Number);
   return h * 60 + m;
@@ -46,7 +56,8 @@ var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => 
     return null;
   const codigo = codigoNoDia(doDia, ehFeriado);
   const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;
-  const diaInteiro = minutosDoHorario(pessoa.horario);
+  const h = horarioDaPessoaNoDia(pessoa.horario, dia);
+  const diaInteiro = minutosDoHorario(h);
   if (codigo === "feriado" || codigo === "ferias" || codigo === "falta" || codigo === "nao_se_aplica") {
     return { codigo, horario: null, previstoMinutos: 0 };
   }
@@ -57,7 +68,6 @@ var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => 
     const previsto = codigo === "meio_periodo" && util && !pessoa.fazRodizio ? diaInteiro : MINUTOS_DO_SABADO_DA_ESCALA;
     return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: previsto };
   }
-  const h = pessoa.horario;
   if (pessoa.fazRodizio && h.intervaloSaida && h.intervaloRetorno && semanaComSabado(diasDaPessoa, dia)) {
     const curto = { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO) };
     return { codigo, horario: curto, previstoMinutos: minutosDoHorario(curto) };
@@ -227,7 +237,6 @@ var HORARIOS_DE_01_A_13_DE_DEZEMBRO = {
   D: { nome: "Turno D · 08:30 às 18:00 · filiais", entrada: "08:30", saida: "18:00" }
 };
 var temASaidaSemAMeiaHora = (data) => !!data && data < MEIA_HORA_A_MAIS;
-var ALMOCO_DE_1H36 = "2026-12-15";
 var ALMOCO_DE_1H30 = {
   A: { saida: "12:30", retorno: "14:00", desconta: true },
   B: { saida: "11:00", retorno: "12:30", desconta: true },
