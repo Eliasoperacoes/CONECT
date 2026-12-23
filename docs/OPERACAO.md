@@ -122,8 +122,8 @@ esquema.
 | `cartoes-maquininhas-cielo.sql` | **Rodar uma vez, depois de `cartoes-extratos-cielo.sql`.** A Cielo estava no RSYS das cinco lojas sem maquininha ligada (7.189 parcelas em Pirassununga). Cria uma por loja: no extrato, "CIELO" + o número do estabelecimento; no RSYS, o nome com o número ("CIELO 3002774881 DES"). O extrato de novembro é todo do 1006601942, o de Pirassununga; nas outras quatro, o nome no extrato segue o padrão — confirmar quando o arquivo subir. Sem empresa (uma Cielo por loja). O "CIELO 3002774563 PAL" lançado em Porto Ferreira (16 parcelas, estabelecimento de Palmeiras) fica de fora. Só cadastra, não cruza. Pode rodar de novo. Conferência: cada nome do RSYS com "CIELO", por loja, com a maquininha ligada e as parcelas |
 | `cartoes-conferencias.sql` | **Rodar uma vez, antes de publicar o "Concluir conferência"** (sem ele, a tela nova só não mostra a linha da conferência em cada extrato). Pedido do Elias (17/12/2026): a conferência é o extrato. Com todas as divergências dele fechadas, "Concluir conferência" guarda um relatório que não muda mais (quem deu ciência a cada uma, e quando), para imprimir ou baixar em .xlsx. Cria `cartoes_conferencias` (o cabeçalho do extrato copiado e o relatório; lê quem confere a loja, ninguém grava direto) e, na divergência, `extratos` (de que extratos ela é) e `conferencia_id`. Troca `cartoes_cruzar`, que passa a anotar os extratos: os das linhas; na "só no RSYS", os que cobrem o vencimento. Cria `cartoes_andamento_dos_extratos()` e `cartoes_concluir_conferencia(extrato)` (só com todas fechadas e o cruzamento em dia; uma vez por extrato). As três funções têm o mesmo texto de `cartoes-cruzamento.sql`, e um teste confere. No fim cruza as cinco lojas. Pode rodar de novo. Conferência, um bloco por linha: a estrutura (true); cada extrato com as divergências dele e as abertas; as abertas sem extrato por loja (devem ser zero); o cruzamento por loja |
 | `encomendas-sistema-notas.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (integração das encomendas com o sistema das notas, parte 1, 18/12/2026) — ver "As encomendas pelo sistema das notas" abaixo. Só acrescenta: na encomenda, a NF, as datas da nota e a `quantidade_recebida`; o interruptor `config_compras.integracao_notas_ligada`, **desligado**; a tabela `encomendas_eventos_notas` (cada evento uma vez; ninguém lê pela API); e `encomendas_receber_das_notas()`, que só a chave de serviço chama e que, desligada, recusa tudo. Separa a regra da chegada (`chegada_do_fornecedor`) e a do problema (`registrar_problema`) dos botões `marcar_em_conferencia` e `marcar_problema`, que continuam iguais; o recado sem login é assinado por quem fez o pedido (`autor_do_recado`). As leituras das telas (`minhas_encomendas`, `encomendas_de_compras`) passam a trazer a NF, quando foi lançada e a quantidade conferida, no fim das colunas. Essas nove funções e o bloco das colunas da nota têm o mesmo texto de `cotador-banco.sql` e `cotador-encomendas.sql`, e um teste confere: rodar um arquivo não desfaz o outro, em qualquer ordem. Pode rodar de novo. Conferência: tudo true (inclusive `integracao_desligada`) |
-| `encomendas-envio-notas.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (parte 2, o envio, 18/12/2026). Depois de `encomendas-sistema-notas.sql`. Só acrescenta: `fornecedores_b2b.codigo_rsys`, a data de corte `config_compras.integracao_notas_desde`, a tabela `encomendas_envio_notas` (o que foi aceito lá e o que falhou; ninguém lê pela API) e as funções do lote e do resultado, só para a chave de serviço. Para Compras e TI (a porta de sempre, `posso_atender_fila`): `integracao_notas_de_compras()` (a situação do envio, para o Painel) e `alterar_codigo_rsys()`. **Sem gatilho na tabela das encomendas**: os botões de Compras não mudam. Pode rodar de novo. Conferência: tudo true (inclusive `nada_para_enviar`, enquanto desligada) |
-| `encomendas-envio-agendar.sql` | **Só na hora de ligar a integração**, depois de publicar `enviar-encomendas-notas` e criar os Secrets: o agendamento de minuto em minuto, que só chama a função quando há o que enviar. O endereço em maiúsculas é trocado na entrega |
+| `encomendas-envio-notas.sql` | **AINDA NÃO RODAR: espera o OK do Elias** (parte 2, o envio, 18/12/2026). Depois de `encomendas-sistema-notas.sql`. Só acrescenta: `fornecedores_b2b.codigo_rsys`, a data de corte `config_compras.integracao_notas_desde`, a tabela `encomendas_envio_notas` (o que foi aceito lá e o que falhou; ninguém lê pela API) e as funções do lote e do resultado, só para a chave de serviço. Para Compras e TI (a porta de sempre, `posso_atender_fila`): `integracao_notas_de_compras()` (a situação do envio, para o Painel) e `alterar_codigo_rsys()`. **Sem gatilho na tabela das encomendas**: os botões de Compras não mudam. Desde 23/12/2026, também o marcador da busca (`config_compras.integracao_notas_marcador`, só anda para a frente) e `encomendas_notas_ha_o_que_fazer()`, a condição do agendamento — só a chave de serviço. Pode rodar de novo. Conferência: tudo true (inclusive `nada_para_enviar` e `agendamento_parado_enquanto_desligada`, enquanto desligada) |
+| `encomendas-envio-agendar.sql` | **Só na hora de ligar a integração**, depois de publicar `enviar-encomendas-notas` e criar os Secrets: o agendamento de minuto em minuto, que só chama a função quando há o que enviar ou, ligada a integração, para buscar o que aconteceu lá (seg–sáb, 7h–20h). O endereço em maiúsculas é trocado na entrega |
 | `conferir-encomendar-do-vendedor.sql` | **Consulta, quando o "Encomendar" não aparecer.** Só lê. O cartão esconde o botão em dois casos: cotação nos B2B de quem é do Callcenter, sem o fator digitado; e resposta do comprador sem opção. Com o nome completo, o setor e a loja de quem cotou em toda linha: quem é (e se monta o preço), as cotações nos B2B dos últimos 3 dias e o que pediu ao comprador nos últimos 7, com quantas opções vieram. Procura pelo começo do nome: trocar o filtro do `with` para outra pessoa |
 | `escala-importada.sql` | **Rodado em 21/12/2026** (a escala da Dani). As tabelas `escala_pessoas` (horário e rodízio de cada um) e `escala_dias` (o código de cada dia). Lê quem lê as batidas (a própria pessoa, o RH, a alçada); ninguém grava pela API — só o SQL de importação. O mesmo bloco está no `esquema.sql`. Pode rodar de novo. Conferência: tudo true. Ver "A escala importada" abaixo |
 | `conferir-escala-colaboradores.sql` | **Consulta da escala nova (21/12/2026).** Só lê. Os ativos das cinco lojas da escala, com id, nome, loja e o horário da ficha em toda linha: liga os nomes (e apelidos) da planilha da Dani ao cadastro e compara os horários |
@@ -612,104 +612,96 @@ atestado continuam vindo do sistema, antes da escala.
 colar de novo `apurar-ponto` e `lembrar-pendencias`; publicar o aplicativo;
 reabrir e reapurar desde 14/12, em seguida, como na meia hora a mais.
 
-### As encomendas pelo sistema das notas (`receber-situacao-encomendas`, 18/12/2026)
+### As encomendas pelo sistema das notas (`enviar-encomendas-notas`, 18/12 e 23/12/2026)
 
-O sistema das notas (a conferência das notas de entrada) conta ao CONECTA
-o que aconteceu com a peça de cada encomenda (parte 1, o recebimento), e
-o CONECTA manda para lá as encomendas pedidas (parte 2, o envio, abaixo).
-**Nada disso está ligado.** Rodar o SQL, publicar e ligar, cada passo só
-com o OK do Elias. É rota pública, e passa pela revisão de segurança.
+A conversa nos dois sentidos, numa Edge Function só (`enviar-encomendas-notas`),
+chamada pelo agendamento de minuto em minuto. **Desde 23/12/2026 o CONECTA
+busca** o que aconteceu lá (decisão do Elias): o sistema das notas não tem
+agendamento, então guarda cada evento numa fila, e o CONECTA vem buscar. Com
+isso o CONECTA **não tem rota pública** — a `receber-situacao-encomendas`, que
+recebia, saiu sem nunca ter sido publicada. **Nada disso está ligado.** Rodar
+o SQL, publicar e ligar, cada passo só com o OK do Elias.
 
 | Peça | Onde |
 |---|---|
-| A fonte | `src/servidor/funcaoReceberSituacaoEncomendas.ts` (+ `chaveDeFora.ts`) |
-| O arquivo colado no Supabase | `supabase/functions/receber-situacao-encomendas/index.ts` — **gerado**, não edite |
-| O banco | `encomendas-sistema-notas.sql` |
+| A fonte | `src/servidor/funcaoEnviarEncomendasNotas.ts` (+ `recadosNoCelular.ts`, `chaveDeFora.ts`) |
+| O arquivo colado no Supabase | `supabase/functions/enviar-encomendas-notas/index.ts` — **gerado**, não edite |
+| O banco do CONECTA | `encomendas-sistema-notas.sql`, `encomendas-envio-notas.sql`; o agendamento, `encomendas-envio-agendar.sql` |
+| O lado do Lovable | `integracoes/sistema-das-notas/`: `conecta-encomendas.sql` e `rota-do-app/`. O texto para colar lá, `COLAR-NO-LOVABLE.txt`, é **montado** deles (`bun scripts/montar-texto-lovable.ts`) |
+| A prova de que os dois casam | `src/servicos/conversaComSistemaDasNotas.test.ts`: os dois bancos de verdade, trocando as mensagens |
 
-O contrato: `POST` com `x-chave: <NOTAS_API_CHAVE>` e
-`{ "atualizacoes": [...até 500] }`. Cada atualização:
-`{ evento_id, conecta_id, situacao, quantidade_recebida, problema,
-problema_detalhe, ocorrido_em, nota: { numero_nf, controle, loja,
-fornecedor_codigo, lancada_em, conferencia_iniciada_em,
-conferencia_concluida_em } }`. Responde
-`{ "aplicadas", "repetidas", "recusadas": [{ evento_id, motivo }] }`.
+**A ida (o envio).** `POST <NOTAS_RECEBER_URL>` (…`/api/public/conecta/encomendas`)
+com `x-chave: <NOTAS_ENVIO_CHAVE>` e `{ "encomendas": [{ conecta_id, codigo,
+descricao, marca, fornecedor_codigo, fornecedor_nome, quantidade, loja,
+vendedor_nome, situacao, pedido_em, prazo_texto, previsao_chegada }],
+"canceladas": [conecta_id] }`, até 200 por vez. **Não vão o custo nem a
+observação** (o cliente). Lá responde `{ recebidas, atualizadas, canceladas,
+recusadas: [{ conecta_id, motivo }] }`, e reenviar não duplica (pelo
+`conecta_id`). O que falhou espera 1 minuto por tentativa, até 30, e vai de novo.
+
+Lá, a encomenda entra como as digitadas: pendente, pedido enviado, cadastro
+"verificar", com o **código cotado**, a loja do jeito de lá ("Santa Rita" vira
+"Sta Rita"), e em nome do usuário de Compras `CONECTA_USUARIO_ID` — que pode
+corrigir o código, como hoje (lá só o administrador ou quem criou altera).
+Marca, prazo e previsão vão na observação. A **cancelada** sai da lista das
+pendentes: concluída, com a venda "cancelada" e "Cancelada no CONECTA".
+
+**A volta (a busca).** `GET <NOTAS_EVENTOS_URL>?depois=<n>&limite=500`
+(…`/api/public/conecta/eventos`), mesma chave → `{ "eventos": [...], "ultimo" }`.
+Cada evento: `{ evento_id, conecta_id, situacao, quantidade_recebida,
+problema: null, problema_detalhe: null, ocorrido_em, nota: { numero_nf,
+controle, loja, fornecedor_codigo, lancada_em, conferencia_iniciada_em,
+conferencia_concluida_em } }`. Os eventos vão para
+`encomendas_receber_das_notas`; **só depois** o marcador
+(`config_compras.integracao_notas_marcador`) avança. Falhou, a fila espera.
+
+Lá, a fila (`conecta_eventos`) se enche sozinha, por gatilho: ao lançar a nota
+com a encomenda (a tela de sempre, `receber_encomendas_parcial`, que passou a
+guardar cada nota em `encomenda_notas` — a segunda NF de uma entrega parcial
+também conta), ao assumir a conferência e ao concluir. Encomenda digitada lá,
+sem `conecta_id`, não gera evento.
 
 | `situacao` | O que muda no CONECTA |
 |---|---|
 | `nota_lancada` | Só grava a NF e a data. A peça não "chega" por ela |
 | `em_conferencia` | A peça chegou: a mesma regra do botão de Compras (em conferência em Pirassununga, em transferência nas filiais), com o recado ao vendedor assinado por quem fez o pedido |
-| `conferida` | Grava a quantidade recebida (o total) e, se ainda não tinha chegado, chega. Com `problema` (`faltou`, `avariada`, `errada`), abre o Problema da encomenda com "Conferência da NF …" no detalhe, se não houver um aberto. **Não marca "Recebida"**: o "Recebi" continua do vendedor |
+| `conferida` | Grava a quantidade recebida — a soma do que veio nas notas **já conferidas** — e, se ainda não tinha chegado, chega. **Não marca "Recebida"**: o "Recebi" continua do vendedor |
 
-A situação nunca volta atrás: só sai de "pedido realizado". Encomendada,
-recebida, entregue e cancelada não mudam, só guardam a nota. O mesmo
-`evento_id` duas vezes volta em `repetidas`. O evento torto volta em
-`recusadas`, com o motivo, sem derrubar os outros. Com a integração
-desligada, responde 503 e nada muda.
+**Problema (faltou, avariada, errada) não vem de lá** (decisão do Elias,
+23/12): lá a divergência é da nota inteira, em texto livre. O CONECTA mostra
+"Veio 1 de 2" pela quantidade; avariada ou errada, Compras abre à mão.
 
-1. **`encomendas-sistema-notas.sql`** (depois de `cotador-encomendas.sql`).
-   A integração nasce desligada.
-2. **Segredo.** Edge Functions → *Secrets* → `NOTAS_API_CHAVE` = um valor
-   aleatório longo, diferente do `CARTOES_API_CHAVE`. O mesmo valor vai
-   numa variável de ambiente do servidor do sistema das notas, e em
-   nenhum outro lugar. Sem ele configurado, a função recusa todos (401).
-3. **Publicar.** *Deploy a new function* → *Via Editor*, nome
-   **`receber-situacao-encomendas`**, colar o `index.ts` gerado. **Desligar
-   "Verify JWT"**: quem chama é o sistema das notas, pela chave.
-4. **Publicar de novo a `enviar-aviso`** (ganhou o caminho "recados do
-   servidor"; ver abaixo) **e a `lembrar-pendencias`** (ver "Os lembretes
-   das encomendas não chegavam", abaixo). As duas podem ir antes do resto:
-   a correção dos lembretes não depende da integração.
-5. **Ligar** (quando o envio do CONECTA para lá estiver pronto):
-   `update public.config_compras set integracao_notas_ligada = true;`.
-   Desligar é o mesmo `update` com `false`, sem publicar nada.
+A situação nunca volta atrás: só sai de "pedido realizado". O mesmo
+`evento_id` duas vezes é "repetida". Com a integração desligada, a busca não
+aplica nada e o marcador não anda: a fila fica lá, para quando ligar.
 
-**O aviso no celular.** Depois de gravar, a `receber-situacao-encomendas`
-pede à `enviar-aviso` (caminho "recados do servidor", com o
-`APURAR_SEGREDO` dos agendamentos, que já existe) o aviso de cada recado
-que nasceu. O caminho só aceita ids: o texto, quem assina e a conversa
-saem do banco, e só vale recado de encomenda (`aviso_encomenda`) criado há
-menos de 10 minutos. O aviso é igual ao do recado mandado pela tela de
-Compras. Se o aviso falhar, a encomenda já mudou e o recado está no chat:
-a resposta ao sistema das notas não muda, e o erro fica em *Logs*.
+**O aviso no celular.** Depois de gravar, a função pede à `enviar-aviso`
+(caminho "recados do servidor", com o `APURAR_SEGREDO`) o aviso de cada recado
+que nasceu. Só ids: o texto, quem assina e a conversa saem do banco, e só vale
+recado de encomenda criado há menos de 10 minutos.
 
-**Parte 2: o envio (`enviar-encomendas-notas`).** A encomenda que Compras
-pede ao fornecedor vai sozinha para o sistema das notas; cancelada depois
-de ir, o cancelamento vai também. Sem gatilho na tabela das encomendas: o
-agendamento pergunta ao banco, de minuto em minuto, se há o que enviar, e
-só então chama a função.
+**Para ligar**, na ordem, cada passo com o OK do Elias:
+1. **No Lovable:** colar `integracoes/sistema-das-notas/COLAR-NO-LOVABLE.txt`.
+   Ele pede dois segredos: `CONECTA_CHAVE` (um valor aleatório longo, o mesmo
+   da `NOTAS_ENVIO_CHAVE` daqui) e `CONECTA_USUARIO_ID` (o id do usuário de
+   Compras de lá). Anotar os dois endereços que ele devolver.
+2. **`encomendas-sistema-notas.sql`** e **`encomendas-envio-notas.sql`**
+   (depois de `cotador-encomendas.sql`). Nascem desligados.
+3. **Secrets** (Edge Functions): `NOTAS_RECEBER_URL` e `NOTAS_EVENTOS_URL`
+   (os endereços `https://` do passo 1) e `NOTAS_ENVIO_CHAVE`.
+4. **Publicar de novo a `enviar-aviso`** (caminho "recados do servidor") e
+   **publicar a `enviar-encomendas-notas`**, com "Verify JWT" desligado (quem
+   chama é o agendamento, pelo segredo).
+5. **Ligar com a data de corte:** `update public.config_compras set
+   integracao_notas_ligada = true, integracao_notas_desde =
+   coalesce(integracao_notas_desde, now());` — só as pedidas daí em diante
+   vão; as de antes seguem digitadas lá. Desligar é o `update` com `false`.
+6. **`encomendas-envio-agendar.sql`**: de minuto em minuto, com o que
+   enviar (a qualquer hora) ou, ligada, para buscar (seg–sáb, 7h–20h).
 
-| Peça | Onde |
-|---|---|
-| A fonte | `src/servidor/funcaoEnviarEncomendasNotas.ts` |
-| O arquivo colado no Supabase | `supabase/functions/enviar-encomendas-notas/index.ts` — **gerado**, não edite |
-| O banco | `encomendas-envio-notas.sql`; o agendamento, `encomendas-envio-agendar.sql` |
-
-O contrato: `POST <NOTAS_RECEBER_URL>` com `x-chave: <NOTAS_ENVIO_CHAVE>` e
-`{ "encomendas": [{ conecta_id, codigo, descricao, marca,
-fornecedor_codigo, fornecedor_nome, quantidade, loja, vendedor_nome,
-situacao, pedido_em, prazo_texto, previsao_chegada }], "canceladas":
-[conecta_id] }`, até 200 por vez. **Não vão o custo nem a observação** (o
-cliente). Lá responde `{ recebidas, atualizadas, canceladas, recusadas:
-[{ conecta_id, motivo }] }`, e reenviar não duplica (pelo `conecta_id`). O
-que falhou (fora do ar, resposta torta, recusada) espera 1 minuto por
-tentativa, até 30, e vai de novo. A chave só sai por `https`.
-
-Só vão as pedidas a partir da data de corte (`integracao_notas_desde`); as
-de antes seguem digitadas à mão lá. O código RSYS do fornecedor B2B
-(`fornecedores_b2b.codigo_rsys`) vai em `fornecedor_codigo`; Compras
-preenche em Pedidos → Configurações → "Sistema das notas".
-
-Para ligar o envio, depois do passo 1:
-- **`encomendas-envio-notas.sql`**.
-- **Secrets:** `NOTAS_RECEBER_URL` (o endereço `https://` da rota do
-  sistema das notas) e `NOTAS_ENVIO_CHAVE` (um valor aleatório longo,
-  diferente da `NOTAS_API_CHAVE`: uma chave por sentido).
-- **Publicar** `enviar-encomendas-notas`, com "Verify JWT" desligado (quem
-  chama é o agendamento, pelo segredo).
-- **Ligar com a data de corte:** `update public.config_compras set
-  integracao_notas_ligada = true, integracao_notas_desde =
-  coalesce(integracao_notas_desde, now());`
-- **`encomendas-envio-agendar.sql`**.
+O código RSYS do fornecedor B2B (`fornecedores_b2b.codigo_rsys`) vai em
+`fornecedor_codigo`; Compras preenche em Pedidos → Configurações → "Sistema
+das notas".
 
 **Nas telas** (só depois dos SQL; antes, nada aparece): a NF na linha de
 cada encomenda, para o vendedor e para Compras, e "Veio 1 de 2" quando a

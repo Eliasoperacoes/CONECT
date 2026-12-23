@@ -4,11 +4,13 @@
 -- Rode só na hora de ligar a integração, depois de:
 --   encomendas-sistema-notas.sql e encomendas-envio-notas.sql rodados;
 --   a Edge Function `enviar-encomendas-notas` publicada (Verify JWT desligado);
---   NOTAS_RECEBER_URL e NOTAS_ENVIO_CHAVE nos Secrets.
+--   NOTAS_RECEBER_URL, NOTAS_EVENTOS_URL e NOTAS_ENVIO_CHAVE nos Secrets.
 --
--- De minuto em minuto o banco pergunta a si mesmo se há encomenda para
--- enviar; só então chama a função. Sem nada na fila, não sai chamada
--- nenhuma. Usa o mesmo segredo dos lembretes (vault: apurar_segredo).
+-- De minuto em minuto o banco pergunta a si mesmo se há o que fazer
+-- (`encomendas_notas_ha_o_que_fazer`): encomenda para enviar, a qualquer
+-- hora; ou, ligada a integração, a busca do que aconteceu lá, de segunda a
+-- sábado, das 7h às 20h. Fora disso, não sai chamada nenhuma. Usa o mesmo
+-- segredo dos lembretes (vault: apurar_segredo).
 --
 -- Pode rodar de novo: troca o agendamento antigo pelo novo. O endereço em
 -- maiúsculas é trocado na entrega.
@@ -30,7 +32,7 @@ select cron.schedule(
     body := '{}'::jsonb,
     timeout_milliseconds := 60000
   )
-  where public.encomendas_envio_notas_tem_pendente();
+  where public.encomendas_notas_ha_o_que_fazer();
   $$
 );
 

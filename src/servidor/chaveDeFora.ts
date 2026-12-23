@@ -3,7 +3,7 @@
  *
  * A `receber-parcelas-cartao` tem uma cópia desta função dentro dela: está
  * no ar e não foi republicada para não mexer no que funciona. Um teste
- * (funcaoReceberSituacaoEncomendas.test.ts) confere que as duas são iguais;
+ * (chaveDeFora.test.ts) confere que as duas são iguais;
  * na próxima vez que ela for publicada, passa a importar daqui.
  */
 

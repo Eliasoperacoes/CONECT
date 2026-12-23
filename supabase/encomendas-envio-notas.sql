@@ -236,6 +236,49 @@ $$;
 revoke all on function public.alterar_codigo_rsys(text, text) from public, anon;
 grant execute on function public.alterar_codigo_rsys(text, text) to authenticated;
 
+-- ------------------------------------------------------------
+-- A BUSCA DO QUE ACONTECEU LÁ (Elias, 23/12/2026: "CONECTA busca")
+--
+-- O sistema das notas não tem agendamento: guarda cada evento (nota
+-- lançada, em conferência, conferida) numa fila numerada, e a Edge
+-- Function `enviar-encomendas-notas` vem buscar o que passou do marcador.
+-- O marcador só avança depois de os eventos entrarem em
+-- `encomendas_receber_das_notas` — e lá cada evento_id entra uma vez só.
+-- ------------------------------------------------------------
+alter table public.config_compras
+  add column if not exists integracao_notas_marcador bigint not null default 0;
+
+create or replace function public.encomendas_notas_marcador()
+returns bigint language sql stable security definer set search_path = public as $$
+  select coalesce((select c.integracao_notas_marcador from public.config_compras c limit 1), 0);
+$$;
+revoke all on function public.encomendas_notas_marcador() from public, anon, authenticated;
+grant execute on function public.encomendas_notas_marcador() to service_role;
+
+-- Só para a frente: uma resposta velha, chegando atrasada, não volta o marcador
+create or replace function public.encomendas_notas_marcador_salvar(p_marcador bigint)
+returns bigint language sql security definer set search_path = public as $$
+  update public.config_compras
+     set integracao_notas_marcador = greatest(integracao_notas_marcador, coalesce(p_marcador, 0))
+   where true
+  returning integracao_notas_marcador;
+$$;
+revoke all on function public.encomendas_notas_marcador_salvar(bigint) from public, anon, authenticated;
+grant execute on function public.encomendas_notas_marcador_salvar(bigint) to service_role;
+
+-- O agendamento chama a função quando há o que enviar, ou — ligada a
+-- integração — no horário das lojas, para buscar (segunda a sábado, 7h–20h
+-- de Brasília). Fora disso, nenhuma chamada.
+drop function if exists public.encomendas_notas_ha_o_que_fazer();
+create or replace function public.encomendas_notas_ha_o_que_fazer(p_agora timestamptz default now())
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.encomendas_envio_notas_tem_pendente()
+      or (coalesce((select c.integracao_notas_ligada from public.config_compras c limit 1), false)
+          and extract(isodow from p_agora at time zone 'America/Sao_Paulo') between 1 and 6
+          and extract(hour from p_agora at time zone 'America/Sao_Paulo') between 7 and 20);
+$$;
+revoke all on function public.encomendas_notas_ha_o_que_fazer(timestamptz) from public, anon, authenticated;
+
 notify pgrst, 'reload schema';
 
 -- ------------------------------------------------------------
@@ -252,4 +295,7 @@ select
   (select not public.encomendas_envio_notas_tem_pendente()) as nada_para_enviar,
   not has_function_privilege('authenticated', 'public.encomendas_envio_notas_lote(integer)', 'execute') as ninguem_logado_le,
   (to_regprocedure('public.integracao_notas_de_compras()') is not null
-   and to_regprocedure('public.alterar_codigo_rsys(text, text)') is not null) as telas_de_compras;
+   and to_regprocedure('public.alterar_codigo_rsys(text, text)') is not null) as telas_de_compras,
+  (public.encomendas_notas_marcador() = 0
+   and not has_function_privilege('authenticated', 'public.encomendas_notas_marcador_salvar(bigint)', 'execute')) as marcador_da_busca,
+  (select not public.encomendas_notas_ha_o_que_fazer()) as agendamento_parado_enquanto_desligada;

@@ -304,3 +304,57 @@ describe('o que Compras vê e ajusta', () => {
     }
   });
 });
+
+describe('a busca do que aconteceu lá (CONECTA busca, 23/12/2026)', () => {
+  const marcador = () => comoServico<number>(`select public.encomendas_notas_marcador() as r`);
+  const salvar = (n: number) => comoServico<number>(`select public.encomendas_notas_marcador_salvar($1) as r`, [n]);
+
+  test('o marcador só anda para a frente: a resposta velha, atrasada, não o volta', async () => {
+    await banco.db.exec('update public.config_compras set integracao_notas_marcador = 0');
+    expect(Number(await marcador())).toBe(0);
+    expect(Number(await salvar(43))).toBe(43);
+    expect(Number(await salvar(12))).toBe(43);
+    expect(Number(await marcador())).toBe(43);
+  });
+
+  test('só a chave de serviço lê e grava o marcador; ninguém logado — nem Compras', async () => {
+    for (const uid of [CAIO, BIA]) {
+      await banco.como(uid);
+      try {
+        for (const sql of [
+          'select public.encomendas_notas_marcador()',
+          'select public.encomendas_notas_marcador_salvar(99)',
+          'select public.encomendas_notas_ha_o_que_fazer(now())',
+        ]) {
+          await expect(banco.db.query(sql)).rejects.toThrow(/permission denied/);
+        }
+      } finally {
+        await banco.como(null);
+      }
+    }
+  });
+
+  test('o agendamento: com encomenda a enviar, a qualquer hora; ligada, no horário das lojas; desligada e sem nada, parado', async () => {
+    const ha = async (agora: string) =>
+      (await banco.db.query<{ r: boolean }>(`select public.encomendas_notas_ha_o_que_fazer($1::timestamptz) as r`, [agora])).rows[0].r;
+    const QUARTA_10H = '2026-12-23T10:00:00-03:00';
+    const QUARTA_6H = '2026-12-23T06:59:00-03:00';
+    const QUARTA_21H = '2026-12-23T21:00:00-03:00';
+    const SABADO_20H = '2026-12-26T20:59:00-03:00';
+    const DOMINGO_10H = '2026-12-27T10:00:00-03:00';
+
+    // Ligada e sem nada a enviar: só no horário das lojas (a busca)
+    await banco.db.exec('update public.config_compras set integracao_notas_ligada = true');
+    expect(await temPendente()).toBe(false);
+    expect(await Promise.all([QUARTA_10H, SABADO_20H, QUARTA_6H, QUARTA_21H, DOMINGO_10H].map(ha))).toEqual([true, true, false, false, false]);
+
+    // Com encomenda a enviar: a qualquer hora, até de madrugada e no domingo
+    await encomenda();
+    expect(await temPendente()).toBe(true);
+    expect(await Promise.all([QUARTA_6H, QUARTA_21H, DOMINGO_10H].map(ha))).toEqual([true, true, true]);
+
+    // Desligada: nada sai, nem com encomenda pedida
+    await banco.db.exec('update public.config_compras set integracao_notas_ligada = false');
+    expect(await Promise.all([QUARTA_10H, DOMINGO_10H].map(ha))).toEqual([false, false]);
+  });
+});

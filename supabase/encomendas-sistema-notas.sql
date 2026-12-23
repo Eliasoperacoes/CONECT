@@ -26,8 +26,9 @@
 -- NASCE DESLIGADA: com `config_compras.integracao_notas_ligada` falso, a
 -- função recusa tudo e nada muda. Ligar e desligar é um update, sem publicar.
 --
--- Quem chama é só a Edge Function `receber-situacao-encomendas`, com a chave
--- de serviço. Cada evento vale uma vez (evento_id): mandar de novo não
+-- Quem chama é só a Edge Function `enviar-encomendas-notas`, com a chave de
+-- serviço, com os eventos que ela busca na fila do sistema das notas (desde
+-- 23/12/2026). Cada evento vale uma vez (evento_id): mandar de novo não
 -- repete nada.
 -- ============================================================
 

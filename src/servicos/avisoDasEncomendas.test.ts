@@ -12,7 +12,8 @@
  * painel, rodando no Bun com `Deno`, banco, Google e Firebase de mentira.
  *
  * O sistema das notas conta que a peça chegou, o banco grava o recado ao
- * vendedor, e a `receber-situacao-encomendas` pede o aviso aqui, sem
+ * vendedor, e a `enviar-encomendas-notas` (que busca lá o que aconteceu,
+ * desde 23/12/2026) pede o aviso aqui, sem
  * sessão, com o segredo dos agendamentos. As travas: só com o segredo; só
  * ids (o texto e o remetente saem do banco); só recado de encomenda; só
  * recado recém-criado. Dados INVENTADOS.
