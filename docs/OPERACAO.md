@@ -632,18 +632,25 @@ o SQL, publicar e ligar, cada passo só com o OK do Elias.
 
 **A ida (o envio).** `POST <NOTAS_RECEBER_URL>` (…`/api/public/conecta/encomendas`)
 com `x-chave: <NOTAS_ENVIO_CHAVE>` e `{ "encomendas": [{ conecta_id, codigo,
-descricao, marca, fornecedor_codigo, fornecedor_nome, quantidade, loja,
-vendedor_nome, situacao, pedido_em, prazo_texto, previsao_chegada }],
-"canceladas": [conecta_id] }`, até 200 por vez. **Não vão o custo nem a
-observação** (o cliente). Lá responde `{ recebidas, atualizadas, canceladas,
+descricao, marca, fornecedor_codigo, fornecedor_nome, fornecedor_sigla,
+quantidade, custo, loja, vendedor_nome, observacao, situacao, pedido_em,
+prazo_texto, previsao_chegada }], "canceladas": [conecta_id] }`, até 200 por
+vez. **O custo e a observação vão** desde 23/12/2026 (Elias: a encomenda tem
+de chegar preenchida como a digitada lá, que tem "Valor de custo" e o nome do
+cliente na observação); nenhum dos dois vai para o chat. Lá responde `{ recebidas, atualizadas, canceladas,
 recusadas: [{ conecta_id, motivo }] }`, e reenviar não duplica (pelo
 `conecta_id`). O que falhou espera 1 minuto por tentativa, até 30, e vai de novo.
 
-Lá, a encomenda entra como as digitadas: pendente, pedido enviado, cadastro
-"verificar", com o **código cotado**, a loja do jeito de lá ("Santa Rita" vira
-"Sta Rita"), e em nome do usuário de Compras `CONECTA_USUARIO_ID` — que pode
-corrigir o código, como hoje (lá só o administrador ou quem criou altera).
-Marca, prazo e previsão vão na observação. A **cancelada** sai da lista das
+Lá, a encomenda entra preenchida como as digitadas: data, **código cotado**,
+descrição, fornecedor curto e em maiúsculas ("CHG", a sigla do B2B; fora do
+B2B, o nome), quantidade, valor de custo, o **vendedor da lista de lá** (a do
+campo "Vendedor": mesmo nome completo ou mesmo primeiro nome, na mesma loja;
+sem par ou com dois, fica o nome completo), a observação do vendedor seguida
+de marca, prazo, previsão e "via CONECTA", pedido enviado e cadastro
+"verificar" (o CONECTA não sabe se a peça está cadastrada no RSYS). A loja vai
+do jeito de lá ("Santa Rita" vira "Sta Rita"), e tudo em nome do usuário de
+Compras `CONECTA_USUARIO_ID` — que pode corrigir o que precisar, como hoje
+(lá só o administrador ou quem criou altera). A **cancelada** sai da lista das
 pendentes: concluída, com a venda "cancelada" e "Cancelada no CONECTA".
 
 **A volta (a busca).** `GET <NOTAS_EVENTOS_URL>?depois=<n>&limite=500`

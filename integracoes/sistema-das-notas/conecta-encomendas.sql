@@ -256,14 +256,50 @@ as $$
   end;
 $$;
 
+-- Nome sem acento, minúsculo e sem espaço sobrando: "André  Amaral" = "andre amaral"
+create or replace function public.conecta_nome_simples(p text)
+returns text
+language sql
+immutable
+as $$
+  select lower(regexp_replace(btrim(translate(coalesce(p, ''),
+    'ÁÀÂÃÄáàâãäÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
+    'AAAAAaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn')), '\s+', ' ', 'g'));
+$$;
+
+-- O VENDEDOR DA LISTA DAQUI (a do campo "Vendedor" do formulário). O CONECTA
+-- manda o nome completo; aqui a lista usa, quase sempre, uma palavra só. Vale
+-- o vendedor da mesma loja com o mesmo nome completo, ou com o primeiro nome
+-- igual ao nome da lista — se for exatamente um. Nenhum, ou mais de um: fica o
+-- nome completo, para não pôr a encomenda na conta de outro vendedor.
+create or replace function public.conecta_vendedor_da_lista(p_nome text, p_loja text, p_lista jsonb)
+returns text
+language sql
+immutable
+as $$
+  with cand as (
+    select v ->> 'nome' as nome
+      from jsonb_array_elements(case when jsonb_typeof(p_lista) = 'array' then p_lista else '[]'::jsonb end) v
+     where v ->> 'loja' = p_loja
+       and public.conecta_nome_simples(v ->> 'nome') <> ''
+       and public.conecta_nome_simples(v ->> 'nome') in (
+             public.conecta_nome_simples(p_nome),
+             split_part(public.conecta_nome_simples(p_nome), ' ', 1))
+  )
+  select case when (select count(*) from cand) = 1 then (select nome from cand) else btrim(p_nome) end;
+$$;
+
 -- As encomendas que o CONECTA pediu ao fornecedor, e as que ele cancelou.
--- A encomenda entra como as digitadas aqui: pendente, pedido já enviado ao
--- fornecedor, cadastro a verificar, em nome do usuário de Compras escolhido
--- (CONECTA_USUARIO_ID) — que pode corrigir o código, como hoje. Sem custo e
--- sem o cliente: o CONECTA não manda.
+-- A encomenda entra preenchida como as digitadas aqui (Elias, 23/12/2026):
+-- data, código, descrição, fornecedor (curto, em maiúsculas), quantidade,
+-- valor de custo, o vendedor da lista daqui, a observação do vendedor (com
+-- marca, prazo e previsão no fim), pedido já enviado, cadastro a verificar, em
+-- nome do usuário de Compras escolhido (CONECTA_USUARIO_ID) — que pode
+-- corrigir o que precisar, como hoje.
 -- A que já veio não é mexida (pode ter sido corrigida aqui); conta como aceita.
 -- A cancelada sai da lista das pendentes: concluída, com a venda "cancelada".
-create or replace function public.conecta_receber_encomendas(p_encomendas jsonb, p_canceladas jsonb, p_usuario uuid)
+drop function if exists public.conecta_receber_encomendas(jsonb, jsonb, uuid);
+create or replace function public.conecta_receber_encomendas(p_encomendas jsonb, p_canceladas jsonb, p_usuario uuid, p_vendedores jsonb default '[]'::jsonb)
 returns jsonb
 language plpgsql
 security definer
@@ -280,6 +316,7 @@ declare
   v_obs text;
   v_novo uuid;
   v_data date;
+  v_custo numeric;
   recebidas integer := 0;
   atualizadas integer := 0;
   canceladas integer := 0;
@@ -293,13 +330,14 @@ begin
   end if;
 
   for x in select * from jsonb_array_elements(coalesce(p_encomendas, '[]'::jsonb)) loop
-    v_id := null; v_qtd := null; v_data := null; v_motivo := null;
+    v_id := null; v_qtd := null; v_data := null; v_custo := null; v_motivo := null;
     begin
       v_id := (x ->> 'conecta_id')::uuid;
       v_qtd := (x ->> 'quantidade')::integer;
       v_data := ((x ->> 'pedido_em')::timestamptz at time zone 'America/Sao_Paulo')::date;
+      v_custo := (x ->> 'custo')::numeric;
     exception when others then
-      v_motivo := 'conecta_id, quantidade ou pedido_em em formato inválido';
+      v_motivo := 'conecta_id, quantidade, custo ou pedido_em em formato inválido';
     end;
     v_loja := public.conecta_loja(x ->> 'loja');
     v_cod := nullif(btrim(coalesce(x ->> 'codigo', '')), '');
@@ -310,6 +348,7 @@ begin
       when v_qtd is null or v_qtd < 1 or v_qtd > 999 then 'quantidade fora de 1 a 999'
       when v_loja is null then 'loja desconhecida'
       when v_vend is null or length(v_vend) > 120 then 'vendedor vazio ou com mais de 120 caracteres'
+      when v_custo is not null and (v_custo < 0 or v_custo > 1000000) then 'custo fora de 0 a 1.000.000'
     end);
     if v_motivo is not null then
       recusadas := recusadas || jsonb_build_object('conecta_id', coalesce(v_id::text, x ->> 'conecta_id'), 'motivo', v_motivo);
@@ -321,11 +360,14 @@ begin
       continue;
     end if;
 
-    v_obs := concat_ws(' · ', 'Pedido pelo CONECTA',
-      nullif('marca ' || btrim(coalesce(x ->> 'marca', '')), 'marca '),
+    -- A observação do vendedor primeiro (como a digitada); marca, prazo e previsão depois
+    v_obs := concat_ws(' · ',
+      nullif(btrim(coalesce(x ->> 'observacao', '')), ''),
+      nullif(btrim(coalesce(x ->> 'marca', '')), ''),
       nullif('prazo ' || btrim(coalesce(x ->> 'prazo_texto', '')), 'prazo '),
       case when (x ->> 'previsao_chegada') ~ '^\d{4}-\d{2}-\d{2}$'
-           then 'previsão ' || to_char((x ->> 'previsao_chegada')::date, 'DD/MM') end);
+           then 'previsão ' || to_char((x ->> 'previsao_chegada')::date, 'DD/MM') end,
+      'via CONECTA');
 
     insert into public.encomendas (
       conecta_id, data, codigo_peca, descricao, fornecedor, quantidade, valor_custo,
@@ -335,10 +377,10 @@ begin
       coalesce(v_data, current_date),
       v_cod,
       left(coalesce(nullif(btrim(coalesce(x ->> 'descricao', '')), ''), v_cod), 200),
-      nullif(left(btrim(coalesce(x ->> 'fornecedor_nome', '')), 80), ''),
+      nullif(left(upper(btrim(coalesce(nullif(btrim(x ->> 'fornecedor_sigla'), ''), x ->> 'fornecedor_nome', ''))), 80), ''),
       v_qtd,
-      null,
-      v_vend,
+      round(v_custo, 2),
+      left(public.conecta_vendedor_da_lista(v_vend, v_loja, p_vendedores), 120),
       v_loja,
       left(v_obs, 300),
       'pendente',
@@ -385,8 +427,8 @@ begin
   return jsonb_build_object('recebidas', recebidas, 'atualizadas', atualizadas, 'canceladas', canceladas, 'recusadas', recusadas);
 end;
 $$;
-revoke all on function public.conecta_receber_encomendas(jsonb, jsonb, uuid) from public, anon, authenticated;
-grant execute on function public.conecta_receber_encomendas(jsonb, jsonb, uuid) to service_role;
+revoke all on function public.conecta_receber_encomendas(jsonb, jsonb, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.conecta_receber_encomendas(jsonb, jsonb, uuid, jsonb) to service_role;
 
 -- O que passou do número que o CONECTA já leu, em ordem, no formato que ele espera
 create or replace function public.conecta_eventos_depois(p_depois bigint, p_limite integer default 500)

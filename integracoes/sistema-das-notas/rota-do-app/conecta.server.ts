@@ -8,8 +8,9 @@
 //        { encomendas: [...], canceladas: [conecta_id] }
 //      → { recebidas, atualizadas, canceladas, recusadas: [{ conecta_id, motivo }] }
 //      As encomendas que Compras pediu ao fornecedor no CONECTA entram aqui
-//      como as digitadas (pendentes, pedido enviado), em nome do usuário de
-//      Compras CONECTA_USUARIO_ID. Mandar de novo não duplica (conecta_id).
+//      preenchidas como as digitadas (código, descrição, fornecedor, quantidade,
+//      valor de custo, vendedor da lista, observação; pedido enviado), em nome
+//      do usuário de Compras CONECTA_USUARIO_ID. Mandar de novo não duplica.
 //
 //   GET  /api/public/conecta/eventos?depois=<n>&limite=<até 500>
 //      → { eventos: [...], ultimo: <n> }
@@ -20,7 +21,7 @@
 //  Segurança: as duas só com o cabeçalho x-chave igual ao segredo
 //  CONECTA_CHAVE (mínimo 32 caracteres; diferente das chaves do Painel).
 //  Sem a chave certa: 401. Corpo fora do formato: 400, nada é gravado.
-//  Não sai daqui nome de colaborador, custo nem texto livre.
+//  A fila que o CONECTA busca não leva nome de pessoa, custo nem texto livre.
 // =====================================================================
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,6 +49,16 @@ function chaveCerta(req: Request): boolean {
   return chave.length >= 32 && mesmaChave(req.headers.get("x-chave") ?? "", chave);
 }
 
+type Vendedor = { nome: string; loja: string };
+
+// A lista do campo "Vendedor" do formulário (src/lib/nota-utils.ts): a mesma, sem cópia
+async function vendedoresDaLista(lista?: Vendedor[]): Promise<Vendedor[]> {
+  if (lista) return lista;
+  // @ts-ignore -- o caminho existe no sistema das notas
+  const { VENDEDORES } = await import("@/lib/nota-utils");
+  return (VENDEDORES as Vendedor[]).map((v) => ({ nome: v.nome, loja: v.loja }));
+}
+
 async function banco(db?: Banco): Promise<Banco> {
   if (db) return db;
   // @ts-ignore -- o caminho existe no sistema das notas
@@ -68,7 +79,7 @@ function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; 
   return { encomendas: encomendas as Record<string, unknown>[], canceladas: canceladas as string[] };
 }
 
-export async function receberEncomendasDoConecta(req: Request, db?: Banco): Promise<Response> {
+export async function receberEncomendasDoConecta(req: Request, db?: Banco, vendedores?: Vendedor[]): Promise<Response> {
   if (req.method !== "POST") return json({ erro: "Use POST." }, 405);
   if (!chaveCerta(req)) return json({ erro: "Chave inválida." }, 401);
   const usuario = process.env["CONECTA_USUARIO_ID"] ?? "";
@@ -89,6 +100,8 @@ export async function receberEncomendasDoConecta(req: Request, db?: Banco): Prom
     p_encomendas: ok.encomendas,
     p_canceladas: ok.canceladas,
     p_usuario: usuario,
+    // O vendedor entra pelo nome da lista daqui (o banco casa pelo nome e pela loja)
+    p_vendedores: await vendedoresDaLista(vendedores),
   });
   if (error) return json({ erro: "Não consegui gravar as encomendas.", codigo: error.code ?? null }, 500);
   return json({

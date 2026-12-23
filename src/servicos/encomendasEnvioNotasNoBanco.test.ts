@@ -131,7 +131,7 @@ describe('o que vai', () => {
     expect(await temPendente()).toBe(true);
   });
 
-  test('o pacote do contrato: com o código RSYS e o nome do vendedor; sem custo e sem o cliente', async () => {
+  test('o pacote do contrato: o que a tela de lá pede — com custo, observação e a sigla do fornecedor (Elias, 23/12/2026)', async () => {
     const id = await encomenda();
     const deFora = await encomenda({ fornecedor_chave: 'null', fornecedor_nome: `'Distribuidora de fora'` });
     const l = await lote();
@@ -142,21 +142,25 @@ describe('o que vai', () => {
       marca: 'MAHLE',
       fornecedor_codigo: 'F123',
       fornecedor_nome: 'DPK',
+      fornecedor_sigla: 'DPK',
       quantidade: 2,
+      custo: 8.69,
       loja: 'Descalvado',
       vendedor_nome: 'Bia Balcão',
+      observacao: 'Cliente Teste 99999-0000',
       situacao: 'pedido_realizado',
       pedido_em: expect.any(String),
       prazo_texto: '2 dias',
       previsao_chegada: '2026-12-21',
     });
-    expect(l.encomendas.find((e) => e.conecta_id === deFora)).toMatchObject({ fornecedor_codigo: null, fornecedor_nome: 'Distribuidora de fora' });
+    // Fora do B2B: sem código RSYS, e a sigla é o nome, em maiúsculas
+    expect(l.encomendas.find((e) => e.conecta_id === deFora)).toMatchObject({
+      fornecedor_codigo: null, fornecedor_nome: 'Distribuidora de fora', fornecedor_sigla: 'DISTRIBUIDORA DE FORA',
+    });
+    // O preço de venda e quem pediu não vão: lá não há onde pôr
     const texto = JSON.stringify(l);
-    expect(texto).not.toContain('Cliente Teste');
-    expect(texto).not.toContain('99999');
-    expect(texto).not.toContain('8.69');
-    expect(texto).not.toContain('custo');
-    expect(texto).not.toContain('observacao');
+    expect(texto).not.toContain('"venda"');
+    expect(texto).not.toContain('caio');
   });
 
   test('o teto do lote: o resto vai no minuto seguinte', async () => {

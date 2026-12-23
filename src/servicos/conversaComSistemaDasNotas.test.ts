@@ -21,6 +21,14 @@ let conecta: BancoLocal;
 let notas: PGlite;
 const CAIO = '00000000-0000-0000-0000-0000000000f3'; // Compras, no CONECTA
 const JULIANA_LA = '11111111-1111-1111-1111-111111111111'; // o usuário de Compras lá (CONECTA_USUARIO_ID)
+/** A lista do campo "Vendedor" de lá (src/lib/nota-utils.ts), com nomes INVENTADOS no formato de lá */
+const VENDEDORES_LA = [
+  { nome: 'Sara', loja: 'Sta Rita' },
+  { nome: 'BIA BALCÃO', loja: 'Pirassununga' },
+  { nome: 'Carla', loja: 'Pirassununga' },
+  { nome: 'Carla', loja: 'Porto Ferreira' },
+  { nome: 'Estoque', loja: 'Pirassununga' },
+];
 
 beforeAll(async () => {
   notas = new PGlite();
@@ -71,8 +79,8 @@ const enviarLote = async (): Promise<{ lote: Lote; resposta: RespostaDeLa }> => 
   const lote = await comoServico<Lote>(conecta.db, `select public.encomendas_envio_notas_lote(200) as r`);
   const resposta = await comoServico<RespostaDeLa>(
     notas,
-    `select public.conecta_receber_encomendas($1::jsonb, $2::jsonb, $3::uuid) as r`,
-    [JSON.stringify(lote.encomendas), JSON.stringify(lote.canceladas), JULIANA_LA]
+    `select public.conecta_receber_encomendas($1::jsonb, $2::jsonb, $3::uuid, $4::jsonb) as r`,
+    [JSON.stringify(lote.encomendas), JSON.stringify(lote.canceladas), JULIANA_LA, JSON.stringify(VENDEDORES_LA)]
   );
   const recusadas = new Set(resposta.recusadas.map((r) => r.conecta_id));
   await comoServico(conecta.db, `select public.encomendas_envio_notas_resultado($1::uuid[], $2::uuid[], $3::jsonb) as r`, [
@@ -147,7 +155,7 @@ test('A FUNÇÃO DA TELA DE LÁ, recriada, é a de produção mais a linha de en
 });
 
 describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
-  test('entra como as digitadas lá: código cotado, loja do jeito de lá, em nome de Compras — sem custo e sem o cliente', async () => {
+  test('ENTRA PREENCHIDA COMO AS DIGITADAS LÁ: todos os campos do formulário (Elias, 23/12/2026)', async () => {
     const id = await pedidaNoConecta('sara');
     const { resposta } = await enviarLote();
     expect(resposta).toMatchObject({ recebidas: 1, recusadas: [] });
@@ -158,14 +166,46 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
       cadastro: e.cadastro, created_by: e.created_by, valor_custo: e.valor_custo, filial: e.filial, nota_id: e.nota_id,
     }).toEqual({
       codigo_peca: `OC${numero}`, descricao: 'FILTRO DE OLEO', fornecedor: 'DPK', quantidade: 2,
-      vendedor_nome: 'Sara Santos', vendedor_loja: 'Sta Rita', status: 'pendente', pedido_enviado: 'enviado',
-      cadastro: 'verificar', created_by: JULIANA_LA, valor_custo: null, filial: 'pirassununga', nota_id: null,
+      // O vendedor da lista de lá (casado pelo primeiro nome e pela loja)
+      vendedor_nome: 'Sara', vendedor_loja: 'Sta Rita', status: 'pendente', pedido_enviado: 'enviado',
+      cadastro: 'verificar', created_by: JULIANA_LA, valor_custo: '8.69', filial: 'pirassununga', nota_id: null,
     });
-    expect(e.observacao).toMatch(/^Pedido pelo CONECTA · marca MAHLE · prazo 2 dias/);
-    expect(e.observacao).not.toContain('Cliente');
-    expect(JSON.stringify(e)).not.toContain('8.69');
+    expect(e.data).toBeTruthy();
+    // A observação do vendedor primeiro, como a digitada; o resto depois
+    expect(e.observacao).toBe('Cliente Teste 99999-0000 · MAHLE · prazo 2 dias · via CONECTA');
     const hist = await notas.query(`select usuario_nome, status_novo, observacao from public.encomenda_historico where encomenda_id = $1`, [e.id]);
     expect(hist.rows).toEqual([{ usuario_nome: 'CONECTA', status_novo: 'pendente', observacao: 'Encomenda recebida do CONECTA' }]);
+  });
+
+  test('O VENDEDOR DA LISTA DE LÁ: mesmo nome completo ou mesmo primeiro nome, na mesma loja — senão, o nome completo', async () => {
+    const vendedor = async (nome: string, loja: string) =>
+      (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista($1, $2, $3::jsonb) as r`, [nome, loja, JSON.stringify(VENDEDORES_LA)])).rows[0].r;
+    expect(await vendedor('Sara Santos', 'Sta Rita')).toBe('Sara');
+    // Nome completo igual ao da lista, sem acento e em minúsculas
+    expect(await vendedor('bia  balcao', 'Pirassununga')).toBe('BIA BALCÃO');
+    // Mesmo primeiro nome, outra loja: não é ela
+    expect(await vendedor('Sara Santos', 'Pirassununga')).toBe('Sara Santos');
+    // Ninguém com o nome na loja: o nome completo, como veio
+    expect(await vendedor('Zeca Zanon', 'Pirassununga')).toBe('Zeca Zanon');
+    // Duas Carlas na mesma loja: não escolhe uma — o nome completo
+    const duasNaLoja = [...VENDEDORES_LA, { nome: 'CARLA', loja: 'Pirassununga' }];
+    expect(
+      (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista('Carla Costa', 'Pirassununga', $1::jsonb) as r`, [JSON.stringify(duasNaLoja)])).rows[0].r
+    ).toBe('Carla Costa');
+    expect(await vendedor('Carla Costa', 'Porto Ferreira')).toBe('Carla');
+  });
+
+  test('o fornecedor como se digita lá: curto e em maiúsculas; fora do B2B, o nome', async () => {
+    const r = await comoServico<RespostaDeLa>(notas, `select public.conecta_receber_encomendas($1::jsonb, '[]'::jsonb, $2::uuid, '[]'::jsonb) as r`, [
+      JSON.stringify([
+        { conecta_id: '00000000-0000-0000-0000-0000000000b1', codigo: 'X1', quantidade: 1, loja: 'Palmeiras', vendedor_nome: 'V', fornecedor_sigla: 'CHG', fornecedor_nome: 'CHG Automotiva' },
+        { conecta_id: '00000000-0000-0000-0000-0000000000b2', codigo: 'X2', quantidade: 1, loja: 'Palmeiras', vendedor_nome: 'V', fornecedor_nome: 'Distribuidora de fora' },
+      ]),
+      JULIANA_LA,
+    ]);
+    expect(r.recebidas).toBe(2);
+    expect((await la('00000000-0000-0000-0000-0000000000b1')).fornecedor).toBe('CHG');
+    expect((await la('00000000-0000-0000-0000-0000000000b2')).fornecedor).toBe('DISTRIBUIDORA DE FORA');
   });
 
   test('mandar de novo não duplica; a que lá aceitou não vai de novo', async () => {
@@ -182,7 +222,7 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
   });
 
   test('a torta volta recusada com o motivo, sem derrubar as outras', async () => {
-    const r = await comoServico<RespostaDeLa>(notas, `select public.conecta_receber_encomendas($1::jsonb, '[]'::jsonb, $2::uuid) as r`, [
+    const r = await comoServico<RespostaDeLa>(notas, `select public.conecta_receber_encomendas($1::jsonb, '[]'::jsonb, $2::uuid, '[]'::jsonb) as r`, [
       JSON.stringify([
         { conecta_id: 'não-é-uuid', codigo: 'X', quantidade: 1, loja: 'Pirassununga', vendedor_nome: 'V' },
         { conecta_id: '00000000-0000-0000-0000-0000000000a1', codigo: 'X', quantidade: 0, loja: 'Pirassununga', vendedor_nome: 'V' },
@@ -194,7 +234,7 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
     ]);
     expect(r.recebidas).toBe(1);
     expect(r.recusadas.map((x) => x.motivo)).toEqual([
-      'conecta_id, quantidade ou pedido_em em formato inválido',
+      'conecta_id, quantidade, custo ou pedido_em em formato inválido',
       'quantidade fora de 1 a 999',
       'loja desconhecida',
       'código vazio ou com mais de 60 caracteres',
@@ -315,7 +355,7 @@ describe('a porta lá: só a chave de serviço', () => {
     await notas.exec(`set role authenticated`);
     try {
       for (const sql of [
-        `select public.conecta_receber_encomendas('[]'::jsonb, '[]'::jsonb, '${JULIANA_LA}'::uuid)`,
+        `select public.conecta_receber_encomendas('[]'::jsonb, '[]'::jsonb, '${JULIANA_LA}'::uuid, '[]'::jsonb)`,
         `select public.conecta_eventos_depois(0, 10)`,
         `select * from public.conecta_eventos`,
         `select public.conecta_enfileirar_da_nota(gen_random_uuid(), null)`,

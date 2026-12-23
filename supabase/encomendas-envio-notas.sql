@@ -15,10 +15,16 @@
 -- agendamento (encomendas-envio-agendar.sql), que só acorda a Edge Function
 -- `enviar-encomendas-notas` quando há o que enviar.
 --
--- O QUE VAI: código, descrição, marca, fornecedor (o código RSYS, quando o
--- fornecedor B2B tiver), quantidade, loja, nome do vendedor, situação, data
--- do pedido, prazo e previsão. O QUE NÃO VAI: o custo e a observação (nome
--- ou telefone do cliente).
+-- O QUE VAI: código, descrição, marca, fornecedor (a sigla, o nome e o código
+-- RSYS, quando o fornecedor B2B tiver), quantidade, custo da peça, loja, nome
+-- do vendedor, observação, situação, data do pedido, prazo e previsão.
+--
+-- O CUSTO E A OBSERVAÇÃO PASSARAM A IR (Elias, 23/12/2026: "essas
+-- informações precisam ser preenchidas com a encomenda que será feita
+-- através do conecta"). Lá a encomenda digitada tem "Valor de custo" e a
+-- observação (o nome do cliente), e quem trabalha lá já vê os dois; a
+-- encomenda do CONECTA tem de chegar igual. Nenhum dos dois vai para o chat
+-- nem para a tela do Balcão: só para o sistema das notas, pela chave.
 --
 -- A DATA DE CORTE: só as pedidas a partir de `integracao_notas_desde`. As
 -- de antes seguem digitadas à mão lá, e nada se duplica. Desligada a
@@ -106,9 +112,13 @@ returns jsonb language sql stable security definer set search_path = public as $
                'marca',            e.marca,
                'fornecedor_codigo', f.codigo_rsys,
                'fornecedor_nome',  e.fornecedor_nome,
+               -- Como lá se digita: curto e em maiúsculas ("CHG", não "CHG Automotiva")
+               'fornecedor_sigla', upper(coalesce(e.fornecedor_chave, e.fornecedor_nome)),
                'quantidade',       e.quantidade,
+               'custo',            e.custo,
                'loja',             e.loja,
                'vendedor_nome',    v.nome,
+               'observacao',       e.observacao,
                'situacao',         e.situacao,
                'pedido_em',        e.pedido_em,
                'prazo_texto',      e.prazo,

@@ -12,6 +12,7 @@ import {
 
 const CHAVE = 'k'.repeat(40);
 const USUARIO = '11111111-1111-1111-1111-111111111111';
+const LISTA = [{ nome: 'Vera', loja: 'Pirassununga' }];
 let chamadas: { nome: string; args: Record<string, unknown> }[] = [];
 let resposta: { data: unknown; error: { code?: string } | null };
 const db = {
@@ -35,7 +36,8 @@ const postar = (corpo: unknown, chave: string | null = CHAVE, metodo = 'POST') =
       headers: chave === null ? {} : { 'x-chave': chave },
       body: metodo === 'POST' ? (typeof corpo === 'string' ? corpo : JSON.stringify(corpo)) : undefined,
     }),
-    db
+    db,
+    LISTA
   );
 const ler = (consulta = '?depois=0&limite=500', chave: string | null = CHAVE, metodo = 'GET') =>
   entregarEventosAoConecta(
@@ -80,7 +82,10 @@ describe('as encomendas que chegam do CONECTA', () => {
     const r = await postar({ encomendas, canceladas });
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ recebidas: 1, atualizadas: 0, canceladas: 1, recusadas: [{ conecta_id: 'x', motivo: 'm' }] });
-    expect(chamadas).toEqual([{ nome: 'conecta_receber_encomendas', args: { p_encomendas: encomendas, p_canceladas: canceladas, p_usuario: USUARIO } }]);
+    // Com a lista de vendedores de lá, para o banco casar o nome
+    expect(chamadas).toEqual([
+      { nome: 'conecta_receber_encomendas', args: { p_encomendas: encomendas, p_canceladas: canceladas, p_usuario: USUARIO, p_vendedores: LISTA } },
+    ]);
   });
 
   test('corpo torto: 400 e o banco nem é chamado', async () => {
