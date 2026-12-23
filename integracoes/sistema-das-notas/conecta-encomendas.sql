@@ -268,9 +268,11 @@ as $$
 $$;
 
 -- O VENDEDOR DA LISTA DAQUI (a do campo "Vendedor" do formulário). O CONECTA
--- manda o nome completo; aqui a lista usa o primeiro nome ("Renan") ou as
--- primeiras palavras ("Carlos Daniel"). Vale o vendedor da mesma loja cujo nome
--- é o começo do nome completo, palavra por palavra — se for exatamente um.
+-- manda o nome completo; aqui a lista usa o primeiro nome ("Renan"), as
+-- primeiras palavras ("Carlos Daniel") ou o primeiro e o último ("Marco Perna",
+-- para "Marco Antonio Perna"). Vale o vendedor da mesma loja cujo primeiro nome
+-- é o primeiro do nome completo e cujas outras palavras aparecem nele, na mesma
+-- ordem — se for exatamente um.
 -- Nenhum, ou mais de um: fica o nome completo, para não pôr a encomenda na
 -- conta de outro vendedor.
 create or replace function public.conecta_vendedor_da_lista(p_nome text, p_loja text, p_lista jsonb)
@@ -283,8 +285,10 @@ as $$
       from jsonb_array_elements(case when jsonb_typeof(p_lista) = 'array' then p_lista else '[]'::jsonb end) v
      where v ->> 'loja' = p_loja
        and public.conecta_nome_simples(v ->> 'nome') <> ''
-       and (public.conecta_nome_simples(p_nome) = public.conecta_nome_simples(v ->> 'nome')
-            or public.conecta_nome_simples(p_nome) like public.conecta_nome_simples(v ->> 'nome') || ' %')
+       -- "marco perna" vira ^marco( \S+)* perna( |$): as palavras de lá, na ordem, com as do meio livres
+       and public.conecta_nome_simples(p_nome) ~ (
+             '^' || replace(regexp_replace(public.conecta_nome_simples(v ->> 'nome'), '([^a-z0-9 ])', '\\\1', 'g'), ' ', '( \S+)* ')
+             || '( |$)')
   )
   select case when (select count(*) from cand) = 1 then (select nome from cand) else btrim(p_nome) end;
 $$;

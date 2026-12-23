@@ -644,9 +644,10 @@ recusadas: [{ conecta_id, motivo }] }`, e reenviar não duplica (pelo
 Lá, a encomenda entra preenchida como as digitadas: data, **código cotado**,
 descrição, fornecedor curto e em maiúsculas ("CHG", a sigla do B2B; fora do
 B2B, o nome), quantidade, valor de custo, o **vendedor da lista de lá** (a do
-campo "Vendedor": na mesma loja, o nome de lá é o começo do nome completo,
-palavra por palavra — "Renan", "Carlos Daniel"; sem par ou com dois, fica o
-nome completo), a observação do vendedor seguida
+campo "Vendedor": na mesma loja, o primeiro nome de lá é o primeiro do nome
+completo e as outras palavras de lá aparecem nele, na ordem — "Renan", "Carlos
+Daniel", "Marco Perna" para "Marco Antonio Perna"; sem par ou com dois, fica
+o nome completo), a observação do vendedor seguida
 de marca, prazo, previsão e "via CONECTA", pedido enviado e cadastro
 "verificar" (o CONECTA não sabe se a peça está cadastrada no RSYS). A loja vai
 do jeito de lá ("Santa Rita" vira "Sta Rita"), e tudo em nome do usuário de

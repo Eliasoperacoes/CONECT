@@ -202,6 +202,22 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
     expect(await casa('Carlos Augusto', 'Porto Ferreira')).toBe('Carlos Augusto');
     expect(await casa('Carlosmar Silva', 'Palmeiras')).toBe('Carlosmar Silva');
     expect(await casa('Carlos Lima', 'Palmeiras')).toBe('Carlos');
+    // Primeiro e último lá, nome do meio no CONECTA (a consulta do Elias, 23/12/2026)
+    const comMeio = [
+      { nome: 'Marco Perna', loja: 'Descalvado' },
+      { nome: 'Marcos Penteado', loja: 'Pirassununga' },
+      { nome: 'Fernando', loja: 'Porto Ferreira' },
+    ];
+    const meio = async (nome: string, loja: string) =>
+      (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista($1, $2, $3::jsonb) as r`, [nome, loja, JSON.stringify(comMeio)])).rows[0].r;
+    expect(await meio('Marco Antonio Perna', 'Descalvado')).toBe('Marco Perna');
+    expect(await meio('Marcos Antonio Penteado', 'Pirassununga')).toBe('Marcos Penteado');
+    // Faltando a palavra de lá, ou fora da ordem, não é ele
+    expect(await meio('Marco Antonio Silva', 'Descalvado')).toBe('Marco Antonio Silva');
+    expect(await meio('Perna Marco', 'Descalvado')).toBe('Perna Marco');
+    expect(await meio('Marco Pernambuco', 'Descalvado')).toBe('Marco Pernambuco');
+    // O nome de lá no MEIO do nome completo não é ele: "Luiz Fernando" não vira "Fernando" sozinho
+    expect(await meio('Luiz Fernando Tofani', 'Porto Ferreira')).toBe('Luiz Fernando Tofani');
   });
 
   test('o fornecedor como se digita lá: curto e em maiúsculas; fora do B2B, o nome', async () => {
