@@ -84,6 +84,7 @@ import {
 import { CHAVE_COMPENSACAO } from './compensacaoDoSabado';
 import { acompanharCanal, definirRecarga, recarregarAoVoltar } from './reconexao';
 import { FOTO_DA_LOGO } from './avatar';
+import { versaoDesteAplicativo } from './versao';
 
 /**
  * Enche o cache de conversa, aviso, configuração e auditoria. Fica aqui e não
@@ -133,12 +134,50 @@ const CHAVE_SINC_COLABORADORES = 'conecta_v4_sinc_colaboradores';
 /** Menos que as oito horas da assinatura das fotos (anexos.ts) */
 const VALIDADE_DOS_CADASTROS_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * O FORMATO DA CÓPIA DAS FICHAS NO APARELHO. Sobe quando a ficha ganha um
+ * dado que vem por outro caminho — e a cópia gravada antes dele fica sem.
+ *
+ * 2 = com os contratos de antes (`contratos_anteriores()`, 23/12/2026). A
+ * cópia do Elias foi baixada às 08:25 de 23/12, depois da publicação, e
+ * veio sem eles: Pontos incompletos pedia para "Completar dia" com 4
+ * batidas os dias em que Isaac e Vitor eram estagiários. A cópia de formato
+ * mais velho é baixada de novo, mesmo com o contador igual.
+ */
+export const FORMATO_DAS_FICHAS = 2;
+
 interface VersaoDasFichas {
   versao: number;
   dono: string | null;
   /** Quando a lista foi baixada inteira */
   em: number;
+  /** `FORMATO_DAS_FICHAS` de quem gravou. Sem ele: gravada por versão anterior a 23/12/2026 */
+  formato?: number;
+  /** A publicação de quem gravou (`versaoDesteAplicativo`) */
+  build?: string;
 }
+
+/**
+ * A ABA DE UMA PUBLICAÇÃO MAIS VELHA NÃO GRAVA POR CIMA DA MAIS NOVA.
+ *
+ * As abas do mesmo navegador dividem a mesma cópia. Uma aba aberta antes da
+ * publicação continua rodando o código de antes até alguém recarregar — e,
+ * baixando as fichas do jeito antigo, apagava o que a aba nova trouxe.
+ * Publicações são carimbadas em ISO (vite.config.ts): comparam como texto.
+ */
+export const abaMaisVelhaQueAGravacao = (minha: string, gravada: VersaoDasFichas | null): boolean =>
+  minha !== 'desenvolvimento' && !!gravada?.build && gravada.build !== 'desenvolvimento' && gravada.build > minha;
+
+/** A cópia que outra aba acabou de gravar é de formato mais velho que o desta? */
+export const copiaDeFormatoVelho = (bruto: string | null): boolean => {
+  if (!bruto) return false;
+  try {
+    const v = JSON.parse(bruto) as VersaoDasFichas;
+    return (v.formato ?? 1) < FORMATO_DAS_FICHAS;
+  } catch {
+    return false;
+  }
+};
 
 const lerVersaoDasFichas = (): VersaoDasFichas | null => {
   try {
@@ -802,6 +841,14 @@ class PonteNuvem {
       return error || !data ? null : (data as LinhaColaborador[]);
     }
     if (diretorio.error || !diretorio.data) return null;
+    /*
+      CONTRATO QUE NÃO VEIO NÃO É "SEM CONTRATO" (23/12/2026). Seguir sem
+      eles gravava a cópia como em dia por seis horas, e cada dia de estágio
+      passava a ser contado pela ficha de hoje. Só a função ainda inexistente
+      (banco sem o SQL) segue sem histórico; outra falha fica com a cópia
+      de antes, como as fichas.
+    */
+    if (contratos.error && contratos.error.code !== 'PGRST202' && contratos.error.code !== '42883') return null;
     const porId = new Map(((reservadas.data || []) as Array<{ id: string }>).map((r) => [r.id, r]));
     const contratosPorId = new Map(
       (contratos.error ? [] : ((contratos.data || []) as Array<{ id: string; contratos_anteriores: unknown }>)).map((r) => [
@@ -856,6 +903,7 @@ class PonteNuvem {
       versao !== null &&
       guardada?.versao === versao &&
       guardada.dono === dono &&
+      (guardada.formato ?? 1) >= FORMATO_DAS_FICHAS &&
       Date.now() - guardada.em < VALIDADE_DOS_CADASTROS_MS &&
       lerLista(CHAVE_COLABORADORES).length > 0
     ) {
@@ -882,8 +930,14 @@ class PonteNuvem {
 
     const assinadas = caminhos.length > 0 ? await resolverCaminhos(caminhos) : undefined;
 
+    // Uma aba de publicação mais nova gravou enquanto esta baixava: a dela fica
+    const minha = versaoDesteAplicativo();
+    if (abaMaisVelhaQueAGravacao(minha, lerVersaoDasFichas())) return true;
+
     this.gravarCacheColaboradores(linhas.map((l) => paraColaborador(l, assinadas)));
-    gravarVersaoDasFichas(versao === null ? null : { versao, dono, em: Date.now() });
+    gravarVersaoDasFichas(
+      versao === null ? null : { versao, dono, em: Date.now(), formato: FORMATO_DAS_FICHAS, build: minha }
+    );
     this.avisar();
     return true;
   }
@@ -2489,6 +2543,16 @@ export const iniciarNuvem = async (): Promise<void> => {
     await nuvem.sincronizarEscala();
     await carregarComunicacao();
   };
+
+  /*
+    A ABA VELHA GRAVOU POR CIMA (23/12/2026). Uma aba aberta antes de uma
+    publicação baixa as fichas no formato de antes e grava na cópia que
+    todas as abas leem. Esta aba percebe na hora e baixa de novo — senão
+    ficaria lendo a cópia sem os contratos até a próxima carga.
+  */
+  window.addEventListener('storage', (e) => {
+    if (e.key === CHAVE_SINC_COLABORADORES && copiaDeFormatoVelho(e.newValue)) void nuvem.sincronizarColaboradores();
+  });
 
   try {
     await carregarTudo();

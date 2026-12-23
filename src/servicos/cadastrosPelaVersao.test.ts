@@ -33,6 +33,12 @@ const ficha = (id: string, nome: string) => ({
 });
 
 const resposta = (data: any) => ({ data, error: null });
+/** O que `contratos_anteriores()` devolve nesta carga */
+let respostaDosContratos: any = resposta([]);
+/** A publicação desta aba (`versaoDesteAplicativo`) */
+let minhaVersao = 'desenvolvimento';
+const versaoDeVerdade = await import('./versao');
+mock.module('./versao', () => ({ ...versaoDeVerdade, versaoDesteAplicativo: () => minhaVersao }));
 
 mock.module('./supabase', () => ({
   supabase: {
@@ -55,6 +61,7 @@ mock.module('./supabase', () => ({
     },
     rpc: async (nome: string) => {
       pedidos.push(nome);
+      if (nome === 'contratos_anteriores') return respostaDosContratos;
       return resposta(fichas.map((f) => ({ id: f.id, login: f.nome.toLowerCase() })));
     },
   },
@@ -73,7 +80,7 @@ mock.module('./nuvemComunicacao', () => ({
   },
 }));
 
-const { nuvem } = await import('./nuvem');
+const { nuvem, abaMaisVelhaQueAGravacao, copiaDeFormatoVelho, FORMATO_DAS_FICHAS } = await import('./nuvem');
 
 const AGORA = Date.parse('2026-10-30T13:00:00.000Z');
 const cadastros = () => JSON.parse(armazenamento.getItem('conecta_v4_colaboradores') || '[]').map((c: any) => c.nome);
@@ -87,6 +94,8 @@ beforeEach(() => {
   versao = 7;
   fichas = [ficha('ana', 'Ana'), ficha('bia', 'Bia')];
   pedidos = [];
+  respostaDosContratos = resposta([]);
+  minhaVersao = 'desenvolvimento';
   setSystemTime(new Date(AGORA));
 });
 afterEach(() => setSystemTime());
@@ -149,4 +158,105 @@ test('a lista sumiu do aparelho: baixa tudo, mesmo com o contador igual', async 
   pedidos = [];
   await nuvem.sincronizarColaboradores();
   expect(cadastros()).toEqual(['Ana', 'Bia']);
+});
+
+// ------------------------------------------------------------
+// OS CONTRATOS DE ANTES NA CÓPIA DO APARELHO (23/12/2026)
+//
+// O navegador do Elias tinha a cópia das fichas sem os contratos de antes,
+// baixada às 08:25 de 23/12, depois da publicação: Pontos incompletos pedia
+// para "Completar dia" com 4 batidas os dias em que Isaac e Vitor eram
+// estagiários. Baixar a cópia de novo resolveu.
+// ------------------------------------------------------------
+
+const ESTAGIO = [{ ate: '2026-12-15', cargo: 'Estagiário(a)', setor: 'Estágio', turno: 'E3' }];
+const contratosNaCopia = () =>
+  Object.fromEntries(
+    JSON.parse(armazenamento.getItem('conecta_v4_colaboradores') || '[]').map((c: any) => [c.nome, c.contratosAnteriores ?? null])
+  );
+
+test('os contratos de antes chegam à cópia, de quem os tem', async () => {
+  respostaDosContratos = resposta([{ id: 'ana', contratos_anteriores: ESTAGIO }]);
+  await nuvem.sincronizarColaboradores();
+  expect(contratosNaCopia()).toEqual({ Ana: ESTAGIO, Bia: null });
+});
+
+test('A CÓPIA DE ANTES DOS CONTRATOS (sem formato) BAIXA DE NOVO, mesmo com o contador igual', async () => {
+  await nuvem.sincronizarColaboradores();
+  // O que uma publicação anterior a 23/12 deixou gravado: sem o formato
+  const gravada = JSON.parse(armazenamento.getItem('conecta_v4_sinc_colaboradores')!);
+  delete gravada.formato;
+  armazenamento.setItem('conecta_v4_sinc_colaboradores', JSON.stringify(gravada));
+  respostaDosContratos = resposta([{ id: 'ana', contratos_anteriores: ESTAGIO }]);
+  pedidos = [];
+  await nuvem.sincronizarColaboradores();
+  expect(pedidos.sort()).toEqual([...BAIXOU_TUDO].sort());
+  expect(contratosNaCopia().Ana).toEqual(ESTAGIO);
+  // E a cópia nova sai marcada: a carga seguinte não baixa de novo
+  pedidos = [];
+  await nuvem.sincronizarColaboradores();
+  expect(pedidos).toEqual(['colaboradores_versao']);
+});
+
+test('CONTRATO QUE NÃO VEIO NÃO É "SEM CONTRATO": a cópia de antes fica e a próxima carga tenta de novo', async () => {
+  respostaDosContratos = resposta([{ id: 'ana', contratos_anteriores: ESTAGIO }]);
+  await nuvem.sincronizarColaboradores();
+  versao = 8;
+  respostaDosContratos = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
+  expect(await nuvem.sincronizarColaboradores()).toBe(false);
+  expect(contratosNaCopia().Ana).toEqual(ESTAGIO);
+  // O contador não foi marcado como em dia: a próxima carga baixa tudo
+  respostaDosContratos = resposta([{ id: 'ana', contratos_anteriores: ESTAGIO }]);
+  pedidos = [];
+  expect(await nuvem.sincronizarColaboradores()).toBe(true);
+  expect(pedidos.sort()).toEqual([...BAIXOU_TUDO].sort());
+});
+
+test('banco ainda sem a função dos contratos (PGRST202): as fichas descem, sem histórico — como antes', async () => {
+  respostaDosContratos = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+  expect(await nuvem.sincronizarColaboradores()).toBe(true);
+  expect(contratosNaCopia()).toEqual({ Ana: null, Bia: null });
+});
+
+test('A ABA DE UMA PUBLICAÇÃO MAIS VELHA NÃO GRAVA POR CIMA DA MAIS NOVA', async () => {
+  minhaVersao = '2026-12-23T12:00:00.000Z';
+  respostaDosContratos = resposta([{ id: 'ana', contratos_anteriores: ESTAGIO }]);
+  await nuvem.sincronizarColaboradores();
+  // A aba aberta ontem, com a lista que ela traria (sem a Ana com contrato)
+  minhaVersao = '2026-12-22T10:00:00.000Z';
+  versao = 8;
+  respostaDosContratos = resposta([]);
+  expect(await nuvem.sincronizarColaboradores()).toBe(true);
+  expect(contratosNaCopia().Ana).toEqual(ESTAGIO);
+  expect(JSON.parse(armazenamento.getItem('conecta_v4_sinc_colaboradores')!).build).toBe('2026-12-23T12:00:00.000Z');
+  // A aba da mesma publicação, ou de uma mais nova, grava normalmente
+  minhaVersao = '2026-12-24T08:00:00.000Z';
+  await nuvem.sincronizarColaboradores();
+  expect(contratosNaCopia().Ana).toBeNull();
+});
+
+test('quem é mais velha: publicação em ISO; desenvolvimento e cópia sem carimbo não travam ninguém', () => {
+  const gravadaPor = (build?: string) => ({ versao: 1, dono: null, em: 0, formato: FORMATO_DAS_FICHAS, build });
+  expect(abaMaisVelhaQueAGravacao('2026-12-22T10:00:00.000Z', gravadaPor('2026-12-23T12:00:00.000Z'))).toBe(true);
+  expect(abaMaisVelhaQueAGravacao('2026-12-23T12:00:00.000Z', gravadaPor('2026-12-23T12:00:00.000Z'))).toBe(false);
+  expect(abaMaisVelhaQueAGravacao('2026-12-24T08:00:00.000Z', gravadaPor('2026-12-23T12:00:00.000Z'))).toBe(false);
+  expect(abaMaisVelhaQueAGravacao('desenvolvimento', gravadaPor('2026-12-23T12:00:00.000Z'))).toBe(false);
+  expect(abaMaisVelhaQueAGravacao('2026-12-22T10:00:00.000Z', gravadaPor('desenvolvimento'))).toBe(false);
+  expect(abaMaisVelhaQueAGravacao('2026-12-22T10:00:00.000Z', gravadaPor(undefined))).toBe(false);
+  expect(abaMaisVelhaQueAGravacao('2026-12-22T10:00:00.000Z', null)).toBe(false);
+});
+
+test('a cópia que outra aba gravou é de formato velho? (o aviso entre abas)', () => {
+  expect(copiaDeFormatoVelho(JSON.stringify({ versao: 7, dono: 'ana', em: 1 }))).toBe(true);
+  expect(copiaDeFormatoVelho(JSON.stringify({ versao: 7, dono: 'ana', em: 1, formato: FORMATO_DAS_FICHAS }))).toBe(false);
+  // Apagada (contador ilegível) não é cópia velha: reagir aqui faria as abas se chamarem sem fim
+  expect(copiaDeFormatoVelho(null)).toBe(false);
+  expect(copiaDeFormatoVelho('{lixo')).toBe(false);
+});
+
+test('a aba percebe a cópia velha gravada por outra e baixa de novo', () => {
+  const fonte = require('fs').readFileSync(require('path').join(import.meta.dir, 'nuvem.ts'), 'utf8');
+  expect(fonte).toMatch(
+    /addEventListener\('storage'[\s\S]{0,200}CHAVE_SINC_COLABORADORES && copiaDeFormatoVelho\(e\.newValue\)\) void nuvem\.sincronizarColaboradores\(\)/
+  );
 });
