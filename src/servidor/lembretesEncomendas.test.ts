@@ -71,3 +71,33 @@ test('o lembrete cai sempre numa rodada do agendamento (7h–19h, seg a sáb)', 
   // E o lembrete sai mesmo nessa rodada
   expect(naJanela('2026-10-26T15:20:00-03:00', 4, new Date('2026-10-27T07:00:15-03:00'))).toBe(true);
 });
+
+test('NF LANÇADA HÁ 4 DIAS E SEM VENDA DO RSYS: o vendedor é lembrado de pedir a devolução (Elias, 23/12/2026)', () => {
+  const lancada = '2026-10-20T10:00:00-03:00'; // terça
+  const lista = [
+    enc({ id: 'a', situacao: 'recebida', recebidaEm: '2026-10-20T15:00:00-03:00', notaLancadaEm: lancada }),
+    enc({ id: 'b', situacao: 'em_conferencia', notaLancadaEm: lancada }),
+    // Desistiu: já está com Compras
+    enc({ id: 'c', situacao: 'recebida', notaLancadaEm: lancada, desistiuSemDestino: true }),
+    // Vendida (entregue) ou cancelada: já saiu dos lembretes
+    enc({ id: 'd', situacao: 'entregue', notaLancadaEm: lancada }),
+    // Sem a integração: não entra neste lembrete
+    enc({ id: 'e', situacao: 'em_conferencia' }),
+  ];
+  const em = (h: string) => planejarLembretesDeEncomendas(lista, pessoas, new Date(`${h}-03:00`));
+  expect(em('2026-10-24T09:59:00').filter((l) => l.dados.mensagemId.includes('devolucao'))).toEqual([]);
+  const l = em('2026-10-24T10:00:00').filter((x) => x.dados.mensagemId.includes('devolucao'));
+  expect(l.map((x) => x.colaboradorId)).toEqual(['bia']);
+  expect(l[0].dados.texto).toBe(
+    '2 peças com NF lançada há 4 dias e sem venda confirmada no RSYS. Fale com o cliente; se ele desistiu, toque "Cliente desistiu" para Compras pedir a devolução.'
+  );
+  expect(l[0].dados).toMatchObject({ tipo: 'conversa', conversa: 'Peça sem venda' });
+  // E repete no dia seguinte, enquanto não vender nem desistir
+  expect(em('2026-10-25T10:30:00').filter((x) => x.dados.mensagemId.includes('devolucao'))).toHaveLength(1);
+});
+
+test('a peça que veio pelo sistema das notas não ouve também o lembrete dos 7 dias', () => {
+  const lista = [enc({ situacao: 'recebida', recebidaEm: '2026-10-20T10:00:00-03:00', notaLancadaEm: '2026-10-20T09:00:00-03:00' })];
+  const em = (h: string) => planejarLembretesDeEncomendas(lista, pessoas, new Date(`${h}-03:00`));
+  expect(em('2026-10-27T10:00:00').filter((x) => x.dados.mensagemId.includes('entrega'))).toEqual([]);
+});

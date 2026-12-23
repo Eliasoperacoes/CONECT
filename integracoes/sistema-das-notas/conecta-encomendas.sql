@@ -48,12 +48,18 @@ create table if not exists public.conecta_eventos (
   seq                 bigserial primary key,
   evento_id           text not null unique,
   conecta_id          uuid not null,
-  situacao            text not null check (situacao in ('nota_lancada', 'em_conferencia', 'conferida')),
+  situacao            text not null,
   quantidade_recebida integer,
   ocorrido_em         timestamptz not null,
   nota                jsonb not null,
   criado_em           timestamptz not null default now()
 );
+-- Os passos que vão: a nota (lançada, em conferência, conferida) e a venda
+-- confirmada pelo RSYS (vendida). Trocada por nome, para rodar de novo
+alter table public.conecta_eventos drop constraint if exists conecta_eventos_situacao_check;
+alter table public.conecta_eventos drop constraint if exists conecta_eventos_situacao;
+alter table public.conecta_eventos add constraint conecta_eventos_situacao
+  check (situacao in ('nota_lancada', 'em_conferencia', 'conferida', 'vendida'));
 alter table public.conecta_eventos enable row level security;
 -- Sem política: ninguém logado lê nem grava; só o servidor (a rota) e o banco
 revoke all on public.conecta_eventos from anon, authenticated;
@@ -169,6 +175,32 @@ drop trigger if exists conecta_ao_mudar_nota on public.notas;
 create trigger conecta_ao_mudar_nota
   after update of status on public.notas
   for each row execute function public.conecta_ao_mudar_nota();
+
+-- A VENDA CONFIRMADA (Elias, 23/12/2026: "a confirmação da venda deve vir do
+-- RSYS"): quando a encomenda do CONECTA vira "vendida" aqui — pela importação
+-- da planilha do RSYS ou pela tela —, o CONECTA fica sabendo e a dá como
+-- entregue ao cliente. Uma vez por encomenda.
+create or replace function public.conecta_ao_vender()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.conecta_id is not null and new.venda_status = 'vendida' and old.venda_status is distinct from 'vendida' then
+    insert into public.conecta_eventos (evento_id, conecta_id, situacao, quantidade_recebida, ocorrido_em, nota)
+    values ('vendida:' || new.id, new.conecta_id, 'vendida', null, coalesce(new.venda_confirmada_em, now()), '{}'::jsonb)
+    on conflict (evento_id) do nothing;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public.conecta_ao_vender() from public, anon, authenticated;
+
+drop trigger if exists conecta_ao_vender on public.encomendas;
+create trigger conecta_ao_vender
+  after update of venda_status on public.encomendas
+  for each row execute function public.conecta_ao_vender();
 
 -- A MESMA FUNÇÃO DE HOJE, com uma linha a mais: guarda em qual nota a peça
 -- veio (encomenda_notas). Tudo o mais é idêntico ao que está em produção.
@@ -338,6 +370,8 @@ declare
   v_novo uuid;
   v_data date;
   v_custo numeric;
+  v_dest text;
+  v_ant text;
   recebidas integer := 0;
   atualizadas integer := 0;
   canceladas integer := 0;
@@ -416,16 +450,49 @@ begin
   end loop;
 
   for x in select * from jsonb_array_elements(coalesce(p_canceladas, '[]'::jsonb)) loop
-    v_id := null;
+    v_id := null; v_dest := null; v_ant := null;
     begin
-      v_id := (x #>> '{}')::uuid;
+      -- { conecta_id, destino } — ou só o conecta_id, como texto
+      v_id := (case when jsonb_typeof(x) = 'object' then x ->> 'conecta_id' else x #>> '{}' end)::uuid;
     exception when others then
       v_id := null;
     end;
-    if v_id is null then
-      recusadas := recusadas || jsonb_build_object('conecta_id', x #>> '{}', 'motivo', 'conecta_id inválido');
+    v_dest := case when jsonb_typeof(x) = 'object' then nullif(btrim(coalesce(x ->> 'destino', '')), '') end;
+    if v_id is null or (v_dest is not null and v_dest not in ('devolver', 'estoque', 'nao_pedida')) then
+      recusadas := recusadas || jsonb_build_object(
+        'conecta_id', case when jsonb_typeof(x) = 'object' then x ->> 'conecta_id' else x #>> '{}' end,
+        'motivo', 'conecta_id inválido ou destino desconhecido (use devolver ou estoque)');
       continue;
     end if;
+
+    if v_dest in ('devolver', 'estoque') then
+      -- O CLIENTE DESISTIU e Compras decidiu a peça no CONECTA (Elias, 23/12/2026):
+      -- devolver ao fornecedor (aqui, a venda "cancelada", como a tela registra a
+      -- devolução) ou estoque. A encomenda deixa de esperar a peça. A vendida não muda.
+      select e.venda_status into v_ant from public.encomendas e where e.conecta_id = v_id for update;
+      update public.encomendas e
+         set status = 'concluida',
+             venda_status = case v_dest when 'devolver' then 'cancelada' else 'estoque' end,
+             venda_observacao = case v_dest when 'devolver' then 'Cliente desistiu · devolver ao fornecedor (decidido no CONECTA)'
+                                             else 'Cliente desistiu · peça para o estoque (decidido no CONECTA)' end,
+             observacao = left(concat_ws(' · ', e.observacao, 'Cliente desistiu no CONECTA'), 300),
+             confirmada_em = coalesce(e.confirmada_em, now()),
+             confirmada_por = coalesce(e.confirmada_por, p_usuario),
+             venda_atualizado_em = now(),
+             venda_atualizado_por = p_usuario,
+             updated_at = now()
+       where e.conecta_id = v_id and e.venda_status <> 'vendida'
+       returning e.id into v_novo;
+      if found then
+        insert into public.encomenda_historico (encomenda_id, usuario_id, usuario_nome, status_anterior, status_novo, observacao)
+        values (v_novo, p_usuario, 'CONECTA', v_ant, case v_dest when 'devolver' then 'cancelada' else 'estoque' end,
+                case v_dest when 'devolver' then 'Cliente desistiu: devolver ao fornecedor (CONECTA)'
+                                            else 'Cliente desistiu: peça para o estoque (CONECTA)' end);
+        canceladas := canceladas + 1;
+      end if;
+      continue;
+    end if;
+
     update public.encomendas e
        set status = 'concluida',
            venda_status = 'cancelada',

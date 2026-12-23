@@ -99,7 +99,7 @@ var motivoDaFalha = (e) => e instanceof Error && e.name === "TimeoutError" ? "se
 var enviar = async (destino, chave) => {
   const lote = await rpc("encomendas_envio_notas_lote", { p_limite: POR_LOTE });
   const novas = (lote.encomendas ?? []).map((e) => String(e.conecta_id));
-  const canceladas = (lote.canceladas ?? []).map(String);
+  const canceladas = (lote.canceladas ?? []).map((c) => String(c.conecta_id));
   if (novas.length === 0 && canceladas.length === 0)
     return { enviadas: 0, cancelamentos: 0, falhas: 0, erro: "" };
   const enviados = new Set([...novas, ...canceladas]);
@@ -109,7 +109,7 @@ var enviar = async (destino, chave) => {
     const r = await fetch(destino, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-chave": chave },
-      body: JSON.stringify({ encomendas: lote.encomendas ?? [], canceladas }),
+      body: JSON.stringify({ encomendas: lote.encomendas ?? [], canceladas: lote.canceladas ?? [] }),
       signal: AbortSignal.timeout(ESPERA_MS)
     });
     falhas = r.ok ? lerResposta(await r.json().catch(() => null), enviados) : null;

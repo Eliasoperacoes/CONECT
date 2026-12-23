@@ -50,6 +50,8 @@ let recusaDaEnviarAviso = 0;
 let estacoes: Array<{ visto_em: string }> = [];
 let naFila: Array<{ criada_em: string }> = [];
 let outros: unknown[] = [];
+/** O banco ainda sem encomendas-sistema-notas.sql: a coluna da NF lançada falta */
+let semColunaDaNota = false;
 
 const ANA = {
   id: 'ana', nome: 'Ana', login: 'ana', cargo: 'Balconista', setor: 'Balcão', loja: 'Pirassununga', nivel: 1,
@@ -86,6 +88,9 @@ beforeAll(async () => {
     }
     lidas.push(url);
     const tabela = new URL(url).pathname.split('/').pop();
+    if (tabela === 'encomendas' && semColunaDaNota && url.includes('nota_lancada_em')) {
+      return new Response(JSON.stringify({ code: '42703', message: 'column encomendas.nota_lancada_em does not exist' }), { status: 400 });
+    }
     if (tabela === 'recebimentos_holerite' && semTabelaDeAssinaturas) {
       return new Response(JSON.stringify({ code: 'PGRST205' }), { status: 404 });
     }
@@ -125,6 +130,7 @@ beforeEach(() => {
   estacoes = [];
   naFila = [];
   outros = [];
+  semColunaDaNota = false;
 });
 
 const pedir = (caminho = '', segredo?: string) =>
@@ -239,4 +245,19 @@ test('o que a enviar-aviso recusou aparece na resposta e no registro — não fi
     console.error = original;
   }
   expect(registro.join('\n')).toContain('recusou 1 de 3');
+});
+
+test('?encomendas=1 antes do SQL da integração: sem a coluna da NF lançada, lê como antes e não para', async () => {
+  semColunaDaNota = true;
+  const r = await (await pedir('?encomendas=1&simular=1', 'segredo')).json();
+  expect(r).toMatchObject({ simulacao: true });
+  const lidasDeEncomendas = lidas.filter((u) => u.includes('/encomendas?'));
+  expect(lidasDeEncomendas).toHaveLength(2);
+  expect(lidasDeEncomendas[0]).toContain('nota_lancada_em');
+  expect(lidasDeEncomendas[1]).not.toContain('nota_lancada_em');
+  // Com a coluna, uma leitura só
+  semColunaDaNota = false;
+  lidas = [];
+  await pedir('?encomendas=1&simular=1', 'segredo');
+  expect(lidas.filter((u) => u.includes('/encomendas?'))).toHaveLength(1);
 });

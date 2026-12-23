@@ -10,7 +10,7 @@
  *    cancelada depois de ir, o cancelamento vai também.
  *
  *      POST <NOTAS_RECEBER_URL>, `x-chave: <NOTAS_ENVIO_CHAVE>`
- *      { "encomendas": [...], "canceladas": [conecta_id] }
+ *      { "encomendas": [...], "canceladas": [{ conecta_id, destino }] }
  *      → { "recebidas", "atualizadas", "canceladas", "recusadas": [{ conecta_id, motivo }] }
  *
  * 2. A BUSCA (parte 1, Elias 23/12/2026: "CONECTA busca"): o que aconteceu
@@ -48,7 +48,8 @@ export const ESPERA_MS = 30_000;
 
 interface Lote {
   encomendas: { conecta_id: string }[];
-  canceladas: string[];
+  /** Com o destino da peça do cliente que desistiu: devolver, estoque, ou nulo (só cancelada) */
+  canceladas: { conecta_id: string; destino: string | null }[];
 }
 interface Falha {
   conecta_id: string;
@@ -106,7 +107,7 @@ interface ResumoDoEnvio {
 const enviar = async (destino: string, chave: string): Promise<ResumoDoEnvio> => {
   const lote = await rpc<Lote>('encomendas_envio_notas_lote', { p_limite: POR_LOTE });
   const novas = (lote.encomendas ?? []).map((e) => String(e.conecta_id));
-  const canceladas = (lote.canceladas ?? []).map(String);
+  const canceladas = (lote.canceladas ?? []).map((c) => String(c.conecta_id));
   if (novas.length === 0 && canceladas.length === 0) return { enviadas: 0, cancelamentos: 0, falhas: 0, erro: '' };
   const enviados = new Set([...novas, ...canceladas]);
 
@@ -116,7 +117,7 @@ const enviar = async (destino: string, chave: string): Promise<ResumoDoEnvio> =>
     const r = await fetch(destino, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-chave': chave },
-      body: JSON.stringify({ encomendas: lote.encomendas ?? [], canceladas }),
+      body: JSON.stringify({ encomendas: lote.encomendas ?? [], canceladas: lote.canceladas ?? [] }),
       signal: AbortSignal.timeout(ESPERA_MS),
     });
     falhas = r.ok ? lerResposta(await r.json().catch(() => null), enviados) : null;

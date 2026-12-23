@@ -154,12 +154,24 @@ const alertarSemBater = async (segredo: string, simular: boolean): Promise<Respo
 const lembrarEncomendas = async (segredo: string, simular: boolean): Promise<Response> => {
   const { ler } = criarLeitor();
   const agora = new Date();
+  /*
+    A NF LANÇADA (o lembrete da venda, 23/12/2026) só existe depois de
+    encomendas-sistema-notas.sql. Antes dele, a coluna falta (42703) e a
+    leitura de sempre segue: os lembretes no ar não podem parar por isso.
+  */
+  const COLUNAS =
+    'id,codigo,quantidade,situacao,vendedor_id,loja,criada_em,conferencia_em,recebida_em,previsao_chegada,problema,problema_resolvido_em,desistiu_em';
+  const FILTRO = '&situacao=in.(encomendada,pedido_realizado,em_transferencia,em_conferencia,recebida)';
+  const lerEncomendas = async () => {
+    try {
+      return await ler<Record<string, string | number | null>>(`encomendas?select=${COLUNAS},nota_lancada_em${FILTRO}`, true);
+    } catch (e) {
+      if (!String(e instanceof Error ? e.message : e).includes('42703')) throw e;
+      return ler<Record<string, string | number | null>>(`encomendas?select=${COLUNAS}${FILTRO}`, true);
+    }
+  };
   const [encomendas, pessoas] = await Promise.all([
-    ler<Record<string, string | number | null>>(
-      'encomendas?select=id,codigo,quantidade,situacao,vendedor_id,loja,criada_em,conferencia_em,recebida_em,previsao_chegada,problema,problema_resolvido_em,desistiu_em' +
-        '&situacao=in.(encomendada,pedido_realizado,em_transferencia,em_conferencia,recebida)',
-      true
-    ),
+    lerEncomendas(),
     ler<{ id: string; setor: string; loja: string; nivel: number; ativo: boolean }>('colaboradores?select=id,setor,loja,nivel,ativo&ativo=eq.true'),
   ]);
   const lembretes = planejarLembretesDeEncomendas(
@@ -173,6 +185,7 @@ const lembrarEncomendas = async (segredo: string, simular: boolean): Promise<Res
       criadaEm: String(e.criada_em),
       conferenciaEm: (e.conferencia_em as string | null) ?? null,
       recebidaEm: (e.recebida_em as string | null) ?? null,
+      notaLancadaEm: (e.nota_lancada_em as string | null | undefined) ?? null,
       previsaoChegada: (e.previsao_chegada as string | null) ?? null,
       problemaAberto: !!e.problema && !e.problema_resolvido_em,
       desistiuSemDestino: !!e.desistiu_em,

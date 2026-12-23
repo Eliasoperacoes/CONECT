@@ -12,7 +12,7 @@ import { gerarFuncaoEnvioNotas, DESTINO_ENVIO_NOTAS } from '../../scripts/gerar-
 
 let tratar: (req: Request) => Promise<Response>;
 let ambiente: Record<string, string | undefined>;
-let lote: { encomendas: Record<string, unknown>[]; canceladas: string[] };
+let lote: { encomendas: Record<string, unknown>[]; canceladas: { conecta_id: string; destino: string | null }[] };
 let respostaDasNotas: () => Response | Promise<Response>;
 let respostaDaFila: () => Response | Promise<Response>;
 let respostaDoRecebimento: () => Response;
@@ -99,7 +99,7 @@ beforeEach(() => {
     NOTAS_EVENTOS_URL: EVENTOS,
     NOTAS_ENVIO_CHAVE: 'chave-para-as-notas',
   };
-  lote = { encomendas: [encomendaA, encomendaB], canceladas: [C] };
+  lote = { encomendas: [encomendaA, encomendaB], canceladas: [{ conecta_id: C, destino: 'devolver' }] };
   respostaDasNotas = () => new Response(JSON.stringify({ recebidas: 2, atualizadas: 0, canceladas: 1, recusadas: [] }));
   respostaDaFila = () => new Response(JSON.stringify({ eventos: [], ultimo: marcador }));
   respostaDoRecebimento = () => new Response(JSON.stringify({ aplicadas: 0, repetidas: 0, recusadas: [], recados: [] }));
@@ -157,7 +157,8 @@ describe('o envio', () => {
     const [ida] = paraAsNotas();
     expect(ida.url).toBe(RECEBER);
     expect(ida.headers['x-chave']).toBe('chave-para-as-notas');
-    expect(ida.corpo).toEqual({ encomendas: [encomendaA, encomendaB], canceladas: [C] });
+    // O cancelamento leva o destino que Compras deu (o cliente desistiu: devolver)
+    expect(ida.corpo).toEqual({ encomendas: [encomendaA, encomendaB], canceladas: [{ conecta_id: C, destino: 'devolver' }] });
     // A chave de serviço do CONECTA nunca vai para lá; a chave das notas nunca vai ao banco
     for (const c of chamadas.filter((x) => x.url.startsWith('https://notas.exemplo'))) {
       expect(JSON.stringify(c.headers)).not.toContain('chave-de-servico');

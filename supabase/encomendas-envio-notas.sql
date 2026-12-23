@@ -145,8 +145,13 @@ returns jsonb language sql stable security definer set search_path = public as $
         left join public.colaboradores v on v.id = e.vendedor_id
         left join public.vendedores_no_sistema_das_notas vl on vl.colaborador_id = e.vendedor_id
        where p.acao = 'enviar'), '[]'::jsonb),
+    -- Com o destino que Compras deu quando o cliente desistiu (devolver ou
+    -- estoque); nulo quando foi só cancelada (Elias, 23/12/2026)
     'canceladas', coalesce((
-      select jsonb_agg(p.encomenda_id order by p.encomenda_id) from p where p.acao = 'cancelar'), '[]'::jsonb)
+      select jsonb_agg(jsonb_build_object('conecta_id', p.encomenda_id, 'destino', e.destino_da_peca) order by p.encomenda_id)
+        from p
+        join public.encomendas e on e.id = p.encomenda_id
+       where p.acao = 'cancelar'), '[]'::jsonb)
   );
 $$;
 revoke all on function public.encomendas_envio_notas_lote(integer) from public, anon, authenticated;

@@ -634,8 +634,8 @@ o SQL, publicar e ligar, cada passo só com o OK do Elias.
 com `x-chave: <NOTAS_ENVIO_CHAVE>` e `{ "encomendas": [{ conecta_id, codigo,
 descricao, marca, fornecedor_codigo, fornecedor_nome, fornecedor_sigla,
 quantidade, custo, loja, vendedor_nome, observacao, situacao, pedido_em,
-prazo_texto, previsao_chegada }], "canceladas": [conecta_id] }`, até 200 por
-vez. **O custo e a observação vão** desde 23/12/2026 (Elias: a encomenda tem
+prazo_texto, previsao_chegada }], "canceladas": [{ conecta_id, destino }] }`,
+até 200 por vez. **O custo e a observação vão** desde 23/12/2026 (Elias: a encomenda tem
 de chegar preenchida como a digitada lá, que tem "Valor de custo" e o nome do
 cliente na observação); nenhum dos dois vai para o chat. Lá responde `{ recebidas, atualizadas, canceladas,
 recusadas: [{ conecta_id, motivo }] }`, e reenviar não duplica (pelo
@@ -655,6 +655,10 @@ do jeito de lá ("Santa Rita" vira "Sta Rita"), e tudo em nome do usuário de
 Compras `CONECTA_USUARIO_ID` — que pode corrigir o que precisar, como hoje
 (lá só o administrador ou quem criou altera). A **cancelada** sai da lista das
 pendentes: concluída, com a venda "cancelada" e "Cancelada no CONECTA".
+**O cliente desistiu** e Compras decidiu a peça: o `destino` vai junto —
+`devolver` (lá, a venda "cancelada", que é como a tela de lá registra a
+devolução) ou `estoque` (a venda "estoque"); a encomenda deixa de esperar a
+peça lá, e a já vendida não muda.
 
 **A volta (a busca).** `GET <NOTAS_EVENTOS_URL>?depois=<n>&limite=500`
 (…`/api/public/conecta/eventos`), mesma chave → `{ "eventos": [...], "ultimo" }`.
@@ -676,6 +680,21 @@ sem `conecta_id`, não gera evento.
 | `nota_lancada` | Só grava a NF e a data. A peça não "chega" por ela |
 | `em_conferencia` | A peça chegou: a mesma regra do botão de Compras (em conferência em Pirassununga, em transferência nas filiais), com o recado ao vendedor assinado por quem fez o pedido |
 | `conferida` | Grava a quantidade recebida — a soma do que veio nas notas **já conferidas** — e, se ainda não tinha chegado, chega. **Não marca "Recebida"**: o "Recebi" continua do vendedor |
+| `vendida` | A venda confirmada lá pela importação do RSYS (ou pela tela de lá): a encomenda vai para **entregue** e os lembretes param. Cancelada ou já entregue não muda. Sem recado |
+
+**Os passos que o vendedor ouve** (Elias, 23/12/2026: "todos os passos"):
+pedido realizado (o botão de Compras) → **NF lançada** (com o número da NF)
+→ chegou / em conferência → **conferência concluída** ("Veio 2 de 2", ou "Veio
+1 de 2 — o restante ainda vem"; quem já marcou "Recebi" não ouve) → ele
+confirma o recebimento ("Recebi"). A venda **não** é do vendedor: vem do RSYS.
+**NF lançada há 4 dias corridos sem a venda confirmada** (e sem desistência):
+o lembrete diário "Peça sem venda" pede que fale com o cliente e, se ele
+desistiu, toque "Cliente desistiu" — Compras decide devolver ou estoque, e o
+destino vai para lá. A peça que veio pelo sistema das notas não ouve também o
+lembrete dos 7 dias. Os avisos novos nascem como os outros recados de
+encomenda (assinados por quem fez o pedido) e tocam no celular pelo mesmo
+caminho. O lembrete das encomendas lê a NF lançada só quando a coluna existe:
+publicado antes do SQL, ele segue lendo como antes.
 
 **Problema (faltou, avariada, errada) não vem de lá** (decisão do Elias,
 23/12): lá a divergência é da nota inteira, em texto livre. O CONECTA mostra

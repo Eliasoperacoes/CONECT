@@ -61,12 +61,18 @@ create table if not exists public.conecta_eventos (
   seq                 bigserial primary key,
   evento_id           text not null unique,
   conecta_id          uuid not null,
-  situacao            text not null check (situacao in ('nota_lancada', 'em_conferencia', 'conferida')),
+  situacao            text not null,
   quantidade_recebida integer,
   ocorrido_em         timestamptz not null,
   nota                jsonb not null,
   criado_em           timestamptz not null default now()
 );
+-- Os passos que vão: a nota (lançada, em conferência, conferida) e a venda
+-- confirmada pelo RSYS (vendida). Trocada por nome, para rodar de novo
+alter table public.conecta_eventos drop constraint if exists conecta_eventos_situacao_check;
+alter table public.conecta_eventos drop constraint if exists conecta_eventos_situacao;
+alter table public.conecta_eventos add constraint conecta_eventos_situacao
+  check (situacao in ('nota_lancada', 'em_conferencia', 'conferida', 'vendida'));
 alter table public.conecta_eventos enable row level security;
 -- Sem política: ninguém logado lê nem grava; só o servidor (a rota) e o banco
 revoke all on public.conecta_eventos from anon, authenticated;
@@ -182,6 +188,32 @@ drop trigger if exists conecta_ao_mudar_nota on public.notas;
 create trigger conecta_ao_mudar_nota
   after update of status on public.notas
   for each row execute function public.conecta_ao_mudar_nota();
+
+-- A VENDA CONFIRMADA (Elias, 23/12/2026: "a confirmação da venda deve vir do
+-- RSYS"): quando a encomenda do CONECTA vira "vendida" aqui — pela importação
+-- da planilha do RSYS ou pela tela —, o CONECTA fica sabendo e a dá como
+-- entregue ao cliente. Uma vez por encomenda.
+create or replace function public.conecta_ao_vender()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.conecta_id is not null and new.venda_status = 'vendida' and old.venda_status is distinct from 'vendida' then
+    insert into public.conecta_eventos (evento_id, conecta_id, situacao, quantidade_recebida, ocorrido_em, nota)
+    values ('vendida:' || new.id, new.conecta_id, 'vendida', null, coalesce(new.venda_confirmada_em, now()), '{}'::jsonb)
+    on conflict (evento_id) do nothing;
+  end if;
+  return null;
+end;
+$$;
+revoke all on function public.conecta_ao_vender() from public, anon, authenticated;
+
+drop trigger if exists conecta_ao_vender on public.encomendas;
+create trigger conecta_ao_vender
+  after update of venda_status on public.encomendas
+  for each row execute function public.conecta_ao_vender();
 
 -- A MESMA FUNÇÃO DE HOJE, com uma linha a mais: guarda em qual nota a peça
 -- veio (encomenda_notas). Tudo o mais é idêntico ao que está em produção.
@@ -351,6 +383,8 @@ declare
   v_novo uuid;
   v_data date;
   v_custo numeric;
+  v_dest text;
+  v_ant text;
   recebidas integer := 0;
   atualizadas integer := 0;
   canceladas integer := 0;
@@ -429,16 +463,49 @@ begin
   end loop;
 
   for x in select * from jsonb_array_elements(coalesce(p_canceladas, '[]'::jsonb)) loop
-    v_id := null;
+    v_id := null; v_dest := null; v_ant := null;
     begin
-      v_id := (x #>> '{}')::uuid;
+      -- { conecta_id, destino } — ou só o conecta_id, como texto
+      v_id := (case when jsonb_typeof(x) = 'object' then x ->> 'conecta_id' else x #>> '{}' end)::uuid;
     exception when others then
       v_id := null;
     end;
-    if v_id is null then
-      recusadas := recusadas || jsonb_build_object('conecta_id', x #>> '{}', 'motivo', 'conecta_id inválido');
+    v_dest := case when jsonb_typeof(x) = 'object' then nullif(btrim(coalesce(x ->> 'destino', '')), '') end;
+    if v_id is null or (v_dest is not null and v_dest not in ('devolver', 'estoque', 'nao_pedida')) then
+      recusadas := recusadas || jsonb_build_object(
+        'conecta_id', case when jsonb_typeof(x) = 'object' then x ->> 'conecta_id' else x #>> '{}' end,
+        'motivo', 'conecta_id inválido ou destino desconhecido (use devolver ou estoque)');
       continue;
     end if;
+
+    if v_dest in ('devolver', 'estoque') then
+      -- O CLIENTE DESISTIU e Compras decidiu a peça no CONECTA (Elias, 23/12/2026):
+      -- devolver ao fornecedor (aqui, a venda "cancelada", como a tela registra a
+      -- devolução) ou estoque. A encomenda deixa de esperar a peça. A vendida não muda.
+      select e.venda_status into v_ant from public.encomendas e where e.conecta_id = v_id for update;
+      update public.encomendas e
+         set status = 'concluida',
+             venda_status = case v_dest when 'devolver' then 'cancelada' else 'estoque' end,
+             venda_observacao = case v_dest when 'devolver' then 'Cliente desistiu · devolver ao fornecedor (decidido no CONECTA)'
+                                             else 'Cliente desistiu · peça para o estoque (decidido no CONECTA)' end,
+             observacao = left(concat_ws(' · ', e.observacao, 'Cliente desistiu no CONECTA'), 300),
+             confirmada_em = coalesce(e.confirmada_em, now()),
+             confirmada_por = coalesce(e.confirmada_por, p_usuario),
+             venda_atualizado_em = now(),
+             venda_atualizado_por = p_usuario,
+             updated_at = now()
+       where e.conecta_id = v_id and e.venda_status <> 'vendida'
+       returning e.id into v_novo;
+      if found then
+        insert into public.encomenda_historico (encomenda_id, usuario_id, usuario_nome, status_anterior, status_novo, observacao)
+        values (v_novo, p_usuario, 'CONECTA', v_ant, case v_dest when 'devolver' then 'cancelada' else 'estoque' end,
+                case v_dest when 'devolver' then 'Cliente desistiu: devolver ao fornecedor (CONECTA)'
+                                            else 'Cliente desistiu: peça para o estoque (CONECTA)' end);
+        canceladas := canceladas + 1;
+      end if;
+      continue;
+    end if;
+
     update public.encomendas e
        set status = 'concluida',
            venda_status = 'cancelada',
@@ -514,18 +581,22 @@ Crie também o segredo CONECTA_USUARIO_ID: o id (uuid) do usuário de Compras de
 //  minuto no horário das lojas:
 //
 //   POST /api/public/conecta/encomendas
-//        { encomendas: [...], canceladas: [conecta_id] }
+//        { encomendas: [...], canceladas: [{ conecta_id, destino }] }
 //      → { recebidas, atualizadas, canceladas, recusadas: [{ conecta_id, motivo }] }
 //      As encomendas que Compras pediu ao fornecedor no CONECTA entram aqui
 //      preenchidas como as digitadas (código, descrição, fornecedor, quantidade,
 //      valor de custo, vendedor da lista, observação; pedido enviado), em nome
 //      do usuário de Compras CONECTA_USUARIO_ID. Mandar de novo não duplica.
 //
+//      A cancelada leva o destino que Compras deu quando o cliente desistiu:
+//      devolver (aqui, a venda "cancelada") ou estoque.
+//
 //   GET  /api/public/conecta/eventos?depois=<n>&limite=<até 500>
 //      → { eventos: [...], ultimo: <n> }
-//      O que aconteceu com a nota de cada encomenda do CONECTA (lançada, em
-//      conferência, conferida), da fila `conecta_eventos`, que o banco enche
-//      sozinho. O CONECTA guarda o `ultimo` e pede dali em diante.
+//      O que aconteceu com cada encomenda do CONECTA — a nota lançada, em
+//      conferência, conferida, e a venda confirmada pelo RSYS —, da fila
+//      `conecta_eventos`, que o banco enche sozinho. O CONECTA guarda o
+//      `ultimo` e pede dali em diante.
 //
 //  Segurança: as duas só com o cabeçalho x-chave igual ao segredo
 //  CONECTA_CHAVE (mínimo 32 caracteres; diferente das chaves do Painel).
@@ -576,7 +647,9 @@ async function banco(db?: Banco): Promise<Banco> {
 }
 
 /** O corpo do CONECTA, conferido por cima; cada encomenda é conferida no banco, uma a uma. */
-function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; canceladas: string[] } | string {
+type Cancelada = string | { conecta_id: string; destino?: string | null };
+
+function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; canceladas: Cancelada[] } | string {
   if (!corpo || typeof corpo !== "object" || Array.isArray(corpo)) return "corpo deve ser um objeto";
   const c = corpo as Record<string, unknown>;
   const encomendas = c.encomendas ?? [];
@@ -584,8 +657,11 @@ function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; 
   if (!Array.isArray(encomendas) || !Array.isArray(canceladas)) return "encomendas e canceladas devem ser listas";
   if (encomendas.length + canceladas.length > MAX_ENCOMENDAS) return "mais de 500 encomendas";
   if (encomendas.some((e) => !e || typeof e !== "object" || Array.isArray(e))) return "cada encomenda deve ser um objeto";
-  if (canceladas.some((id) => typeof id !== "string")) return "canceladas deve ser uma lista de conecta_id";
-  return { encomendas: encomendas as Record<string, unknown>[], canceladas: canceladas as string[] };
+  const cancelada = (c: unknown) =>
+    typeof c === "string" ||
+    (!!c && typeof c === "object" && !Array.isArray(c) && typeof (c as { conecta_id?: unknown }).conecta_id === "string");
+  if (!canceladas.every(cancelada)) return "canceladas deve ser uma lista de { conecta_id, destino }";
+  return { encomendas: encomendas as Record<string, unknown>[], canceladas: canceladas as Cancelada[] };
 }
 
 export async function receberEncomendasDoConecta(req: Request, db?: Banco, vendedores?: Vendedor[]): Promise<Response> {

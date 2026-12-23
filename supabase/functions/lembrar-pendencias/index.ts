@@ -1388,6 +1388,7 @@ var conversaComCompras = (vendedorId) => `compras-${vendedorId}`;
 var HORAS_PARA_O_RECEBI = 4;
 var HORAS_PARA_O_GERENTE = 24;
 var DIAS_SEM_ENTREGAR = 7;
+var DIAS_SEM_VENDA = 4;
 var DIAS_PARADA = 3;
 var HORA_DO_RESUMO = 9;
 var HORA = 3600000;
@@ -1458,7 +1459,7 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
       }));
     }
   }
-  const naoEntregues = encomendas.filter((e) => e.situacao === "recebida" && naJanela(e.recebidaEm, DIAS_SEM_ENTREGAR * 24, agora));
+  const naoEntregues = encomendas.filter((e) => e.situacao === "recebida" && !e.notaLancadaEm && naJanela(e.recebidaEm, DIAS_SEM_ENTREGAR * 24, agora));
   for (const [vendedor, suas] of porPessoa2(naoEntregues, (e) => e.vendedorId)) {
     if (!ativo.has(vendedor))
       continue;
@@ -1466,6 +1467,16 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
       ...naConversaDele(vendedor),
       conversa: "Peça não entregue",
       texto: `${pecas(suas)} recebida${suas.length === 1 ? "" : "s"} há ${DIAS_SEM_ENTREGAR} dias e ainda não entregue${suas.length === 1 ? "" : "s"} ao cliente. Avise o cliente ou marque "Entregue".`
+    }));
+  }
+  const semVenda = encomendas.filter((e) => ["pedido_realizado", "em_transferencia", "em_conferencia", "recebida"].includes(e.situacao) && !e.desistiuSemDestino && naJanela(e.notaLancadaEm ?? null, DIAS_SEM_VENDA * 24, agora));
+  for (const [vendedor, suas] of porPessoa2(semVenda, (e) => e.vendedorId)) {
+    if (!ativo.has(vendedor))
+      continue;
+    lembretes.push(aviso(vendedor, "devolucao", {
+      ...naConversaDele(vendedor),
+      conversa: "Peça sem venda",
+      texto: `${pecas(suas)} com NF lançada há ${DIAS_SEM_VENDA} dias e sem venda confirmada no RSYS. Fale com o cliente; se ele desistiu, toque "Cliente desistiu" para Compras pedir a devolução.`
     }));
   }
   if (horaEmBrasilia(agora) === HORA_DO_RESUMO) {
@@ -1870,8 +1881,19 @@ var alertarSemBater = async (segredo, simular) => {
 var lembrarEncomendas = async (segredo, simular) => {
   const { ler } = criarLeitor();
   const agora = new Date;
+  const COLUNAS = "id,codigo,quantidade,situacao,vendedor_id,loja,criada_em,conferencia_em,recebida_em,previsao_chegada,problema,problema_resolvido_em,desistiu_em";
+  const FILTRO = "&situacao=in.(encomendada,pedido_realizado,em_transferencia,em_conferencia,recebida)";
+  const lerEncomendas = async () => {
+    try {
+      return await ler(`encomendas?select=${COLUNAS},nota_lancada_em${FILTRO}`, true);
+    } catch (e) {
+      if (!String(e instanceof Error ? e.message : e).includes("42703"))
+        throw e;
+      return ler(`encomendas?select=${COLUNAS}${FILTRO}`, true);
+    }
+  };
   const [encomendas, pessoas] = await Promise.all([
-    ler("encomendas?select=id,codigo,quantidade,situacao,vendedor_id,loja,criada_em,conferencia_em,recebida_em,previsao_chegada,problema,problema_resolvido_em,desistiu_em" + "&situacao=in.(encomendada,pedido_realizado,em_transferencia,em_conferencia,recebida)", true),
+    lerEncomendas(),
     ler("colaboradores?select=id,setor,loja,nivel,ativo&ativo=eq.true")
   ]);
   const lembretes = planejarLembretesDeEncomendas(encomendas.map((e) => ({
@@ -1884,6 +1906,7 @@ var lembrarEncomendas = async (segredo, simular) => {
     criadaEm: String(e.criada_em),
     conferenciaEm: e.conferencia_em ?? null,
     recebidaEm: e.recebida_em ?? null,
+    notaLancadaEm: e.nota_lancada_em ?? null,
     previsaoChegada: e.previsao_chegada ?? null,
     problemaAberto: !!e.problema && !e.problema_resolvido_em,
     desistiuSemDestino: !!e.desistiu_em

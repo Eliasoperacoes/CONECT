@@ -221,7 +221,13 @@ describe('a chegada pela nota: a regra do botão de Compras', () => {
     const r = (await receber([
       evento(id, 'nota_lancada', { nota: { numero_nf: '555', fornecedor_codigo: '77' }, quantidade_recebida: 2 }),
     ])) as Resultado;
-    expect([r.aplicadas, r.recados]).toEqual([1, []]);
+    // Não chega, mas o vendedor fica sabendo da NF (Elias, 23/12/2026: "todos os passos")
+    expect([r.aplicadas, r.recados.length]).toEqual([1, 1]);
+    const lancada = await banco.db.query<{ texto: string; aviso_encomenda: string; remetente_id: string }>(
+      `select texto, aviso_encomenda, remetente_id from public.mensagens where id = $1`, [r.recados[0]]
+    );
+    expect(lancada.rows[0]).toMatchObject({ aviso_encomenda: 'nota_lancada', remetente_id: 'caio' });
+    expect(lancada.rows[0].texto).toMatch(/^A nota fiscal da sua peça foi lançada e aguarda a conferência:\n2× OC\d+ \(MAHLE\) · DPK\nNF 555$/);
     // A quantidade só vale na conferência concluída
     expect(await encomenda(id)).toMatchObject({
       situacao: 'pedido_realizado', nota_numero: '555', nota_fornecedor_codigo: '77', lancada: '18/12 10:00', quantidade_recebida: null,
@@ -256,11 +262,16 @@ describe('a chegada pela nota: a regra do botão de Compras', () => {
     };
     await limpar();
     const r = (await receber(Object.values(ids).map((id) => evento(id, 'conferida', { quantidade_recebida: 2 })))) as Resultado;
-    expect([r.aplicadas, r.recados]).toEqual([5, []]);
+    // Só a que segue em transferência ouve que a conferência terminou: as outras já passaram dali
+    expect([r.aplicadas, r.recados.length]).toEqual([5, 1]);
+    const conferida = await banco.db.query<{ texto: string; encomenda_ids: string[] }>(`select texto, encomenda_ids from public.mensagens where id = $1`, [r.recados[0]]);
+    expect(conferida.rows[0].encomenda_ids).toEqual([ids.em_transferencia]);
+    expect(conferida.rows[0].texto).toMatch(/^A conferência da sua peça foi concluída:\n.*\nVeio 2 de 2$/);
     for (const [situacao, id] of Object.entries(ids)) {
       expect([situacao, (await encomenda(id)).situacao, (await encomenda(id)).nota_numero]).toEqual([situacao, situacao, '123456']);
     }
-    expect([...(await recados('bia')), ...(await recados('duda'))]).toEqual([]);
+    expect(await recados('bia')).toEqual([]);
+    expect((await recados('duda')).map((m) => m.aviso_encomenda)).toEqual(['conferida']);
   });
 
   test('sem quem fez o pedido (colaborador apagado): guarda a nota e espera o botão de Compras', async () => {
@@ -279,15 +290,17 @@ describe('a divergência da conferência vira o Problema da encomenda', () => {
     const r = (await receber([
       evento(id, 'conferida', { quantidade_recebida: 1, problema: 'faltou', problema_detalhe: 'veio 1 de 2' }),
     ])) as Resultado;
-    expect([r.aplicadas, r.recados.length]).toEqual([1, 2]);
+    // A chegada, o Problema e a conferência concluída ("veio 1 de 2 — o restante ainda vem")
+    expect([r.aplicadas, r.recados.length]).toEqual([1, 3]);
     expect(await encomenda(id)).toMatchObject({
       situacao: 'em_conferencia', quantidade_recebida: 1, problema: 'faltou',
       problema_detalhe: 'Conferência da NF 123456: veio 1 de 2', problema_por: null,
     });
-    // Os dois na mesma transação (mesma hora): a ordem entre eles não importa
+    // Os três na mesma transação (mesma hora): a ordem entre eles não importa
     const ms = (await recados('bia')).sort((a, b) => a.aviso_encomenda.localeCompare(b.aviso_encomenda));
-    expect(ms.map((m) => [m.remetente_id, m.aviso_encomenda])).toEqual([['caio', 'em_conferencia'], ['caio', 'problema']]);
-    expect(ms[1].texto).toEndWith('Faltou peça — Conferência da NF 123456: veio 1 de 2');
+    expect(ms.map((m) => [m.remetente_id, m.aviso_encomenda])).toEqual([['caio', 'conferida'], ['caio', 'em_conferencia'], ['caio', 'problema']]);
+    expect(ms[0].texto).toEndWith('Veio 1 de 2 — o restante ainda vem');
+    expect(ms[2].texto).toEndWith('Faltou peça — Conferência da NF 123456: veio 1 de 2');
   });
 
   test('um problema ainda aberto não é trocado pela nota; resolvido, a nota abre outro', async () => {
@@ -324,7 +337,7 @@ describe('o que chega torto', () => {
     expect(r.recusadas.map((x) => x.motivo)).toEqual([
       'campo em formato inválido',
       'encomenda não encontrada',
-      'situação desconhecida: use nota_lancada, em_conferencia ou conferida',
+      'situação desconhecida: use nota_lancada, em_conferencia, conferida ou vendida',
       'problema só na conferência concluída',
       'problema desconhecido: use faltou, avariada ou errada',
       'quantidade_recebida fora de 0 a 999',
@@ -416,5 +429,33 @@ describe('o recado sem login', () => {
         expect([nome, trecho(delta, nome)]).toEqual([nome, daOrigem]);
       }
     }
+  });
+});
+
+describe('a venda confirmada pelo RSYS (Elias, 23/12/2026: "a confirmação da venda deve vir do RSYS")', () => {
+  test('vendida lá: aqui a peça foi entregue ao cliente, sem o vendedor tocar em nada e sem recado', async () => {
+    await limpar();
+    const ids = {
+      em_conferencia: await pedida('bia', { situacao: `'em_conferencia'` }),
+      recebida: await pedida('bia', { situacao: `'recebida'` }),
+      em_transferencia: await pedida('duda', { situacao: `'em_transferencia'` }),
+    };
+    const r = (await receber(Object.values(ids).map((id) => evento(id, 'vendida', { nota: {} })))) as Resultado;
+    expect([r.aplicadas, r.recusadas, r.recados]).toEqual([3, [], []]);
+    for (const id of Object.values(ids)) {
+      const e = await encomenda(id);
+      expect([e.situacao, e.entregue_em !== null]).toEqual(['entregue', true]);
+    }
+  });
+
+  test('cancelada ou já entregue fica como está; a NF de antes não se perde', async () => {
+    await limpar();
+    const cancelada = await pedida('bia', { situacao: `'cancelada'` });
+    const entregue = await pedida('bia', { situacao: `'entregue'`, entregue_em: `'2026-12-01T10:00:00-03:00'`, nota_numero: `'777'` });
+    await receber([evento(cancelada, 'vendida', { nota: {} }), evento(entregue, 'vendida', { nota: {} })]);
+    expect((await encomenda(cancelada)).situacao).toBe('cancelada');
+    expect(await encomenda(entregue)).toMatchObject({ situacao: 'entregue', nota_numero: '777' });
+    const quando = await banco.db.query<{ d: string }>(`select to_char(entregue_em at time zone 'America/Sao_Paulo', 'DD/MM') as d from public.encomendas where id = $1`, [entregue]);
+    expect(quando.rows[0].d).toBe('01/12');
   });
 });

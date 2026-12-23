@@ -7,7 +7,10 @@
  *
  *   - VENDEDOR: a peça em conferência há 4 h sem o "Recebi";
  *   - GERENTE DA LOJA: a mesma peça há 1 dia — ele pode confirmar pelo vendedor;
- *   - VENDEDOR: recebida há 7 dias e não entregue ao cliente;
+ *   - VENDEDOR: recebida há 7 dias e não entregue ao cliente (a que não passou
+ *     pelo sistema das notas);
+ *   - VENDEDOR: NF lançada há 4 dias e a venda sem confirmação do RSYS —
+ *     peça a devolução (Elias, 23/12/2026);
  *   - COMPRAS, uma vez por dia (9h): parada há 3 dias sem pedido, pedido que
  *     passou do dia previsto, problema aberto, desistência sem destino.
  *
@@ -24,6 +27,12 @@ import { hojeEmBrasilia } from '../servicos/apuracaoDoDia';
 export const HORAS_PARA_O_RECEBI = 4;
 export const HORAS_PARA_O_GERENTE = 24;
 export const DIAS_SEM_ENTREGAR = 7;
+/**
+ * Dias corridos da NF lançada sem a venda confirmada pelo RSYS (que chega
+ * pelo sistema das notas e dá a encomenda como entregue): passou disso, o
+ * vendedor é lembrado de pedir a devolução (Elias, 23/12/2026).
+ */
+export const DIAS_SEM_VENDA = 4;
 export const DIAS_PARADA = 3;
 /** A hora (Brasília) do resumo diário de Compras */
 export const HORA_DO_RESUMO = 9;
@@ -38,6 +47,8 @@ export interface EncomendaParaLembrar {
   criadaEm: string;
   conferenciaEm: string | null;
   recebidaEm: string | null;
+  /** Quando a NF foi lançada no sistema das notas (nula sem a integração) */
+  notaLancadaEm?: string | null;
   /** O dia previsto de chegada, gravado no pedido (AAAA-MM-DD) */
   previsaoChegada: string | null;
   problemaAberto: boolean;
@@ -147,8 +158,11 @@ export const planejarLembretesDeEncomendas = (encomendas: EncomendaParaLembrar[]
     }
   }
 
-  // VENDEDOR: recebida e não entregue ao cliente
-  const naoEntregues = encomendas.filter((e) => e.situacao === 'recebida' && naJanela(e.recebidaEm, DIAS_SEM_ENTREGAR * 24, agora));
+  // VENDEDOR: recebida e não entregue ao cliente — a que veio pelo sistema
+  // das notas tem o lembrete da venda, abaixo, e não ouve os dois
+  const naoEntregues = encomendas.filter(
+    (e) => e.situacao === 'recebida' && !e.notaLancadaEm && naJanela(e.recebidaEm, DIAS_SEM_ENTREGAR * 24, agora)
+  );
   for (const [vendedor, suas] of porPessoa(naoEntregues, (e) => e.vendedorId)) {
     if (!ativo.has(vendedor)) continue;
     lembretes.push(
@@ -156,6 +170,25 @@ export const planejarLembretesDeEncomendas = (encomendas: EncomendaParaLembrar[]
         ...naConversaDele(vendedor),
         conversa: 'Peça não entregue',
         texto: `${pecas(suas)} recebida${suas.length === 1 ? '' : 's'} há ${DIAS_SEM_ENTREGAR} dias e ainda não entregue${suas.length === 1 ? '' : 's'} ao cliente. Avise o cliente ou marque "Entregue".`,
+      })
+    );
+  }
+
+  // VENDEDOR: NF lançada há 4 dias e a venda não confirmada pelo RSYS. Quem
+  // desistiu já está com Compras; a vendida já saiu daqui (entregue)
+  const semVenda = encomendas.filter(
+    (e) =>
+      ['pedido_realizado', 'em_transferencia', 'em_conferencia', 'recebida'].includes(e.situacao) &&
+      !e.desistiuSemDestino &&
+      naJanela(e.notaLancadaEm ?? null, DIAS_SEM_VENDA * 24, agora)
+  );
+  for (const [vendedor, suas] of porPessoa(semVenda, (e) => e.vendedorId)) {
+    if (!ativo.has(vendedor)) continue;
+    lembretes.push(
+      aviso(vendedor, 'devolucao', {
+        ...naConversaDele(vendedor),
+        conversa: 'Peça sem venda',
+        texto: `${pecas(suas)} com NF lançada há ${DIAS_SEM_VENDA} dias e sem venda confirmada no RSYS. Fale com o cliente; se ele desistiu, toque "Cliente desistiu" para Compras pedir a devolução.`,
       })
     );
   }

@@ -222,6 +222,21 @@ grant execute on function public.marcar_problema(uuid, text, text) to authentica
 -- A encomenda sem quem fez o pedido (colaborador apagado) guarda a nota,
 -- mas não muda: falta quem assine o recado, e o botão de Compras resolve.
 -- ------------------------------------------------------------
+
+-- O texto dos avisos que só o sistema das notas dá (a NF lançada, a
+-- conferência concluída). As linhas das peças saem de `texto_do_aviso`, no
+-- formato de todos os recados: só a abertura é daqui.
+create or replace function public.texto_do_aviso_das_notas(aviso text, ids uuid[], extra text)
+returns text language sql stable security definer set search_path = public as $$
+  select case aviso
+           when 'nota_lancada' then 'A nota fiscal da sua peça foi lançada e aguarda a conferência:'
+           when 'conferida'    then 'A conferência da sua peça foi concluída:'
+         end
+         || substr(t, position(E'\n' in t))
+    from (select public.texto_do_aviso('problema', ids, extra) as t) x;
+$$;
+revoke all on function public.texto_do_aviso_das_notas(text, uuid[], text) from public, anon, authenticated;
+
 create or replace function public.encomendas_receber_das_notas(p_atualizacoes jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -243,6 +258,9 @@ declare
   repetidas integer := 0;
   recusadas jsonb := '[]'::jsonb;
   chegaram  uuid[] := '{}';
+  lancadas  jsonb := '[]'::jsonb;
+  conferidas jsonb := '[]'::jsonb;
+  vendidas  uuid[] := '{}';
   problemas jsonb := '[]'::jsonb;
   recados   text[] := '{}';
   g         record;
@@ -283,8 +301,8 @@ begin
     end;
     motivo := coalesce(motivo, case
       when enc is null then 'sem conecta_id'
-      when sit is null or sit not in ('nota_lancada', 'em_conferencia', 'conferida')
-        then 'situação desconhecida: use nota_lancada, em_conferencia ou conferida'
+      when sit is null or sit not in ('nota_lancada', 'em_conferencia', 'conferida', 'vendida')
+        then 'situação desconhecida: use nota_lancada, em_conferencia, conferida ou vendida'
       when quando is null then 'sem ocorrido_em'
       when qtd is not null and (qtd < 0 or qtd > 999) then 'quantidade_recebida fora de 0 a 999'
       when prob is not null and prob not in ('faltou', 'avariada', 'errada')
@@ -322,6 +340,19 @@ begin
     if sit in ('em_conferencia', 'conferida') and e.situacao = 'pedido_realizado' and not (achada = any(chegaram)) then
       chegaram := chegaram || achada;
     end if;
+    -- OS AVISOS DE CADA PASSO (Elias, 23/12/2026: "todos os passos"): a NF
+    -- lançada e a conferência concluída também chegam ao vendedor
+    if sit = 'nota_lancada' and e.situacao = 'pedido_realizado' then
+      lancadas := lancadas || jsonb_build_object('id', achada, 'nf', coalesce(nullif(btrim(a -> 'nota' ->> 'numero_nf'), ''), 'sem número'));
+    end if;
+    -- Quem já marcou "Recebi" não precisa saber que a conferência terminou
+    if sit = 'conferida' and qtd is not null and e.situacao in ('pedido_realizado', 'em_transferencia', 'em_conferencia') then
+      conferidas := conferidas || jsonb_build_object('id', achada, 'veio', qtd, 'de', e.quantidade);
+    end if;
+    -- A VENDA CONFIRMADA PELO RSYS (lá): a peça foi para o cliente
+    if sit = 'vendida' then
+      vendidas := vendidas || achada;
+    end if;
     if prob is not null then
       problemas := problemas || jsonb_build_object('id', achada, 'tipo', prob, 'detalhe', det);
     end if;
@@ -338,6 +369,38 @@ begin
     perform set_config('conecta.recado_em_nome_de', g.pedido_por, true);
     recados := recados || array(select c.mensagem_id from public.chegada_do_fornecedor(g.ids, null) c where c.mensagem_id is not null);
   end loop;
+
+  -- A NF lançada: um recado por vendedor e por nota, assinado por quem fez o pedido
+  for g in
+    select x.pedido_por, x.vendedor_id, l.v ->> 'nf' as nf, array_agg(x.id order by x.criada_em) as ids
+      from jsonb_array_elements(lancadas) as l(v)
+      join public.encomendas x on x.id = (l.v ->> 'id')::uuid
+     where x.pedido_por is not null and x.vendedor_id is not null
+     group by x.pedido_por, x.vendedor_id, l.v ->> 'nf'
+  loop
+    perform set_config('conecta.recado_em_nome_de', g.pedido_por, true);
+    recados := recados || public.escrever_recado(g.vendedor_id,
+                 public.texto_do_aviso_das_notas('nota_lancada', g.ids, 'NF ' || g.nf), 'nota_lancada', null, g.ids);
+  end loop;
+
+  -- A conferência concluída: um recado por encomenda, com quanto veio
+  for p in select x.v from jsonb_array_elements(conferidas) as x(v) loop
+    select * into e from public.encomendas x where x.id = (p ->> 'id')::uuid;
+    continue when e.pedido_por is null or e.vendedor_id is null;
+    perform set_config('conecta.recado_em_nome_de', e.pedido_por, true);
+    recados := recados || public.escrever_recado(e.vendedor_id,
+                 public.texto_do_aviso_das_notas('conferida', array[e.id],
+                   'Veio ' || (p ->> 'veio') || ' de ' || (p ->> 'de')
+                   || case when (p ->> 'veio')::int < (p ->> 'de')::int then ' — o restante ainda vem' else '' end),
+                 'conferida', null, array[e.id]);
+  end loop;
+
+  -- A venda confirmada pelo RSYS: entregue ao cliente, e os lembretes param.
+  -- Cancelada ou já entregue fica como está.
+  update public.encomendas x
+     set situacao = 'entregue', entregue_em = coalesce(x.entregue_em, now())
+   where x.id = any(vendidas)
+     and x.situacao in ('pedido_realizado', 'em_transferencia', 'em_conferencia', 'recebida');
 
   -- A divergência da conferência vira o Problema da encomenda. Um problema
   -- ainda aberto já está com Compras: a nota não troca o que alguém marcou

@@ -61,7 +61,7 @@ const encomenda = async (mudar: Record<string, string> = {}): Promise<string> =>
   return r.rows[0].id;
 };
 
-type Lote = { encomendas: Record<string, unknown>[]; canceladas: string[] };
+type Lote = { encomendas: Record<string, unknown>[]; canceladas: { conecta_id: string; destino: string | null }[] };
 
 /** Como a chave de serviço (o papel service_role do banco). */
 const comoServico = async <T,>(sql: string, args: unknown[] = []): Promise<T> => {
@@ -208,7 +208,8 @@ describe('o que volta', () => {
     expect(await temPendente()).toBe(false);
 
     await banco.db.exec(`update public.encomendas set situacao = 'cancelada', cancelada_em = now() where id = '${id}'`);
-    expect(await lote()).toEqual({ encomendas: [], canceladas: [id] });
+    // Só cancelada (sem desistência): sem destino
+    expect(await lote()).toEqual({ encomendas: [], canceladas: [{ conecta_id: id, destino: null }] });
     expect(await resultado([], [id], [])).toEqual({ aceitas: 0, canceladas: 1, falhas: 0 });
     expect(await lote()).toEqual({ encomendas: [], canceladas: [] });
   });

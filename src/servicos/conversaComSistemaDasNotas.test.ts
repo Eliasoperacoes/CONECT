@@ -73,7 +73,7 @@ const comoServico = async <T,>(db: PGlite, sql: string, args: unknown[] = []): P
   }
 };
 
-type Lote = { encomendas: Record<string, unknown>[]; canceladas: string[] };
+type Lote = { encomendas: Record<string, unknown>[]; canceladas: { conecta_id: string; destino: string | null }[] };
 type RespostaDeLa = { recebidas: number; atualizadas: number; canceladas: number; recusadas: { conecta_id: string; motivo: string }[] };
 
 /** Uma volta do envio: o lote do CONECTA → lá; o que lá aceitou volta ao CONECTA */
@@ -87,7 +87,7 @@ const enviarLote = async (): Promise<{ lote: Lote; resposta: RespostaDeLa }> => 
   const recusadas = new Set(resposta.recusadas.map((r) => r.conecta_id));
   await comoServico(conecta.db, `select public.encomendas_envio_notas_resultado($1::uuid[], $2::uuid[], $3::jsonb) as r`, [
     lote.encomendas.map((e) => e.conecta_id).filter((id) => !recusadas.has(id as string)),
-    lote.canceladas.filter((id) => !recusadas.has(id)),
+    lote.canceladas.map((c) => c.conecta_id).filter((id) => !recusadas.has(id)),
     JSON.stringify(resposta.recusadas),
   ]);
   return { lote, resposta };
@@ -290,12 +290,12 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
     await enviarLote();
     await conecta.db.query(`update public.encomendas set situacao = 'cancelada', cancelada_em = now() where id = $1`, [id]);
     const { lote, resposta } = await enviarLote();
-    expect(lote.canceladas).toContain(id);
+    expect(lote.canceladas).toContainEqual({ conecta_id: id, destino: null });
     expect(resposta.canceladas).toBe(1);
     const e = await la(id);
     expect([e.status, e.venda_status, e.observacao.endsWith('Cancelada no CONECTA')]).toEqual(['concluida', 'cancelada', true]);
     // O cancelamento aceito não vai de novo
-    expect((await enviarLote()).lote.canceladas).not.toContain(id);
+    expect((await enviarLote()).lote.canceladas.map((c) => c.conecta_id)).not.toContain(id);
   });
 });
 
@@ -391,6 +391,73 @@ describe('a volta: o que acontece com a nota lá chega ao CONECTA', () => {
       ['conferencia_concluida_em', 'conferencia_iniciada_em', 'controle', 'fornecedor_codigo', 'lancada_em', 'loja', 'numero_nf'].sort()
     );
     expect(um.nota.loja).toBe('pirassununga');
+  });
+});
+
+describe('TODOS OS PASSOS (Elias, 23/12/2026)', () => {
+  const avisosDo = async (vendedor: string, desde: string) =>
+    (
+      await conecta.db.query<{ aviso_encomenda: string; texto: string }>(
+        `select m.aviso_encomenda, m.texto from public.mensagens m
+          where m.conversa_id = public.conversa_com_compras($1) and m.aviso_encomenda is not null and m.criado_em >= $2::timestamptz
+          order by m.criado_em, m.id`,
+        [vendedor, desde]
+      )
+    ).rows;
+
+  test('pedida → NF lançada → em conferência → conferida → vendida no RSYS: o vendedor ouve cada passo, e a venda a dá como entregue', async () => {
+    await buscarEventos();
+    const id = await pedidaNoConecta('bia');
+    await enviarLote();
+    const inicio = (await conecta.db.query<{ t: string }>(`select now()::text as t`)).rows[0].t;
+    const encLa = await la(id);
+
+    const nota = await lancarNota('556001', [{ id: encLa.id, qtd: 2 }]);
+    await buscarEventos();
+    await conferir(nota);
+    await buscarEventos();
+    await concluir(nota);
+    await buscarEventos();
+    const avisos = await avisosDo('bia', inicio);
+    expect(avisos.map((a) => a.aviso_encomenda)).toEqual(['nota_lancada', 'em_conferencia', 'conferida']);
+    expect(avisos[0].texto).toEndWith('NF 556001');
+    expect(avisos[2].texto).toEndWith('Veio 2 de 2');
+    expect((await aqui(id)).situacao).toBe('em_conferencia');
+
+    // A venda chega lá pela importação da planilha do RSYS
+    await notas.query(`update public.encomendas set venda_status = 'vendida', pedido_venda = '9001', venda_confirmada_em = now() where id = $1`, [encLa.id]);
+    const { feito } = await buscarEventos();
+    expect(feito).toMatchObject({ aplicadas: 1, recusadas: [] });
+    expect((await aqui(id)).situacao).toBe('entregue');
+    // E o vendedor não ouve nada por ela
+    expect((await avisosDo('bia', inicio)).length).toBe(3);
+    // Vender de novo (a planilha importada outra vez) não manda outro evento
+    await notas.query(`update public.encomendas set venda_status = 'aguardando_confirmacao' where id = $1`, [encLa.id]);
+    await notas.query(`update public.encomendas set venda_status = 'vendida' where id = $1`, [encLa.id]);
+    expect((await buscarEventos()).fila.eventos).toEqual([]);
+  });
+
+  test('O CLIENTE DESISTIU: o destino que Compras deu chega lá — devolver (venda cancelada) ou estoque', async () => {
+    const devolver = await pedidaNoConecta('bia');
+    const estoque = await pedidaNoConecta('bia');
+    const vendida = await pedidaNoConecta('bia');
+    await enviarLote();
+    // A que já tinha sido vendida lá não muda
+    await notas.query(`update public.encomendas set venda_status = 'vendida' where conecta_id = $1`, [vendida]);
+    for (const [id, destino] of [[devolver, 'devolver'], [estoque, 'estoque'], [vendida, 'devolver']]) {
+      await conecta.db.query(
+        `update public.encomendas set desistiu_em = now(), situacao = 'cancelada', cancelada_em = now(), destino_da_peca = $2 where id = $1`,
+        [id, destino]
+      );
+    }
+    const { lote, resposta } = await enviarLote();
+    expect(lote.canceladas).toContainEqual({ conecta_id: devolver, destino: 'devolver' });
+    expect(resposta).toMatchObject({ canceladas: 2, recusadas: [] });
+    const d = await la(devolver);
+    expect([d.status, d.venda_status, d.venda_observacao]).toEqual(['concluida', 'cancelada', 'Cliente desistiu · devolver ao fornecedor (decidido no CONECTA)']);
+    const e = await la(estoque);
+    expect([e.status, e.venda_status, e.venda_observacao]).toEqual(['concluida', 'estoque', 'Cliente desistiu · peça para o estoque (decidido no CONECTA)']);
+    expect((await la(vendida)).venda_status).toBe('vendida');
   });
 });
 

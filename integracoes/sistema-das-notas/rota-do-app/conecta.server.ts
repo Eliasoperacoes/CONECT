@@ -5,18 +5,22 @@
 //  minuto no horário das lojas:
 //
 //   POST /api/public/conecta/encomendas
-//        { encomendas: [...], canceladas: [conecta_id] }
+//        { encomendas: [...], canceladas: [{ conecta_id, destino }] }
 //      → { recebidas, atualizadas, canceladas, recusadas: [{ conecta_id, motivo }] }
 //      As encomendas que Compras pediu ao fornecedor no CONECTA entram aqui
 //      preenchidas como as digitadas (código, descrição, fornecedor, quantidade,
 //      valor de custo, vendedor da lista, observação; pedido enviado), em nome
 //      do usuário de Compras CONECTA_USUARIO_ID. Mandar de novo não duplica.
 //
+//      A cancelada leva o destino que Compras deu quando o cliente desistiu:
+//      devolver (aqui, a venda "cancelada") ou estoque.
+//
 //   GET  /api/public/conecta/eventos?depois=<n>&limite=<até 500>
 //      → { eventos: [...], ultimo: <n> }
-//      O que aconteceu com a nota de cada encomenda do CONECTA (lançada, em
-//      conferência, conferida), da fila `conecta_eventos`, que o banco enche
-//      sozinho. O CONECTA guarda o `ultimo` e pede dali em diante.
+//      O que aconteceu com cada encomenda do CONECTA — a nota lançada, em
+//      conferência, conferida, e a venda confirmada pelo RSYS —, da fila
+//      `conecta_eventos`, que o banco enche sozinho. O CONECTA guarda o
+//      `ultimo` e pede dali em diante.
 //
 //  Segurança: as duas só com o cabeçalho x-chave igual ao segredo
 //  CONECTA_CHAVE (mínimo 32 caracteres; diferente das chaves do Painel).
@@ -67,7 +71,9 @@ async function banco(db?: Banco): Promise<Banco> {
 }
 
 /** O corpo do CONECTA, conferido por cima; cada encomenda é conferida no banco, uma a uma. */
-function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; canceladas: string[] } | string {
+type Cancelada = string | { conecta_id: string; destino?: string | null };
+
+function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; canceladas: Cancelada[] } | string {
   if (!corpo || typeof corpo !== "object" || Array.isArray(corpo)) return "corpo deve ser um objeto";
   const c = corpo as Record<string, unknown>;
   const encomendas = c.encomendas ?? [];
@@ -75,8 +81,11 @@ function validarEnvio(corpo: unknown): { encomendas: Record<string, unknown>[]; 
   if (!Array.isArray(encomendas) || !Array.isArray(canceladas)) return "encomendas e canceladas devem ser listas";
   if (encomendas.length + canceladas.length > MAX_ENCOMENDAS) return "mais de 500 encomendas";
   if (encomendas.some((e) => !e || typeof e !== "object" || Array.isArray(e))) return "cada encomenda deve ser um objeto";
-  if (canceladas.some((id) => typeof id !== "string")) return "canceladas deve ser uma lista de conecta_id";
-  return { encomendas: encomendas as Record<string, unknown>[], canceladas: canceladas as string[] };
+  const cancelada = (c: unknown) =>
+    typeof c === "string" ||
+    (!!c && typeof c === "object" && !Array.isArray(c) && typeof (c as { conecta_id?: unknown }).conecta_id === "string");
+  if (!canceladas.every(cancelada)) return "canceladas deve ser uma lista de { conecta_id, destino }";
+  return { encomendas: encomendas as Record<string, unknown>[], canceladas: canceladas as Cancelada[] };
 }
 
 export async function receberEncomendasDoConecta(req: Request, db?: Banco, vendedores?: Vendedor[]): Promise<Response> {
