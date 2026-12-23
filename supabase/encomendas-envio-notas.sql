@@ -54,6 +54,19 @@ alter table public.encomendas_envio_notas enable row level security;
 -- Sem política: ninguém lê nem grava pela API; só as funções abaixo
 revoke all on table public.encomendas_envio_notas from anon, authenticated;
 
+-- O NOME DO VENDEDOR LÁ, quando a regra do nome não acha (apelido). Lá a
+-- lista de vendedores chama alguns pelo apelido ("Marcão"); o nome completo do
+-- CONECTA não leva a ele. Esta tabela diz, só para esses: este colaborador, no
+-- sistema das notas, é fulano (Elias, 23/12/2026). Lá o nome só vale se
+-- estiver na lista da mesma loja. Preenchida por SQL (tem nome de gente: o
+-- arquivo fica fora do repositório); ninguém lê pela API.
+create table if not exists public.vendedores_no_sistema_das_notas (
+  colaborador_id text primary key references public.colaboradores(id) on delete cascade,
+  nome_la        text not null check (char_length(btrim(nome_la)) between 1 and 120)
+);
+alter table public.vendedores_no_sistema_das_notas enable row level security;
+revoke all on table public.vendedores_no_sistema_das_notas from anon, authenticated;
+
 -- A procura de minuto em minuto lê só as pedidas, pela data do pedido
 create index if not exists encomendas_pedido_em on public.encomendas (pedido_em) where pedido_em is not null;
 
@@ -118,6 +131,8 @@ returns jsonb language sql stable security definer set search_path = public as $
                'custo',            e.custo,
                'loja',             e.loja,
                'vendedor_nome',    v.nome,
+               -- O nome lá, quando a regra do nome não acha (apelido); senão nulo
+               'vendedor_nome_la', vl.nome_la,
                'observacao',       e.observacao,
                'situacao',         e.situacao,
                'pedido_em',        e.pedido_em,
@@ -128,6 +143,7 @@ returns jsonb language sql stable security definer set search_path = public as $
         join public.encomendas e on e.id = p.encomenda_id
         left join public.fornecedores_b2b f on f.chave = e.fornecedor_chave
         left join public.colaboradores v on v.id = e.vendedor_id
+        left join public.vendedores_no_sistema_das_notas vl on vl.colaborador_id = e.vendedor_id
        where p.acao = 'enviar'), '[]'::jsonb),
     'canceladas', coalesce((
       select jsonb_agg(p.encomenda_id order by p.encomenda_id) from p where p.acao = 'cancelar'), '[]'::jsonb)
@@ -300,6 +316,8 @@ select
   (select count(*) = 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'config_compras' and column_name = 'integracao_notas_desde') as data_de_corte,
   (to_regclass('public.encomendas_envio_notas') is not null) as tabela_do_envio,
+  (to_regclass('public.vendedores_no_sistema_das_notas') is not null
+   and not has_table_privilege('authenticated', 'public.vendedores_no_sistema_das_notas', 'select')) as nome_do_vendedor_la,
   (to_regprocedure('public.encomendas_envio_notas_lote(integer)') is not null) as funcao_do_lote,
   (to_regprocedure('public.encomendas_envio_notas_resultado(uuid[], uuid[], jsonb)') is not null) as funcao_do_resultado,
   (select not public.encomendas_envio_notas_tem_pendente()) as nada_para_enviar,

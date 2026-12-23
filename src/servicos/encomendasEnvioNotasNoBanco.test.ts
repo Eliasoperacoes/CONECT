@@ -104,6 +104,7 @@ describe('a porta', () => {
           `select * from public.encomendas_envio_notas_pendentes(10)`,
           `select public.encomendas_envio_notas_tem_pendente()`,
           `select * from public.encomendas_envio_notas`,
+          `select * from public.vendedores_no_sistema_das_notas`,
         ]) {
           await expect(banco.db.query(sql)).rejects.toThrow(/permission denied/);
         }
@@ -147,6 +148,7 @@ describe('o que vai', () => {
       custo: 8.69,
       loja: 'Descalvado',
       vendedor_nome: 'Bia Balcão',
+      vendedor_nome_la: null,
       observacao: 'Cliente Teste 99999-0000',
       situacao: 'pedido_realizado',
       pedido_em: expect.any(String),
@@ -157,6 +159,13 @@ describe('o que vai', () => {
     expect(l.encomendas.find((e) => e.conecta_id === deFora)).toMatchObject({
       fornecedor_codigo: null, fornecedor_nome: 'Distribuidora de fora', fornecedor_sigla: 'DISTRIBUIDORA DE FORA',
     });
+    // Com a ligação do apelido, o nome lá vai junto
+    await banco.db.exec(`insert into public.vendedores_no_sistema_das_notas (colaborador_id, nome_la) values ('bia', 'Biazinha')`);
+    try {
+      expect((await lote()).encomendas.find((e) => e.conecta_id === id)).toMatchObject({ vendedor_nome: 'Bia Balcão', vendedor_nome_la: 'Biazinha' });
+    } finally {
+      await banco.db.exec(`delete from public.vendedores_no_sistema_das_notas`);
+    }
     // O preço de venda e quem pediu não vão: lá não há onde pôr
     const texto = JSON.stringify(l);
     expect(texto).not.toContain('"venda"');

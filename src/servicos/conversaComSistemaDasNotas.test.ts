@@ -28,6 +28,7 @@ const VENDEDORES_LA = [
   { nome: 'Carla', loja: 'Pirassununga' },
   { nome: 'Carla', loja: 'Porto Ferreira' },
   { nome: 'Estoque', loja: 'Pirassununga' },
+  { nome: 'Zezão', loja: 'Pirassununga' },
 ];
 
 beforeAll(async () => {
@@ -52,6 +53,7 @@ beforeAll(async () => {
     insert into public.colaboradores (id, auth_user_id, nome, login, setor, loja, nivel, ativo) values
       ('bia', null, 'Bia Balcão', 'bia', 'Balcão', 'Pirassununga', 1, true),
       ('sara', null, 'Sara Santos', 'sara', 'Balcão', 'Santa Rita', 1, true),
+      ('jose', null, 'José Daniel Teste', 'jose', 'Balcão', 'Pirassununga', 1, true),
       ('caio', '${CAIO}', 'Caio', 'caio', 'Compras', 'Pirassununga', 1, true);
     update public.fornecedores_b2b set codigo_rsys = 'F123' where chave = 'dpk';
     update public.config_compras set integracao_notas_ligada = true, integracao_notas_desde = now() - interval '1 day';
@@ -107,12 +109,12 @@ const buscarEventos = async () => {
 
 let numero = 0;
 /** Uma encomenda que Compras pediu ao fornecedor no CONECTA */
-const pedidaNoConecta = async (vendedor: 'bia' | 'sara', mudar: Record<string, string> = {}): Promise<string> => {
+const pedidaNoConecta = async (vendedor: 'bia' | 'sara' | 'jose', mudar: Record<string, string> = {}): Promise<string> => {
   numero++;
   const campos: Record<string, string> = {
     codigo: `'OC${numero}'`, codigo_cotado: `'OC${numero}'`, origem: `'b2b'`, fornecedor_chave: `'dpk'`, fornecedor_nome: `'DPK'`,
     marca: `'MAHLE'`, descricao: `'FILTRO DE OLEO'`, quantidade: '2', observacao: `'Cliente Teste 99999-0000'`,
-    vendedor_id: `'${vendedor}'`, loja: vendedor === 'bia' ? `'Pirassununga'` : `'Santa Rita'`, situacao: `'pedido_realizado'`,
+    vendedor_id: `'${vendedor}'`, loja: vendedor === 'sara' ? `'Santa Rita'` : `'Pirassununga'`, situacao: `'pedido_realizado'`,
     cancelavel_ate: 'now()', pedido_em: 'now()', pedido_por: `'caio'`, custo: '8.69', prazo: `'2 dias'`, ...mudar,
   };
   const r = await conecta.db.query<{ id: string }>(
@@ -218,6 +220,23 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
     expect(await meio('Marco Pernambuco', 'Descalvado')).toBe('Marco Pernambuco');
     // O nome de lá no MEIO do nome completo não é ele: "Luiz Fernando" não vira "Fernando" sozinho
     expect(await meio('Luiz Fernando Tofani', 'Porto Ferreira')).toBe('Luiz Fernando Tofani');
+  });
+
+  test('O APELIDO: quem a regra não acha vai pelo nome lá ligado no CONECTA — se ele estiver na lista da loja', async () => {
+    const vendedor = async (nome: string, loja: string, apelido: string | null) =>
+      (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista($1, $2, $3::jsonb, $4) as r`, [nome, loja, JSON.stringify(VENDEDORES_LA), apelido])).rows[0].r;
+    expect(await vendedor('José Daniel Teste', 'Pirassununga', 'Zezão')).toBe('Zezão');
+    expect(await vendedor('José Daniel Teste', 'Pirassununga', 'zezao')).toBe('Zezão');
+    // Digitado errado, ou de outra loja: não inventa vendedor — vale a regra do nome
+    expect(await vendedor('José Daniel Teste', 'Pirassununga', 'Zezinho')).toBe('José Daniel Teste');
+    expect(await vendedor('José Daniel Teste', 'Sta Rita', 'Zezão')).toBe('José Daniel Teste');
+    expect(await vendedor('Sara Santos', 'Sta Rita', null)).toBe('Sara');
+
+    // De ponta a ponta: a ligação no CONECTA leva a encomenda ao nome dele lá
+    await conecta.db.exec(`insert into public.vendedores_no_sistema_das_notas (colaborador_id, nome_la) values ('jose', 'Zezão') on conflict do nothing`);
+    const id = await pedidaNoConecta('jose');
+    await enviarLote();
+    expect((await la(id)).vendedor_nome).toBe('Zezão');
   });
 
   test('o fornecedor como se digita lá: curto e em maiúsculas; fora do B2B, o nome', async () => {

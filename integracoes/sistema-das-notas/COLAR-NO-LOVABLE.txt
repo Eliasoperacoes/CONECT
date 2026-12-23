@@ -288,12 +288,25 @@ $$;
 -- ordem — se for exatamente um.
 -- Nenhum, ou mais de um: fica o nome completo, para não pôr a encomenda na
 -- conta de outro vendedor.
-create or replace function public.conecta_vendedor_da_lista(p_nome text, p_loja text, p_lista jsonb)
+-- O APELIDO (p_nome_la): o CONECTA diz, para quem a regra não acha ("Marcão"),
+-- o nome dele aqui. Vale se estiver na lista da mesma loja; senão, a regra.
+drop function if exists public.conecta_vendedor_da_lista(text, text, jsonb);
+create or replace function public.conecta_vendedor_da_lista(p_nome text, p_loja text, p_lista jsonb, p_nome_la text default null)
 returns text
 language sql
 immutable
 as $$
-  with cand as (
+  with lista as (
+    select v ->> 'nome' as nome, v ->> 'loja' as loja
+      from jsonb_array_elements(case when jsonb_typeof(p_lista) = 'array' then p_lista else '[]'::jsonb end) v
+  ),
+  apelido as (
+    select nome from lista
+     where loja = p_loja
+       and public.conecta_nome_simples(nome) <> ''
+       and public.conecta_nome_simples(nome) = public.conecta_nome_simples(p_nome_la)
+  ),
+  cand as (
     select v ->> 'nome' as nome
       from jsonb_array_elements(case when jsonb_typeof(p_lista) = 'array' then p_lista else '[]'::jsonb end) v
      where v ->> 'loja' = p_loja
@@ -303,7 +316,11 @@ as $$
              '^' || replace(regexp_replace(public.conecta_nome_simples(v ->> 'nome'), '([^a-z0-9 ])', '\\\1', 'g'), ' ', '( \S+)* ')
              || '( |$)')
   )
-  select case when (select count(*) from cand) = 1 then (select nome from cand) else btrim(p_nome) end;
+  select case
+    when (select count(*) from apelido) = 1 then (select nome from apelido)
+    when (select count(*) from cand) = 1 then (select nome from cand)
+    else btrim(p_nome)
+  end;
 $$;
 
 -- As encomendas que o CONECTA pediu ao fornecedor, e as que ele cancelou.
@@ -397,7 +414,7 @@ begin
       nullif(left(upper(btrim(coalesce(nullif(btrim(x ->> 'fornecedor_sigla'), ''), x ->> 'fornecedor_nome', ''))), 80), ''),
       v_qtd,
       round(v_custo, 2),
-      left(public.conecta_vendedor_da_lista(v_vend, v_loja, p_vendedores), 120),
+      left(public.conecta_vendedor_da_lista(v_vend, v_loja, p_vendedores, x ->> 'vendedor_nome_la'), 120),
       v_loja,
       left(v_obs, 300),
       'pendente',
