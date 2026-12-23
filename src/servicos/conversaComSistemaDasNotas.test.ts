@@ -193,6 +193,15 @@ describe('a ida: a encomenda pedida no CONECTA aparece lá', () => {
       (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista('Carla Costa', 'Pirassununga', $1::jsonb) as r`, [JSON.stringify(duasNaLoja)])).rows[0].r
     ).toBe('Carla Costa');
     expect(await vendedor('Carla Costa', 'Porto Ferreira')).toBe('Carla');
+    // Nome de lá com duas palavras: casa com o nome completo que começa por elas
+    const comSobrenome = [...VENDEDORES_LA, { nome: 'Carlos Daniel', loja: 'Porto Ferreira' }, { nome: 'Carlos', loja: 'Palmeiras' }];
+    const casa = async (nome: string, loja: string) =>
+      (await notas.query<{ r: string }>(`select public.conecta_vendedor_da_lista($1, $2, $3::jsonb) as r`, [nome, loja, JSON.stringify(comSobrenome)])).rows[0].r;
+    expect(await casa('Carlos Daniel Souza', 'Porto Ferreira')).toBe('Carlos Daniel');
+    // "Carlos Augusto" não é o "Carlos Daniel"; e só um pedaço da palavra não vale
+    expect(await casa('Carlos Augusto', 'Porto Ferreira')).toBe('Carlos Augusto');
+    expect(await casa('Carlosmar Silva', 'Palmeiras')).toBe('Carlosmar Silva');
+    expect(await casa('Carlos Lima', 'Palmeiras')).toBe('Carlos');
   });
 
   test('o fornecedor como se digita lá: curto e em maiúsculas; fora do B2B, o nome', async () => {

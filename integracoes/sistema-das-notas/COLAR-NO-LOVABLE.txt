@@ -281,10 +281,11 @@ as $$
 $$;
 
 -- O VENDEDOR DA LISTA DAQUI (a do campo "Vendedor" do formulário). O CONECTA
--- manda o nome completo; aqui a lista usa, quase sempre, uma palavra só. Vale
--- o vendedor da mesma loja com o mesmo nome completo, ou com o primeiro nome
--- igual ao nome da lista — se for exatamente um. Nenhum, ou mais de um: fica o
--- nome completo, para não pôr a encomenda na conta de outro vendedor.
+-- manda o nome completo; aqui a lista usa o primeiro nome ("Renan") ou as
+-- primeiras palavras ("Carlos Daniel"). Vale o vendedor da mesma loja cujo nome
+-- é o começo do nome completo, palavra por palavra — se for exatamente um.
+-- Nenhum, ou mais de um: fica o nome completo, para não pôr a encomenda na
+-- conta de outro vendedor.
 create or replace function public.conecta_vendedor_da_lista(p_nome text, p_loja text, p_lista jsonb)
 returns text
 language sql
@@ -295,9 +296,8 @@ as $$
       from jsonb_array_elements(case when jsonb_typeof(p_lista) = 'array' then p_lista else '[]'::jsonb end) v
      where v ->> 'loja' = p_loja
        and public.conecta_nome_simples(v ->> 'nome') <> ''
-       and public.conecta_nome_simples(v ->> 'nome') in (
-             public.conecta_nome_simples(p_nome),
-             split_part(public.conecta_nome_simples(p_nome), ' ', 1))
+       and (public.conecta_nome_simples(p_nome) = public.conecta_nome_simples(v ->> 'nome')
+            or public.conecta_nome_simples(p_nome) like public.conecta_nome_simples(v ->> 'nome') || ' %')
   )
   select case when (select count(*) from cand) = 1 then (select nome from cand) else btrim(p_nome) end;
 $$;
