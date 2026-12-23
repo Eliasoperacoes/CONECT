@@ -156,6 +156,7 @@ var NIVEL_LIDER_SETOR = 2;
 var NIVEL_GERENTE = 3;
 var NIVEL_DIRETORIA = 4;
 var NIVEL_TI = 5;
+var podeAtenderFila = (c) => c.setor === "Compras" || c.nivel >= NIVEL_TI;
 var TURNOS = [
   {
     chave: "A",
@@ -1488,6 +1489,78 @@ var planejarLembretesDeEncomendas = (encomendas, pessoas, agora) => {
   return lembretes;
 };
 
+// src/servidor/alertaDaEstacao.ts
+var MINUTOS_SEM_SINAL = 3;
+var MINUTOS_PARA_AVISAR = 10;
+var MINUTOS_DE_ESPERA = 3;
+var REPETE_A_CADA_MINUTOS = 30;
+var JANELA_MINUTOS = 5;
+var HORARIO_DA_ESTACAO = { inicio: 8 * 60, fim: 18 * 60 };
+var MINUTO = 60000;
+var emBrasilia2 = (t) => {
+  const p = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo",
+    hour: "numeric",
+    minute: "numeric",
+    hour12: false,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  }).formatToParts(t);
+  const v = (tipo) => p.find((x) => x.type === tipo).value;
+  return {
+    minutoDoDia: Number(v("hour")) % 24 * 60 + Number(v("minute")),
+    diaDaSemana: v("weekday"),
+    dia: `${v("year")}-${v("month")}-${v("day")}`,
+    hora: `${String(Number(v("hour")) % 24).padStart(2, "0")}:${v("minute")}`,
+    diaMes: `${v("day")}/${v("month")}`
+  };
+};
+var noHorarioDaEstacao = (agora) => {
+  const b = emBrasilia2(agora);
+  if (b.diaDaSemana === "Sat" || b.diaDaSemana === "Sun")
+    return false;
+  return b.minutoDoDia >= HORARIO_DA_ESTACAO.inicio && b.minutoDoDia < HORARIO_DA_ESTACAO.fim;
+};
+var naJanela2 = (ancora, depois, agora) => {
+  const m = (agora.getTime() - ancora.getTime()) / MINUTO - depois;
+  return m >= 0 && m % REPETE_A_CADA_MINUTOS < JANELA_MINUTOS;
+};
+var quando = (t, agora) => {
+  const a = emBrasilia2(agora);
+  const b = emBrasilia2(t);
+  if (a.dia === b.dia)
+    return b.hora;
+  const ontem = emBrasilia2(new Date(agora.getTime() - 24 * 60 * MINUTO));
+  return ontem.dia === b.dia ? `${b.hora} de ontem` : `${b.hora} de ${b.diaMes}`;
+};
+var planejarAlertaDaEstacao = (entrada, agora) => {
+  if (!entrada.sinais.length)
+    return [];
+  const ultimo = new Date(Math.max(...entrada.sinais.map((s) => new Date(s).getTime())));
+  if (agora.getTime() - ultimo.getTime() < MINUTOS_SEM_SINAL * MINUTO)
+    return [];
+  const esperando = entrada.naFila.map((c) => new Date(c)).filter((c) => agora.getTime() - c.getTime() >= MINUTOS_DE_ESPERA * MINUTO).sort((a, b) => a.getTime() - b.getTime());
+  const hora = esperando.length ? naJanela2(esperando[0], MINUTOS_DE_ESPERA, agora) : noHorarioDaEstacao(agora) && naJanela2(ultimo, MINUTOS_PARA_AVISAR, agora);
+  if (!hora)
+    return [];
+  const fila = esperando.length ? ` · ${esperando.length} ${esperando.length === 1 ? "pedido esperando" : "pedidos esperando"} cotação` : "";
+  const texto = `Sem sinal desde ${quando(ultimo, agora)}${fila}. ` + 'No PC de Compras, abra o CONECTA e toque em "Reativar" na faixa vermelha do topo.';
+  return entrada.pessoas.filter((p) => p.ativo !== false && podeAtenderFila(p)).map((p) => ({
+    colaboradorId: p.id,
+    dados: {
+      mensagemId: `alerta-estacao-cotacao-${p.id}`,
+      ehGrupo: "true",
+      remetente: "Cotação",
+      conversa: "Estação de cotação fora do ar",
+      texto,
+      tipo: "secao",
+      conversaId: "painel_compras"
+    }
+  }));
+};
+
 // src/servicos/linhasDoBanco.ts
 var paraAfastamento = (l) => ({
   id: l.id,
@@ -1774,6 +1847,12 @@ var alertarSemBater = async (segredo, simular) => {
     permissoes: configuracoes[0]?.permissoes_ferramentas ?? null,
     afastamentos: afastamentos.map(paraAfastamento)
   }, agora);
+  const [estacoes, naFila] = await Promise.all([
+    ler("estacoes_cotacao?select=visto_em", true),
+    ler("cotacoes_b2b?select=criada_em&situacao=eq.na_fila", true)
+  ]);
+  const daEstacao = planejarAlertaDaEstacao({ sinais: estacoes.map((e) => e.visto_em), naFila: naFila.map((c) => c.criada_em), pessoas: colaboradores }, agora);
+  const todos = [...alertas, ...daEstacao];
   if (simular) {
     const nomes = new Map(colaboradores.map((c) => [c.id, c.nome]));
     return responder({
@@ -1781,11 +1860,12 @@ var alertarSemBater = async (segredo, simular) => {
       hoje,
       batidas: batidas.length,
       alertas: alertas.length,
-      seriaEnviado: alertas.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`)
+      estacao: daEstacao.length,
+      seriaEnviado: todos.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`)
     });
   }
-  const entrega = alertas.length ? await entregar(segredo, alertas) : { entregues: 0, recusados: 0 };
-  return responder({ ok: true, hoje, alertas: alertas.length, ...entrega });
+  const entrega = todos.length ? await entregar(segredo, todos) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, hoje, alertas: alertas.length, estacao: daEstacao.length, ...entrega });
 };
 var lembrarEncomendas = async (segredo, simular) => {
   const { ler } = criarLeitor();

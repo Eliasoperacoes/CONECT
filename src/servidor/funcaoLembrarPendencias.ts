@@ -22,6 +22,7 @@
 import { planejarLembretes, PUBLICACAO_COBRADA_DIAS, Lembrete } from './lembretes';
 import { planejarAlertasSemBater } from './semBater';
 import { planejarLembretesDeEncomendas } from './lembretesEncomendas';
+import { planejarAlertaDaEstacao } from './alertaDaEstacao';
 import { hojeEmBrasilia } from '../servicos/apuracaoDoDia';
 import {
   LinhaAviso,
@@ -115,6 +116,21 @@ const alertarSemBater = async (segredo: string, simular: boolean): Promise<Respo
     agora
   );
 
+  /*
+    A ESTAÇÃO DE COTAÇÃO FORA DO AR (alertaDaEstacao.ts, 23/12/2026): o
+    mesmo agendamento de 5 em 5 minutos. Opcional: sem as tabelas do
+    cotador, nada a avisar.
+  */
+  const [estacoes, naFila] = await Promise.all([
+    ler<{ visto_em: string }>('estacoes_cotacao?select=visto_em', true),
+    ler<{ criada_em: string }>('cotacoes_b2b?select=criada_em&situacao=eq.na_fila', true),
+  ]);
+  const daEstacao = planejarAlertaDaEstacao(
+    { sinais: estacoes.map((e) => e.visto_em), naFila: naFila.map((c) => c.criada_em), pessoas: colaboradores },
+    agora
+  );
+  const todos = [...alertas, ...daEstacao];
+
   if (simular) {
     const nomes = new Map(colaboradores.map((c) => [c.id, c.nome]));
     return responder({
@@ -122,11 +138,12 @@ const alertarSemBater = async (segredo: string, simular: boolean): Promise<Respo
       hoje,
       batidas: batidas.length,
       alertas: alertas.length,
-      seriaEnviado: alertas.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`),
+      estacao: daEstacao.length,
+      seriaEnviado: todos.map((a) => `${nomes.get(a.colaboradorId) || a.colaboradorId} · ${a.dados.texto}`),
     });
   }
-  const entrega = alertas.length ? await entregar(segredo, alertas) : { entregues: 0, recusados: 0 };
-  return responder({ ok: true, hoje, alertas: alertas.length, ...entrega });
+  const entrega = todos.length ? await entregar(segredo, todos) : { entregues: 0, recusados: 0 };
+  return responder({ ok: true, hoje, alertas: alertas.length, estacao: daEstacao.length, ...entrega });
 };
 
 /**

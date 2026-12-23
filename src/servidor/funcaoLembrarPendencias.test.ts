@@ -46,6 +46,10 @@ let entregas: Array<{ cabecalhos: Record<string, string>; corpo: any }> = [];
 let lidas: string[] = [];
 /** Quantos lembretes a enviar-aviso de mentira recusa em cada entrega. */
 let recusaDaEnviarAviso = 0;
+/** A estação de cotação e a fila (alertaDaEstacao.ts), e quem mais está na rede */
+let estacoes: Array<{ visto_em: string }> = [];
+let naFila: Array<{ criada_em: string }> = [];
+let outros: unknown[] = [];
 
 const ANA = {
   id: 'ana', nome: 'Ana', login: 'ana', cargo: 'Balconista', setor: 'Balcão', loja: 'Pirassununga', nivel: 1,
@@ -86,7 +90,9 @@ beforeAll(async () => {
       return new Response(JSON.stringify({ code: 'PGRST205' }), { status: 404 });
     }
     const respostas: Record<string, unknown[]> = {
-      colaboradores: [ANA, BIA],
+      colaboradores: [ANA, BIA, ...outros],
+      estacoes_cotacao: estacoes,
+      cotacoes_b2b: naFila,
       holerites: [
         { id: 'hol-ana', colaborador_id: 'ana', competencia: '2026-09', criado_em: '2026-10-05T12:00:00Z' },
         { id: 'hol-bia', colaborador_id: 'bia', competencia: '2026-09', criado_em: '2026-10-05T12:00:00Z' },
@@ -116,6 +122,9 @@ beforeEach(() => {
   entregas = [];
   lidas = [];
   semTabelaDeAssinaturas = false;
+  estacoes = [];
+  naFila = [];
+  outros = [];
 });
 
 const pedir = (caminho = '', segredo?: string) =>
@@ -187,6 +196,32 @@ test('?semBater=1: o alerta de quem não bateu, sem baixar as fotos', async () =
     const deVerdade = await (await pedir('?semBater=1', 'segredo')).json();
     expect(deVerdade).toMatchObject({ ok: true, alertas: 2, entregues: 2 });
     expect(entregas[0].corpo.entregaAgendada[0].dados).toMatchObject({ tipo: 'secao', conversaId: 'meu_ponto' });
+  } finally {
+    setSystemTime(new Date('2026-10-10T12:00:00.000Z'));
+  }
+});
+
+test('?semBater=1 também avisa a estação de cotação fora do ar, a quem atende a fila (23/12/2026)', async () => {
+  // Sábado 10/10, 10:03 em Brasília: pedido na fila desde 10:00, último sinal às 08:00
+  setSystemTime(new Date('2026-10-10T13:03:00.000Z'));
+  try {
+    outros = [{ ...ANA, id: 'ju', nome: 'Juliana', setor: 'Compras' }];
+    estacoes = [{ visto_em: '2026-10-10T11:00:00.000Z' }];
+    naFila = [{ criada_em: '2026-10-10T13:00:00.000Z' }];
+    const simulado = await (await pedir('?semBater=1&simular=1', 'segredo')).json();
+    expect(simulado).toMatchObject({ simulacao: true, estacao: 1 });
+    expect(simulado.seriaEnviado).toContain(
+      'Juliana · Sem sinal desde 08:00 · 1 pedido esperando cotação. No PC de Compras, abra o CONECTA e toque em "Reativar" na faixa vermelha do topo.'
+    );
+    expect(entregas).toEqual([]);
+
+    const deVerdade = await (await pedir('?semBater=1', 'segredo')).json();
+    expect(deVerdade).toMatchObject({ ok: true, estacao: 1 });
+    const daEstacao = entregas[0].corpo.entregaAgendada.find((l: any) => l.colaboradorId === 'ju');
+    expect(daEstacao.dados).toMatchObject({ tipo: 'secao', conversaId: 'painel_compras' });
+    // Só o instante do sinal e dos pedidos: nada do que foi cotado desce
+    expect(lidas.find((u) => u.includes('/estacoes_cotacao?'))).toContain('select=visto_em');
+    expect(lidas.find((u) => u.includes('/cotacoes_b2b?'))).toContain('select=criada_em&situacao=eq.na_fila');
   } finally {
     setSystemTime(new Date('2026-10-10T12:00:00.000Z'));
   }

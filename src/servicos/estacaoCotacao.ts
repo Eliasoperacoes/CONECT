@@ -85,6 +85,12 @@ export interface Estacao {
   /** Atende até a fila ficar vazia — o que o aviso do banco e o relógio chamam. */
   esvaziarFila(): Promise<void>;
   darSinal(): Promise<void>;
+  /**
+   * O BOTÃO "REATIVAR" (Elias, 23/12/2026): para tudo e liga de novo — fala
+   * com a extensão, dá o sinal e atende o que esperava na fila. Devolve se
+   * voltou a dar sinal; se não, a tela recarrega a página.
+   */
+  reativar(): Promise<boolean>;
   situacao(): SituacaoDaEstacao;
 }
 
@@ -93,7 +99,52 @@ export interface SituacaoDaEstacao {
   sites: Record<string, SituacaoSite>;
   /** A extensão foi recarregada (ou caiu): a página precisa de F5. */
   precisaRecarregar: boolean;
+  /**
+   * Por que o último sinal não saiu ("a extensão não respondeu", o erro do
+   * banco). Era engolido: a estação parava de dar sinal e a tela do PC de
+   * Compras continuava dizendo "ativa" (22/12/2026).
+   */
+  problema: string | null;
 }
+
+/**
+ * ESTE PC JÁ FOI A ESTAÇÃO. É o que separa "PC sem a extensão" (não mostra
+ * nada) de "a estação não ligou" (faixa vermelha e nova tentativa). Fica no
+ * navegador; o PC de Compras marca na primeira vez que dá sinal.
+ */
+const CHAVE_PC_DA_ESTACAO = 'conecta_estacao_neste_pc';
+export const estePcJaFoiEstacao = (): boolean => {
+  try {
+    return localStorage.getItem(CHAVE_PC_DA_ESTACAO) === '1';
+  } catch {
+    return false;
+  }
+};
+export const marcarEstePcComoEstacao = (): void => {
+  try {
+    localStorage.setItem(CHAVE_PC_DA_ESTACAO, '1');
+  } catch {
+    /* sem o navegador guardar, só não há a nova tentativa sozinha */
+  }
+};
+
+/**
+ * O PRAZO DO "OLÁ" QUANDO A ESTAÇÃO LIGA. Era o mesmo de cada minuto (2 s):
+ * com o Chrome recém-aberto, a extensão ainda acordando passava disso, e a
+ * estação desistia de vez — só um F5 a ligava. Ao ligar espera mais, e quem
+ * já foi a estação tenta de novo a cada `INTERVALO_NOVA_TENTATIVA_MS`.
+ */
+export const PRAZO_OLA_AO_LIGAR_MS = 10_000;
+export const INTERVALO_NOVA_TENTATIVA_MS = 30_000;
+
+/** O erro, em português de quem está no PC: o que parou o sinal */
+export const motivoDaParada = (e: unknown): string => {
+  const m = String((e as { message?: string } | null)?.message ?? e ?? '');
+  if ((e as { prazo?: boolean } | null)?.prazo) return 'a extensão Cotador B2B não respondeu';
+  if (/jwt|token|auth/i.test(m)) return 'o login do CONECTA venceu';
+  if (/context invalidated|receiving end/i.test(m)) return 'a extensão foi recarregada';
+  return m ? `o banco recusou o sinal (${m.slice(0, 80)})` : 'o sinal não saiu';
+};
 
 export const criarEstacao = (opcoes: {
   colaborador: { nivel: number; setor: string } | null;
@@ -130,11 +181,20 @@ export const criarEstacao = (opcoes: {
     aoMudar?.();
   };
 
+  let problema: string | null = null;
+
   const darSinal = async () => {
     if (!ativa) return;
-    ola = await comPrazo(extensao.ola(), temporizador(PRAZO_OLA_MS), 'a extensão não respondeu');
-    if (atendeAFila(ola.sites)) await banco.sinal(NOME_DA_ESTACAO, ola.sites, ola.versao);
-    aoMudar?.();
+    try {
+      ola = await comPrazo(extensao.ola(), temporizador(PRAZO_OLA_MS), 'a extensão não respondeu');
+      if (atendeAFila(ola.sites)) await banco.sinal(NOME_DA_ESTACAO, ola.sites, ola.versao);
+      problema = null;
+    } catch (e) {
+      problema = motivoDaParada(e);
+      throw e;
+    } finally {
+      aoMudar?.();
+    }
   };
 
   const atenderFila = async (): Promise<'vazia' | 'ocupada' | string> => {
@@ -185,17 +245,24 @@ export const criarEstacao = (opcoes: {
     } while (ativa && deNovo);
   };
 
-  return {
-    async iniciar() {
+  const iniciar = async (): Promise<boolean> => {
       if (ativa) return true;
       if (!colaborador || !podeAtenderFila(colaborador)) return false;
       try {
-        ola = await comPrazo(extensao.ola(), temporizador(PRAZO_OLA_MS), 'sem extensão');
-      } catch {
-        return false; // PC sem a extensão: não é a estação
+        ola = await comPrazo(extensao.ola(), temporizador(PRAZO_OLA_AO_LIGAR_MS), 'sem extensão');
+      } catch (e) {
+        // PC sem a extensão: não é a estação. No PC que já foi, a tela mostra o motivo
+        problema = motivoDaParada(e);
+        aoMudar?.();
+        return false;
       }
       ativa = true;
-      if (atendeAFila(ola.sites)) await banco.sinal(NOME_DA_ESTACAO, ola.sites, ola.versao).catch(() => {});
+      problema = null;
+      if (atendeAFila(ola.sites)) {
+        await banco.sinal(NOME_DA_ESTACAO, ola.sites, ola.versao).catch((e) => {
+          problema = motivoDaParada(e);
+        });
+      }
       relogios = [
         setInterval(() => void darSinal().catch(() => {}), INTERVALO_SINAL_MS),
         // A reserva: se o aviso em tempo real cair, o relógio ainda atende
@@ -208,12 +275,22 @@ export const criarEstacao = (opcoes: {
       // O que já estava esperando antes de a estação ligar
       void esvaziarFila().catch(() => {});
       return true;
-    },
+  };
+
+  return {
+    iniciar,
     parar,
     atenderFila,
     esvaziarFila,
     darSinal,
-    situacao: () => ({ ativa, sites: ola?.sites ?? {}, precisaRecarregar }),
+    async reativar() {
+      parar();
+      precisaRecarregar = false;
+      problema = null;
+      if (!(await iniciar())) return false;
+      return problema === null;
+    },
+    situacao: () => ({ ativa, sites: ola?.sites ?? {}, precisaRecarregar, problema }),
   };
 };
 

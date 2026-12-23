@@ -6,7 +6,11 @@
  * Chrome desacelera com a aba em segundo plano: 7 min de espera, 21/10/2026).
  */
 import { test, expect, afterEach } from 'bun:test';
-import { criarEstacao, atendeAFila, resumoDaEstacao, versaoAtrasada, lerVersaoPublicada, NOME_DA_ESTACAO, type BancoDaEstacao, type Extensao, type PedidoDaFila, type Estacao } from './estacaoCotacao';
+import {
+  criarEstacao, atendeAFila, resumoDaEstacao, versaoAtrasada, lerVersaoPublicada, motivoDaParada,
+  estePcJaFoiEstacao, marcarEstePcComoEstacao, NOME_DA_ESTACAO, PRAZO_OLA_MS, PRAZO_OLA_AO_LIGAR_MS,
+  type BancoDaEstacao, type Extensao, type PedidoDaFila, type Estacao,
+} from './estacaoCotacao';
 
 const COMPRAS = { setor: 'Compras', nivel: 1 };
 const BALCAO = { setor: 'Balcão', nivel: 1 };
@@ -158,7 +162,7 @@ test('Compras com a extensão: liga, dá sinal com os sites e atende o pedido', 
   expect(await estacao.iniciar()).toBe(true);
   await assentar();
   expect(chamadas[0]).toBe(`sinal ${NOME_DA_ESTACAO} ${JSON.stringify(SITES)} 0.3.0`);
-  expect(estacao.situacao()).toEqual({ ativa: true, sites: SITES, precisaRecarregar: false });
+  expect(estacao.situacao()).toEqual({ ativa: true, sites: SITES, precisaRecarregar: false, problema: null });
 
   fila.push(pedido('p1', 'OC90', true));
   expect(await estacao.atenderFila()).toBe('pronta');
@@ -318,4 +322,132 @@ test('extensão desatualizada: número a número, e sem versão instalada não a
   const buscar = (async () => new Response(JSON.stringify({ versao: '1.0.0' }))) as unknown as typeof fetch;
   expect(await lerVersaoPublicada(buscar)).toBe('1.0.0');
   expect(await lerVersaoPublicada((async () => new Response('', { status: 404 })) as unknown as typeof fetch)).toBeNull();
+});
+
+// ------------------------------------------------------------
+// A ESTAÇÃO QUE PARA SEM NINGUÉM SABER (Elias, 23/12/2026)
+//
+// Em 22/12 o último sinal foi às 17:54, e em 23/12 a estação não ligou com a
+// Juliana trabalhando. Ao ligar, a estação esperava a extensão por 2 s, uma
+// vez só; e o sinal que não saía era engolido, com a tela dizendo "ativa".
+// ------------------------------------------------------------
+
+test('ao ligar, espera a extensão acordar (10 s), não os 2 s de cada minuto', async () => {
+  const prazos: number[] = [];
+  const { banco } = bancoFalso();
+  estacao = criarEstacao({
+    colaborador: COMPRAS,
+    extensao: extensaoFalsa(),
+    banco,
+    temporizador: (ms) => (prazos.push(ms), nunca()),
+  });
+  await estacao.iniciar();
+  expect(prazos[0]).toBe(PRAZO_OLA_AO_LIGAR_MS);
+  expect(PRAZO_OLA_AO_LIGAR_MS).toBeGreaterThan(PRAZO_OLA_MS);
+});
+
+test('O SINAL QUE NÃO SAI APARECE, com o motivo; e some quando o sinal volta', async () => {
+  const { banco } = bancoFalso();
+  let recusar = false;
+  const sinal = banco.sinal;
+  banco.sinal = async (...a) => {
+    if (recusar) throw new Error('JWT expired');
+    return sinal(...a);
+  };
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao: extensaoFalsa(), banco, temporizador: nunca });
+  await estacao.iniciar();
+  expect(estacao.situacao().problema).toBeNull();
+
+  recusar = true;
+  await expect(estacao.darSinal()).rejects.toThrow('JWT expired');
+  expect(estacao.situacao()).toMatchObject({ ativa: true, problema: 'o login do CONECTA venceu' });
+
+  recusar = false;
+  await estacao.darSinal();
+  expect(estacao.situacao().problema).toBeNull();
+});
+
+test('a extensão muda no minuto do sinal: o motivo diz que foi ela', async () => {
+  const { banco } = bancoFalso();
+  let muda = false;
+  const extensao = extensaoFalsa();
+  const ola = extensao.ola;
+  extensao.ola = () => (muda ? new Promise(() => {}) : ola());
+  let vencer = false;
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao, banco, temporizador: () => (vencer ? naHora() : nunca()) });
+  await estacao.iniciar();
+  muda = true;
+  vencer = true;
+  await expect(estacao.darSinal()).rejects.toThrow();
+  expect(estacao.situacao().problema).toBe('a extensão Cotador B2B não respondeu');
+});
+
+test('a estação que não ligou guarda o motivo (a tela do PC de Compras mostra) e não chama o banco', async () => {
+  const { banco, chamadas } = bancoFalso();
+  const extensao = extensaoFalsa();
+  extensao.ola = () => new Promise(() => {});
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao, banco, temporizador: naHora });
+  expect(await estacao.iniciar()).toBe(false);
+  expect(estacao.situacao()).toMatchObject({ ativa: false, problema: 'a extensão Cotador B2B não respondeu' });
+  expect(chamadas).toEqual([]);
+});
+
+test('REATIVAR: depois da extensão recarregada, liga de novo, dá sinal e atende a fila', async () => {
+  const { banco, chamadas, fila, gravados } = bancoFalso();
+  let quebrada = true;
+  const extensao = extensaoFalsa(async (codigo) => {
+    if (quebrada) throw new Error('Extension context invalidated.');
+    return { resultados: [{ fornecedor: 'dpk', peca: codigo, ofertas: [], erro: null }] };
+  });
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao, banco, temporizador: nunca });
+  await estacao.iniciar();
+  fila.push(pedido('p1', 'OC90'));
+  expect(await estacao.atenderFila()).toBe('extensao-falhou');
+  expect(estacao.situacao()).toMatchObject({ ativa: false, precisaRecarregar: true });
+
+  quebrada = false;
+  fila.push(pedido('p2', 'HG5170'));
+  const sinaisAntes = chamadas.filter((c) => c.startsWith('sinal')).length;
+  expect(await estacao.reativar()).toBe(true);
+  await assentar();
+  expect(estacao.situacao()).toMatchObject({ ativa: true, precisaRecarregar: false, problema: null });
+  expect(chamadas.filter((c) => c.startsWith('sinal')).length).toBe(sinaisAntes + 1);
+  expect(gravados.map((g) => g.cotacao)).toEqual(['p2']);
+});
+
+test('reativar com a extensão ainda muda: devolve false (a tela recarrega a página)', async () => {
+  const { banco } = bancoFalso();
+  const extensao = extensaoFalsa();
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao, banco, temporizador: naHora });
+  extensao.ola = () => new Promise(() => {});
+  expect(await estacao.reativar()).toBe(false);
+});
+
+test('reativar com o banco recusando o sinal: liga, mas devolve false com o motivo', async () => {
+  const { banco } = bancoFalso();
+  banco.sinal = async () => {
+    throw new Error('JWT expired');
+  };
+  estacao = criarEstacao({ colaborador: COMPRAS, extensao: extensaoFalsa(), banco, temporizador: nunca });
+  expect(await estacao.reativar()).toBe(false);
+  expect(estacao.situacao().problema).toBe('o login do CONECTA venceu');
+});
+
+test('o motivo da parada, em português de quem está no PC', () => {
+  expect(motivoDaParada(Object.assign(new Error('x'), { prazo: true }))).toBe('a extensão Cotador B2B não respondeu');
+  expect(motivoDaParada(new Error('JWT expired'))).toBe('o login do CONECTA venceu');
+  expect(motivoDaParada(new Error('Extension context invalidated.'))).toBe('a extensão foi recarregada');
+  expect(motivoDaParada(new Error('Só Compras ou TI atendem a fila de cotação'))).toBe(
+    'o banco recusou o sinal (Só Compras ou TI atendem a fila de cotação)'
+  );
+});
+
+test('este PC já foi a estação: guardado no navegador', () => {
+  const dados = new Map<string, string>();
+  (globalThis as any).localStorage = { getItem: (k: string) => dados.get(k) ?? null, setItem: (k: string, v: string) => dados.set(k, v) };
+  expect(estePcJaFoiEstacao()).toBe(false);
+  marcarEstePcComoEstacao();
+  expect(estePcJaFoiEstacao()).toBe(true);
+  delete (globalThis as any).localStorage;
+  expect(estePcJaFoiEstacao()).toBe(false);
 });

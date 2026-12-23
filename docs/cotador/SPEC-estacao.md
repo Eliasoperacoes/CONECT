@@ -77,6 +77,24 @@ não faz nada (nem chamada ao banco).
   ativa · 3 sites ok") no topo para quem atende a fila. A tela de cotar é do
   módulo `orcamento`.
 
+## Parada tem cara, botão e aviso (Elias, 23/12/2026)
+
+Em 22/12 o último sinal foi às 17:54 e em 23/12 a estação não ligou, com
+Compras trabalhando; quem soube foi o vendedor. Três mudanças:
+
+- **Ao ligar**, a estação espera a extensão por 10 s (era 2 s, uma vez só).
+  No PC que já foi a estação (`estePcJaFoiEstacao`, guardado no navegador),
+  ela tenta de novo sozinha a cada 30 s.
+- **Faixa vermelha com o motivo** quando o sinal não sai (extensão muda,
+  login vencido, banco recusando, nenhum site aberto no PC da estação), e o
+  botão **Reativar**: para, liga de novo, dá o sinal e atende a fila; se não
+  voltar, recarrega a página. Sites deslogados: faixa amarela com
+  "Conferir sites". O motivo era engolido e a faixa dizia "ativa".
+- **Aviso no celular** de quem atende a fila (Compras e TI), pelo
+  agendamento de 5 em 5 minutos (`alertaDaEstacao.ts`, `?semBater=1` da
+  lembrar-pendencias): sem sinal há 10 min no horário (seg–sex 08–18), ou
+  com pedido esperando há 3 min a qualquer hora; repete a cada 30 min.
+
 ## Similares com preço (ajuste no banco)
 
 O leitor já devolve cada similar com as suas ofertas (`{ peca, ofertas }`).
