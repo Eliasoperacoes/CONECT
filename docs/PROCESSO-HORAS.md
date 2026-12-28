@@ -189,6 +189,13 @@ Quem autoriza a folga que consome saldo?
 > (`dobroDoFeriado`, em `apuracaoDoDia.ts`): 4h trabalhadas no feriado
 > fechado viram +8h. Domingo continua 1 para 1. O texto abaixo é o retrato
 > de antes.
+>
+> **Atualização (28/12/2026):** 24 e 31/12 são **véspera**, não feriado: o
+> calendário calculado (`vesperaEm`, em `feriadosNacionais.ts`) prevê 4h
+> (8h às 12h) sem cadastro, e a hora extra nelas conta simples. Na escala,
+> o meio período prevê 4h para todos, e a folga de quem não faz rodízio
+> desconta só as 4h do dia. Cadastrar o dia na tabela `feriados` vence a
+> véspera.
 
 Feriado é tratado como dia útil comum. Na prática ninguém bate ponto no
 feriado, e como dia sem batida não é apurado, não gera débito — **funciona

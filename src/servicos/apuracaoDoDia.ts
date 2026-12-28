@@ -49,18 +49,17 @@ import {
 } from '../tipos';
 import { aplicarTolerancia } from './toleranciaDoPonto';
 import { jornadaDaEscalaDe } from './escalaVigente';
+import { calendarioPelosFeriados, type CalendarioDoDia } from './escala';
+import { ehVespera } from './feriadosNacionais';
 
 /**
- * O feriado de loja fechada (previsto zero) vence o código da escala: a
- * planilha escreve "Trabalha" no Carnaval de Porto Ferreira, e é feriado
- * trabalhado. Meio expediente não fecha: nele vale a escala.
+ * O calendário da loja da pessoa, para a escala: o feriado de loja fechada
+ * vence o código (a planilha escreve "Trabalha" no Carnaval de Porto
+ * Ferreira, e é feriado trabalhado); o meio expediente não fecha, só limita
+ * a folga de quem não faz rodízio às 4h do dia.
  */
-const feriadoFechadoPara =
-  (colaborador: Colaborador) =>
-  (dia: string): boolean => {
-    const f = fonte.feriadoEm(dia, colaborador.loja);
-    return !!f && f.minutosPrevistos === 0;
-  };
+const calendarioPara = (colaborador: Colaborador): CalendarioDoDia =>
+  calendarioPelosFeriados((dia) => fonte.feriadoEm(dia, colaborador.loja));
 
 /** De onde as regras leem — o cache no aplicativo, o banco no servidor. */
 export interface FonteDaApuracao {
@@ -246,7 +245,7 @@ export const marcacoesEsperadas = (
    * vale o que a escala da pessoa diz.
    */
   if (colaborador) {
-    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, calendarioPara(colaborador));
     if (daEscala) {
       if (!daEscala.horario) return [];
       return daEscala.horario.intervaloSaida ? ORDEM_MARCACOES : ['entrada', 'saida'];
@@ -399,7 +398,8 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
    * mostrava um dia sem batida nenhuma, igual a uma falta.
    *
    * Meio expediente é o mesmo caminho com outro número: 24 e 31 de
-   * dezembro preveem o que o RH cadastrar, e não o dia inteiro nem zero.
+   * dezembro preveem 4h (`feriadosNacionais.ts`, que o RH pode trocar
+   * cadastrando o dia), e não o dia inteiro nem zero.
    *
    * Vem ANTES do sábado de propósito: feriado que cai num sábado fecha a
    * loja do mesmo jeito.
@@ -409,13 +409,13 @@ export const cargaPrevistaEmMinutos = (colaborador: Colaborador | undefined, dat
 
   /**
    * O PREVISTO DA ESCALA (Elias, 21/12/2026): o dia de 9h na semana com
-   * sábado, o sábado de 4h, a folga do rodízio zero; para quem não faz
-   * rodízio, a folga e o meio período de 24 e 31/12 preveem o dia inteiro (a
-   * diferença vai ao banco). Antes do meio expediente do calendário, pelo
-   * mesmo motivo das batidas esperadas.
+   * sábado, o sábado e o meio período de 4h, a folga do rodízio zero; para
+   * quem não faz rodízio, a folga em dia útil desconta o que o dia valia (4h
+   * em 24 e 31/12; Elias, 28/12/2026). Antes do meio expediente do
+   * calendário, pelo mesmo motivo das batidas esperadas.
    */
   if (colaborador) {
-    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, calendarioPara(colaborador));
     if (daEscala) return daEscala.previstoMinutos;
   }
 
@@ -911,13 +911,17 @@ export const jornadaDoDia = (colaboradorId: string, data: string): JornadaDia =>
  * Só o saldo POSITIVO dobra: o que faltou num feriado de meio expediente
  * é débito comum. Só feriado (o da loja da pessoa) — domingo não — e só a
  * partir de `INICIO_DO_FERIADO_EM_DOBRO`.
+ *
+ * VÉSPERA NÃO É FERIADO (Elias, 28/12/2026): 24 e 31/12 estão no
+ * calendário só para dizer que o dia é de 4h. A hora extra deles conta
+ * simples, mesmo que o RH cadastre o dia.
  */
 export const dobroDoFeriado = (
   colaborador: Colaborador | undefined,
   data: string,
   saldoDoDia: number
 ): number => {
-  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO) return 0;
+  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO || ehVespera(data)) return 0;
   return fonte.feriadoEm(data, colaborador?.loja) ? saldoDoDia : 0;
 };
 

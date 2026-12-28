@@ -124,6 +124,29 @@ test('feriado de uma loja não vale para as outras', () => {
   );
 });
 
+test('AS VÉSPERAS (24 E 31/12) PREVEEM 4h SEM CADASTRO, E O CADASTRO VENCE', () => {
+  /**
+   * Em 24/12/2026 a rede abriu de 8h às 12h, e quem está fora da escala
+   * (os estagiários) teve o dia inteiro previsto: débito de até 1h58 por
+   * ter vindo no horário da loja (Elias, 28/12/2026).
+   */
+  comCalendario([], () => {
+    for (const loja of ['Pirassununga', 'Descalvado', 'Santa Rita']) {
+      expect(feriadoEm('2026-12-24', loja as any)?.minutosPrevistos).toBe(240);
+      expect(feriadoEm('2027-12-31', loja as any)?.minutosPrevistos).toBe(240);
+    }
+    // O Natal continua fechado, e a véspera não vira feriado em outro dia
+    expect(feriadoEm('2026-12-25', 'Pirassununga' as any)?.minutosPrevistos).toBe(0);
+    expect(feriadoEm('2026-12-23', 'Pirassununga' as any)).toBeUndefined();
+  });
+  comCalendario(
+    [{ id: 'v', data: '2026-12-24', nome: 'Rede fechada', minutosPrevistos: 0, criadoEm: '' }],
+    () => {
+      expect(feriadoEm('2026-12-24', 'Pirassununga' as any)?.nome).toBe('Rede fechada');
+    }
+  );
+});
+
 test('dia sem feriado não inventa feriado', () => {
   comCalendario([], () => {
     expect(feriadoEm('2026-07-10', 'Leme' as any)).toBeUndefined();

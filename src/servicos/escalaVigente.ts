@@ -25,7 +25,7 @@ import {
   diaNoPadrao,
   jornadaDaEscala,
   type DiaDaEscala,
-  type EhFeriado,
+  type CalendarioDoDia,
   type JornadaDaEscala,
   type PessoaNaEscala,
 } from './escala';
@@ -86,10 +86,10 @@ export const estaNaEscala = (colaboradorId: string | undefined, dia: string | un
 };
 
 /** O que a escala diz deste dia desta pessoa — ou nulo, quando ela não está na escala nesse dia. */
-export const jornadaDaEscalaDe = (colaboradorId: string | undefined, dia: string, ehFeriado?: EhFeriado): JornadaDaEscala | null => {
+export const jornadaDaEscalaDe = (colaboradorId: string | undefined, dia: string, calendario?: CalendarioDoDia): JornadaDaEscala | null => {
   if (!estaNaEscala(colaboradorId, dia)) return null;
   const r = registros.get(colaboradorId!)!;
-  return jornadaDaEscala(periodoNoDia(r, dia)!, r.dias, dia, ehFeriado);
+  return jornadaDaEscala(periodoNoDia(r, dia)!, r.dias, dia, calendario);
 };
 
 /**
@@ -97,14 +97,14 @@ export const jornadaDaEscalaDe = (colaboradorId: string | undefined, dia: string
  * Vale o período do primeiro dia da semana em que ela está na escala: quem
  * entra numa quarta tem a semana contada pelo período novo.
  */
-export const abonoDaSemanaDe = (colaboradorId: string | undefined, segunda: string, ehFeriado?: EhFeriado): number | null => {
+export const abonoDaSemanaDe = (colaboradorId: string | undefined, segunda: string, calendario?: CalendarioDoDia): number | null => {
   const r = colaboradorId ? registros.get(colaboradorId) : undefined;
   if (!r) return null;
   const [a, m, d] = segunda.split('-').map(Number);
   for (let i = 0; i < 6; i++) {
     const dia = new Date(Date.UTC(a, m - 1, d + i)).toISOString().slice(0, 10);
     const p = periodoNoDia(r, dia);
-    if (p) return abonoDaSemana(p, r.dias, segunda, ehFeriado);
+    if (p) return abonoDaSemana(p, r.dias, segunda, calendario);
   }
   return null;
 };
