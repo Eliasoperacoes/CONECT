@@ -13,6 +13,18 @@
  * documento chama `linhasDeIdentificacao`. Campo novo entra uma vez só.
  */
 import { Colaborador, ROTULO_NIVEL, turnoDe, minutosDeDiaUtilDe } from '../tipos';
+import { formatarCpf } from './cpf';
+
+/**
+ * O QUE O DOCUMENTO PRECISA E A FICHA NÃO TEM: o CPF (em `cpf_colaborador`,
+ * que nem todo aparelho lê) e a razão social do empregador (em
+ * `estabelecimentos`, pelo CNPJ da ficha). Quem abre o documento busca
+ * antes (`carregarDocumentosDoEspelho`) e entrega aqui.
+ */
+export interface DocumentosDoEmpregado {
+  cpf?: string | null;
+  empregador?: string | null;
+}
 
 export interface CampoDaFicha {
   /** Chave estável — serve de `key` no React e de coluna em exportação */
@@ -116,7 +128,9 @@ export const linhasDeIdentificacao = (
   c: Colaborador,
   responsavel?: Colaborador | null,
   /** O começo do período do documento: o turno e a jornada daquele tempo. */
-  data?: string
+  data?: string,
+  /** O CPF e o empregador, que não moram na ficha (ver `DocumentosDoEmpregado`). */
+  documentos?: DocumentosDoEmpregado
 ): CampoDaFicha[] => {
   const tudo = montarFicha(c, { incluirVazios: true, responsavel, data });
   const daFicha = (chave: string): CampoDaFicha =>
@@ -124,8 +138,14 @@ export const linhasDeIdentificacao = (
 
   return [
     daFicha('nome'),
-    daFicha('matricula'),
+    // Portaria 671/2021, art. 84, II: o espelho identifica o trabalhador
+    // pelo nome e pelo CPF
+    { chave: 'cpf', rotulo: 'CPF', valor: documentos?.cpf ? formatarCpf(documentos.cpf) : '' },
+    // Art. 84, I: o empregador pelo nome e pelo CNPJ — lado a lado no
+    // cabeçalho, que se lê em pares
+    { chave: 'empregador', rotulo: 'Empregador', valor: documentos?.empregador || '' },
     daFicha('cnpj'),
+    daFicha('matricula'),
     daFicha('cargo'),
     daFicha('setor'),
     daFicha('loja'),

@@ -60,6 +60,7 @@ import { AbaFerias } from './AbaFerias';
 import { TabelaEquipe } from './TabelaEquipe';
 import type { SecaoDestino } from '../servicos/centralDeNotificacoes';
 import { mostrarDocumento } from '../servicos/visorDeDocumento';
+import { carregarDocumentosDoEspelho } from '../servicos/estabelecimentos';
 
 interface Props {
   colaboradorAtual: Colaborador;
@@ -375,9 +376,10 @@ export const PainelGestao: React.FC<Props> = ({
     setAba('pendencias');
   };
 
-  const abrirEspelho = (id: string) => {
+  const abrirEspelho = async (id: string) => {
+    const documentos = await carregarDocumentosDoEspelho([id]);
     // No celular, o visor (com Voltar); no computador, uma janela nova
-    mostrarDocumento(servicoPonto.gerarHtmlEspelho(dataInicio, dataFim, [id]));
+    mostrarDocumento(servicoPonto.gerarHtmlEspelho(dataInicio, dataFim, [id], undefined, documentos));
   };
 
   /**

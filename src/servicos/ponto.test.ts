@@ -995,6 +995,26 @@ test('campo não preenchido aparece no espelho como traço, e não some', () => 
 
   expect(html).toContain('CNPJ do empregador');
   expect(html).toContain('Matrícula');
+  // CPF e empregador sem os dados: o campo aparece, com traço
+  expect(html).toContain('<strong>CPF:</strong> —');
+  expect(html).toContain('<strong>Empregador:</strong> —');
+});
+
+test('o espelho mostra o CPF do trabalhador e a razão social do empregador (Portaria 671, art. 84)', () => {
+  equipe = [ELIAS, ANA];
+  colaboradorLogado = ELIAS;
+
+  const html = servicoPonto.gerarHtmlEspelho(
+    '2026-09-16',
+    '2026-09-16',
+    [ANA.id],
+    undefined,
+    new Map([[ANA.id, { cpf: '12345678909', empregador: 'MALACHIAS & PAVAN AUTOPECAS LTDA' }]])
+  );
+
+  expect(html).toContain('<strong>CPF:</strong> 123.456.789-09');
+  // O & escapado: a razão social não quebra o HTML do documento
+  expect(html).toContain('<strong>Empregador:</strong> MALACHIAS &amp; PAVAN AUTOPECAS LTDA');
 });
 
 test('o CSV do período carrega a identificação em toda linha', async () => {

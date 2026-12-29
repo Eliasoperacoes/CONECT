@@ -72,7 +72,7 @@ import { podeUsar } from './permissoes';
  * acusasse.
  */
 import { agora as agoraSincronizado } from './relogio';
-import { linhasDeIdentificacao, contatoEmLinha } from './fichaColaborador';
+import { linhasDeIdentificacao, contatoEmLinha, type DocumentosDoEmpregado } from './fichaColaborador';
 import { temAlcadaSobre, regraAutomaticaDeAlcada, deveSerAvisadoSobre, ehDaMinhaFila } from './organograma';
 import { aplicarTolerancia, auditarDia } from './toleranciaDoPonto';
 import {
@@ -3537,7 +3537,9 @@ class ServicoPonto {
     dataFim: string,
     colaboradorIds?: string[],
     /** O espelho do mês assinado pela pessoa, por id (`assinaturasDoEspelho`). */
-    assinaturas?: Map<string, AssinaturaNoEspelho>
+    assinaturas?: Map<string, AssinaturaNoEspelho>,
+    /** CPF e empregador de cada um, por id (`carregarDocumentosDoEspelho`). */
+    documentos?: Map<string, DocumentosDoEmpregado>
   ): string {
     const todos = this.obterResumoDoPeriodo(dataInicio, dataFim);
     const selecionados = colaboradorIds
@@ -3597,7 +3599,7 @@ class ServicoPonto {
         const responsavel = c.responsavelId
           ? bancoDados.obterColaboradorPorId(c.responsavelId) || null
           : null;
-        const camposDaIdentificacao = linhasDeIdentificacao(c, responsavel, dataInicio).map((campo) =>
+        const camposDaIdentificacao = linhasDeIdentificacao(c, responsavel, dataInicio, documentos?.get(c.id)).map((campo) =>
           campo.chave === 'jornada'
             ? // A jornada do documento é a que vale de fato: sem o contratado
               // preenchido, corre a carga padrão da rede, e o espelho tem de

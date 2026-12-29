@@ -20,6 +20,7 @@ import { diasCorridos } from './justificativas';
 import { servicoPonto, AssinaturaNoEspelho } from './ponto';
 import { nuvem } from './nuvem';
 import { usandoNuvem } from './supabase';
+import { carregarDocumentosDoEspelho } from './estabelecimentos';
 
 /**
  * O QUE ESPERA UMA AÇÃO DA PESSOA no Meu RH: holerite sem assinatura e
@@ -162,13 +163,12 @@ export const prepararMeuEspelho = async (
     }
   }
 
+  const [assinadas, documentos] = await Promise.all([
+    assinaturas ? assinaturas() : Promise.resolve(undefined),
+    carregarDocumentosDoEspelho([colaboradorId]),
+  ]);
   return {
-    html: servicoPonto.gerarHtmlEspelho(
-      periodo.inicio,
-      periodo.fim,
-      [colaboradorId],
-      assinaturas ? await assinaturas() : undefined
-    ),
+    html: servicoPonto.gerarHtmlEspelho(periodo.inicio, periodo.fim, [colaboradorId], assinadas, documentos),
   };
 };
 

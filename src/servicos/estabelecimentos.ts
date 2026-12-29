@@ -13,6 +13,8 @@
  */
 import { usandoNuvem } from './supabase';
 import { nuvem } from './nuvem';
+import { bancoDados } from './bancoDados';
+import type { DocumentosDoEmpregado } from './fichaColaborador';
 
 export interface Estabelecimento {
   /** Só os 14 dígitos. */
@@ -42,6 +44,36 @@ export const carregarEstabelecimentos = async (): Promise<Estabelecimento[]> => 
  * registrador — exigir um CNPJ delas seria inventar um vínculo. Quem não
  * bate pode ficar sem; se tiver, tem de ser um dos estabelecimentos.
  */
+/**
+ * O CPF E O EMPREGADOR DE CADA UM, para o cabeçalho do espelho de ponto
+ * (Portaria 671/2021, art. 84, I e II). O empregador é a razão social do
+ * CNPJ da ficha; o CPF, o que o banco deixa quem abre ler
+ * (`nuvem.cpfsParaDocumento`). Sem nuvem, ou sem resposta, volta vazio e o
+ * espelho sai com "—" nesses campos — nunca deixa de abrir.
+ */
+export const carregarDocumentosDoEspelho = async (ids: string[]): Promise<Map<string, DocumentosDoEmpregado>> => {
+  const documentos = new Map<string, DocumentosDoEmpregado>();
+  if (!usandoNuvem() || ids.length === 0) return documentos;
+  try {
+    // As duas como promessa antes do Promise.all: se uma quebrar na hora,
+    // a outra não fica rejeitada sem ninguém tratar
+    const [lista, cpfs] = await Promise.all([
+      (async () => carregarEstabelecimentos())(),
+      (async () => nuvem.cpfsParaDocumento(ids))(),
+    ]);
+    for (const id of ids) {
+      const cnpj = soDigitos(bancoDados.obterColaboradorPorId(id)?.cnpj);
+      documentos.set(id, {
+        cpf: cpfs.get(id) ?? null,
+        empregador: lista.find((e) => e.cnpj === cnpj)?.razaoSocial ?? null,
+      });
+    }
+  } catch {
+    // O espelho abre do mesmo jeito, com os campos em branco
+  }
+  return documentos;
+};
+
 export const cnpjDaFichaValido = (
   cnpj: string | undefined,
   lista: Estabelecimento[],

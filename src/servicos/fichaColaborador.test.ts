@@ -80,6 +80,23 @@ test('a identificação de documento traz sempre os mesmos campos', () => {
   expect(chaves).toContain('admissao');
 });
 
+test('a identificação do documento traz o CPF do trabalhador e o nome do empregador (art. 84, I e II)', () => {
+  // Sem os dados, os campos aparecem em branco — o espelho mostra o que falta
+  const vazios = linhasDeIdentificacao(pessoa());
+  expect(vazios.find((c) => c.chave === 'cpf')).toEqual({ chave: 'cpf', rotulo: 'CPF', valor: '' });
+  expect(vazios.find((c) => c.chave === 'empregador')?.valor).toBe('');
+
+  const campos = linhasDeIdentificacao(pessoa(), null, undefined, {
+    cpf: '12345678909',
+    empregador: 'R T MALACHIAS AUTO PECAS LTDA',
+  });
+  expect(campos.find((c) => c.chave === 'cpf')?.valor).toBe('123.456.789-09');
+  expect(campos.find((c) => c.chave === 'empregador')?.valor).toBe('R T MALACHIAS AUTO PECAS LTDA');
+  // O CPF vem logo depois do nome: é ele que identifica a pessoa no documento
+  // e o empregador ao lado do CNPJ dele (o cabeçalho se lê em pares)
+  expect(campos.map((c) => c.chave).slice(0, 4)).toEqual(['nome', 'cpf', 'empregador', 'cnpj']);
+});
+
 test('telefone e e-mail vêm marcados, para a tela poder escondê-los', () => {
   const campos = montarFicha(
     pessoa({ telefone: '(19) 99999-0000', email: 'a@b.com', matricula: '1042' })

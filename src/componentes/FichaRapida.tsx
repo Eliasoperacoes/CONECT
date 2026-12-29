@@ -25,6 +25,7 @@ import { mesesFechados, periodoDoMes, rotuloDoMes, rotuloDoHolerite } from '../s
 import { assinaturasDoEspelho, listarRecebimentos } from '../servicos/assinatura';
 import { listarHolerites, abrirDocumento, gerarComprovantes } from '../servicos/rh';
 import { mostrarDocumento, mostrarPdf, mostrarPdfGerado } from '../servicos/visorDeDocumento';
+import { carregarDocumentosDoEspelho } from '../servicos/estabelecimentos';
 import { nuvem } from '../servicos/nuvem';
 import { usandoNuvem } from '../servicos/supabase';
 import { useVoltar } from '../servicos/voltar';
@@ -105,9 +106,12 @@ export const FichaRapida: React.FC<{
     const periodo = periodoDoMes(mes);
     const fim = mes === mesAtual ? hoje : periodo.fim;
     if (usandoNuvem()) await nuvem.sincronizarPonto({ inicio: periodo.inicio, fim });
-    const assinaturas = await assinaturasDoEspelho([pessoa.id], mes);
+    const [assinaturas, documentos] = await Promise.all([
+      assinaturasDoEspelho([pessoa.id], mes),
+      carregarDocumentosDoEspelho([pessoa.id]),
+    ]);
     setOcupado(null);
-    if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(periodo.inicio, fim, [pessoa.id], assinaturas))) {
+    if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(periodo.inicio, fim, [pessoa.id], assinaturas, documentos))) {
       setAviso('Permita as janelas pop-up para abrir o espelho.');
     }
   };

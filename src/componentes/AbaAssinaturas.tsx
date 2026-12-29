@@ -57,6 +57,7 @@ import {
 } from '../servicos/assinaturasDoRH';
 import { dataHoraDeBrasilia } from '../servicos/comprovanteDeHolerite';
 import { mostrarDocumento, mostrarPdf, mostrarPdfGerado } from '../servicos/visorDeDocumento';
+import { carregarDocumentosDoEspelho } from '../servicos/estabelecimentos';
 import { baixarArquivo } from '../servicos/compartilharArquivo';
 import { nuvem } from '../servicos/nuvem';
 import { usandoNuvem } from '../servicos/supabase';
@@ -205,7 +206,8 @@ export const AbaAssinaturas: React.FC<{ colaboradorAtual: Colaborador }> = ({ co
   const abrir = async (item: ItemDeAssinatura) => {
     const { inicio, fim } = periodoDoMes(mes);
     if (item.documento === 'espelho') {
-      if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(inicio, fim, [item.colaboradorId], dados.espelhos))) {
+      const documentos = await carregarDocumentosDoEspelho([item.colaboradorId]);
+      if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(inicio, fim, [item.colaboradorId], dados.espelhos, documentos))) {
         mostrarAviso('Permita as janelas pop-up para abrir o espelho.', true);
       }
       return;
@@ -246,10 +248,11 @@ export const AbaAssinaturas: React.FC<{ colaboradorAtual: Colaborador }> = ({ co
     baixarArquivo(res.pdf, `Holerites assinados ${mes}.pdf`, 'application/pdf');
   };
 
-  const imprimirEspelhos = () => {
+  const imprimirEspelhos = async () => {
     const { inicio, fim } = periodoDoMes(mes);
     const ids = espelhosAssinados.map((i) => i.colaboradorId);
-    if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(inicio, fim, ids, dados.espelhos), { imprimir: true })) {
+    const documentos = await carregarDocumentosDoEspelho(ids);
+    if (!mostrarDocumento(servicoPonto.gerarHtmlEspelho(inicio, fim, ids, dados.espelhos, documentos), { imprimir: true })) {
       mostrarAviso('Permita as janelas pop-up para imprimir os espelhos.', true);
     }
   };

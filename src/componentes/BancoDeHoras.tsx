@@ -62,6 +62,7 @@ import { CartaoNumero, classeDoBotao, type TomDoNumero } from './PadraoWeb';
 import { periodoDosPontosIncompletos } from './PontosIncompletos';
 import { EspelhosIncompletos } from './EspelhosIncompletos';
 import { mostrarDocumento } from '../servicos/visorDeDocumento';
+import { carregarDocumentosDoEspelho } from '../servicos/estabelecimentos';
 import { ModalCadastroColaborador } from './ModalCadastroColaborador';
 import { FotoPresenca } from './FotoPresenca';
 import {
@@ -603,7 +604,7 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
    * Abre a folha de ponto formatada numa janela e dispara a impressão.
    * `ids` vazio imprime o que está em tela; passando um id, imprime só ele.
    */
-  const imprimirEspelho = (ids?: string[]) => {
+  const imprimirEspelho = async (ids?: string[]) => {
     const alvos =
       ids ?? (nivelVisao === 'unidades' ? resumos : equipeExibida).map((r) => r.colaborador.id);
 
@@ -612,9 +613,10 @@ export const BancoDeHoras: React.FC<PropsBancoDeHoras> = ({
       return;
     }
 
+    const documentos = await carregarDocumentosDoEspelho(alvos);
     // No celular, o visor (com Voltar); no computador, a janela de impressão
     if (
-      !mostrarDocumento(servicoPonto.gerarHtmlEspelho(dataInicio, dataFim, alvos, assinaturasDoMes), {
+      !mostrarDocumento(servicoPonto.gerarHtmlEspelho(dataInicio, dataFim, alvos, assinaturasDoMes, documentos), {
         imprimir: true,
       })
     ) {

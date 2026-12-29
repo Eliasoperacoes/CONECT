@@ -1619,6 +1619,38 @@ class PonteNuvem {
   }
 
   /**
+   * O CPF DE CADA PESSOA, PARA O ESPELHO (Portaria 671/2021, art. 84, II).
+   *
+   * Nenhuma leitura nova é liberada: cada um vê só o CPF que o banco já lhe
+   * mostra. Em `cpf_colaborador`, a própria pessoa e quem cuida de pessoas.
+   * O líder não lê essa tabela, mas lê a marcação original de quem está na
+   * alçada dele — e ela guarda o CPF de quem bateu; vale a mais recente.
+   * Quem nunca bateu e não está ao alcance fica sem: o espelho mostra "—".
+   */
+  async cpfsParaDocumento(ids: string[]): Promise<Map<string, string>> {
+    const cpfs = new Map<string, string>();
+    if (!supabase || ids.length === 0) return cpfs;
+    const { data } = await supabase.from('cpf_colaborador').select('colaborador_id, cpf').in('colaborador_id', ids);
+    for (const l of (data ?? []) as Array<{ colaborador_id: string; cpf: string }>) cpfs.set(l.colaborador_id, l.cpf);
+    await Promise.all(
+      ids
+        .filter((id) => !cpfs.has(id))
+        .map(async (id) => {
+          const { data: ultima } = await supabase!
+            .from('marcacoes_originais')
+            .select('cpf')
+            .eq('colaborador_id', id)
+            .neq('cpf', '')
+            .order('registrado_em', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (ultima?.cpf) cpfs.set(id, ultima.cpf as string);
+        })
+    );
+    return cpfs;
+  }
+
+  /**
    * AS MARCAÇÕES FORA DA JORNADA QUE ESPERAM DECISÃO, das pessoas que quem
    * chama pode decidir (marcacoes_para_tratar, tratamento-da-marcacao.sql).
    * `null`: o SQL ainda não rodou, ou o banco não respondeu.
