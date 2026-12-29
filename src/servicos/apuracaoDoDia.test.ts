@@ -176,10 +176,7 @@ test('o dia que fechou com pedido de "dia sem fechar" pendente é reapurado', ()
 test('o módulo só importa regras puras: ele vai inteiro para o servidor', () => {
   const fonte = readFileSync(join(import.meta.dir, 'apuracaoDoDia.ts'), 'utf8');
   const imports = [...fonte.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-  expect(imports.sort()).toEqual(['../tipos', './escala', './escalaVigente', './feriadosNacionais', './toleranciaDoPonto']);
-  // O calendário calculado (a véspera de 24 e 31/12) também é folha
-  const nacionais = readFileSync(join(import.meta.dir, 'feriadosNacionais.ts'), 'utf8');
-  expect([...nacionais.matchAll(/from\s+'([^']+)'/g)]).toHaveLength(0);
+  expect(imports.sort()).toEqual(['../tipos', './escalaVigente', './toleranciaDoPonto']);
   // E a tolerância também é folha
   const tolerancia = readFileSync(join(import.meta.dir, 'toleranciaDoPonto.ts'), 'utf8');
   expect([...tolerancia.matchAll(/from\s+'([^']+)'/g)]).toHaveLength(0);

@@ -51,9 +51,8 @@ var semanaComSabado = (diasDaPessoa, dia) => {
   const segunda = segundaDaSemana(dia);
   return diasDaPessoa.some((d) => diaDaSemana(d.dia) === 6 && segundaDaSemana(d.dia) === segunda && (d.codigo === "trabalha" || d.codigo === "meio_periodo"));
 };
-var diaComum = () => null;
-var calendarioPelosFeriados = (feriadoNoDia) => (dia) => feriadoNoDia(dia)?.minutosPrevistos ?? null;
-var codigoNoDia = (d, calendario) => calendario(d.dia) === 0 ? "feriado" : d.codigo;
+var nenhumFeriado = () => false;
+var codigoNoDia = (d, ehFeriado) => ehFeriado(d.dia) ? "feriado" : d.codigo;
 var diaNoPadrao = (pessoa, dia) => {
   if (pessoa.fazRodizio || dia < INICIO_DA_ESCALA)
     return null;
@@ -62,11 +61,11 @@ var diaNoPadrao = (pessoa, dia) => {
     return null;
   return { colaboradorId: pessoa.colaboradorId, dia, codigo: semana === 6 ? "folga" : "trabalha" };
 };
-var jornadaDaEscala = (pessoa, diasDaPessoa, dia, calendario = diaComum) => {
+var jornadaDaEscala = (pessoa, diasDaPessoa, dia, ehFeriado = nenhumFeriado) => {
   const doDia = diasDaPessoa.find((d) => d.dia === dia) ?? diaNoPadrao(pessoa, dia);
   if (!doDia)
     return null;
-  const codigo = codigoNoDia(doDia, calendario);
+  const codigo = codigoNoDia(doDia, ehFeriado);
   const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;
   const h = horarioDaPessoaNoDia(pessoa.horario, dia);
   const diaInteiro = minutosDoHorario(h);
@@ -74,12 +73,11 @@ var jornadaDaEscala = (pessoa, diasDaPessoa, dia, calendario = diaComum) => {
     return { codigo, horario: null, previstoMinutos: 0 };
   }
   if (codigo === "folga") {
-    if (!util || pessoa.fazRodizio)
-      return { codigo, horario: null, previstoMinutos: 0 };
-    return { codigo, horario: null, previstoMinutos: Math.min(diaInteiro, calendario(dia) ?? diaInteiro) };
+    return { codigo, horario: null, previstoMinutos: util && !pessoa.fazRodizio ? diaInteiro : 0 };
   }
   if (codigo === "meio_periodo" || codigo === "trabalha" && diaDaSemana(dia) === 6) {
-    return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: MINUTOS_DO_SABADO_DA_ESCALA };
+    const previsto = codigo === "meio_periodo" && util && !pessoa.fazRodizio ? diaInteiro : MINUTOS_DO_SABADO_DA_ESCALA;
+    return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: previsto };
   }
   if (pessoa.fazRodizio && h.intervaloSaida && h.intervaloRetorno && semanaComSabado(diasDaPessoa, dia)) {
     const curto = { ...h, intervaloRetorno: deMinutos(emMinutos(h.intervaloRetorno) - ENCURTAMENTO_DO_ALMOCO_NA_SEMANA_COM_SABADO) };
@@ -125,11 +123,11 @@ var estaNaEscala = (colaboradorId, dia) => {
   const p = periodoNoDia(r, dia);
   return !!p && (r.porDia.has(dia) || !!diaNoPadrao(p, dia));
 };
-var jornadaDaEscalaDe = (colaboradorId, dia, calendario) => {
+var jornadaDaEscalaDe = (colaboradorId, dia, ehFeriado) => {
   if (!estaNaEscala(colaboradorId, dia))
     return null;
   const r = registros.get(colaboradorId);
-  return jornadaDaEscala(periodoNoDia(r, dia), r.dias, dia, calendario);
+  return jornadaDaEscala(periodoNoDia(r, dia), r.dias, dia, ehFeriado);
 };
 var turnoDaEscala = (colaboradorId, dia) => {
   if (!colaboradorId || !dia || !estaNaEscala(colaboradorId, dia))
@@ -534,61 +532,11 @@ function aplicarTolerancia(dados) {
   return resultado;
 }
 
-// src/servicos/feriadosNacionais.ts
-var emTexto = (ano, mes, dia) => `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
-var domingoDePascoa = (ano) => {
-  const a = ano % 19;
-  const b = Math.floor(ano / 100);
-  const c = ano % 100;
-  const d = Math.floor(b / 4);
-  const e = b % 4;
-  const f = Math.floor((b + 8) / 25);
-  const g = Math.floor((b - f + 1) / 3);
-  const h = (19 * a + b - d - g + 15) % 30;
-  const i = Math.floor(c / 4);
-  const k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7;
-  const m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const mes = Math.floor((h + l - 7 * m + 114) / 31);
-  const dia = (h + l - 7 * m + 114) % 31 + 1;
-  return new Date(ano, mes - 1, dia, 12);
-};
-var deslocar = (base, dias) => {
-  const d = new Date(base);
-  d.setDate(d.getDate() + dias);
-  return emTexto(d.getFullYear(), d.getMonth() + 1, d.getDate());
-};
-var feriadosNacionaisDe = (ano) => {
-  const pascoa = domingoDePascoa(ano);
-  const lista = [
-    { data: emTexto(ano, 1, 1), nome: "Confraternização Universal", minutosPrevistos: 0 },
-    { data: deslocar(pascoa, -47), nome: "Carnaval", minutosPrevistos: 0 },
-    { data: deslocar(pascoa, -2), nome: "Sexta-feira Santa", minutosPrevistos: 0 },
-    { data: emTexto(ano, 4, 21), nome: "Tiradentes", minutosPrevistos: 0 },
-    { data: emTexto(ano, 5, 1), nome: "Dia do Trabalho", minutosPrevistos: 0 },
-    { data: deslocar(pascoa, 60), nome: "Corpus Christi", minutosPrevistos: 0 },
-    { data: emTexto(ano, 9, 7), nome: "Independência do Brasil", minutosPrevistos: 0 },
-    { data: emTexto(ano, 10, 12), nome: "Nossa Senhora Aparecida", minutosPrevistos: 0 },
-    { data: emTexto(ano, 11, 2), nome: "Finados", minutosPrevistos: 0 },
-    { data: emTexto(ano, 11, 15), nome: "Proclamação da República", minutosPrevistos: 0 },
-    { data: emTexto(ano, 11, 20), nome: "Consciência Negra", minutosPrevistos: 0 },
-    { data: emTexto(ano, 12, 25), nome: "Natal", minutosPrevistos: 0 }
-  ];
-  return lista.sort((a, b) => a.data.localeCompare(b.data));
-};
-var VESPERAS = [
-  { mesDia: "12-24", nome: "Véspera de Natal (8h às 12h)" },
-  { mesDia: "12-31", nome: "Véspera de Ano-Novo (8h às 12h)" }
-];
-var MINUTOS_DA_VESPERA = 4 * 60;
-var vesperaEm = (data) => {
-  const v = VESPERAS.find(({ mesDia }) => data.slice(5) === mesDia);
-  return v && { data, nome: v.nome, minutosPrevistos: MINUTOS_DA_VESPERA };
-};
-var ehVespera = (data) => !!vesperaEm(data);
-
 // src/servicos/apuracaoDoDia.ts
-var calendarioPara = (colaborador) => calendarioPelosFeriados((dia) => fonte.feriadoEm(dia, colaborador.loja));
+var feriadoFechadoPara = (colaborador) => (dia) => {
+  const f = fonte.feriadoEm(dia, colaborador.loja);
+  return !!f && f.minutosPrevistos === 0;
+};
 var SEM_FONTE = new Proxy({}, {
   get: () => {
     throw new Error("Regras do ponto sem fonte de dados: chame usarFonteDaApuracao antes.");
@@ -649,7 +597,7 @@ var marcacoesEsperadas = (data, colaborador) => {
   if (feriado && feriado.minutosPrevistos === 0)
     return [];
   if (colaborador) {
-    const daEscala = jornadaDaEscalaDe(colaborador.id, data, calendarioPara(colaborador));
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
     if (daEscala) {
       if (!daEscala.horario)
         return [];
@@ -682,7 +630,7 @@ var cargaPrevistaEmMinutos = (colaborador, data) => {
   if (feriado && feriado.minutosPrevistos === 0)
     return 0;
   if (colaborador) {
-    const daEscala = jornadaDaEscalaDe(colaborador.id, data, calendarioPara(colaborador));
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data, feriadoFechadoPara(colaborador));
     if (daEscala)
       return daEscala.previstoMinutos;
   }
@@ -824,7 +772,7 @@ var jornadaDoDia = (colaboradorId, data) => {
   };
 };
 var dobroDoFeriado = (colaborador, data, saldoDoDia) => {
-  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO || ehVespera(data))
+  if (saldoDoDia <= 0 || data < INICIO_DO_FERIADO_EM_DOBRO)
     return 0;
   return fonte.feriadoEm(data, colaborador?.loja) ? saldoDoDia : 0;
 };
@@ -986,6 +934,49 @@ var situacaoNaLista = (ausencias, colaboradorId, data, afastamentos = [], diasAb
   return abonado ? "abonado_outro" : "normal";
 };
 
+// src/servicos/feriadosNacionais.ts
+var emTexto = (ano, mes, dia) => `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+var domingoDePascoa = (ano) => {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = (h + l - 7 * m + 114) % 31 + 1;
+  return new Date(ano, mes - 1, dia, 12);
+};
+var deslocar = (base, dias) => {
+  const d = new Date(base);
+  d.setDate(d.getDate() + dias);
+  return emTexto(d.getFullYear(), d.getMonth() + 1, d.getDate());
+};
+var feriadosNacionaisDe = (ano) => {
+  const pascoa = domingoDePascoa(ano);
+  const lista = [
+    { data: emTexto(ano, 1, 1), nome: "Confraternização Universal", minutosPrevistos: 0 },
+    { data: deslocar(pascoa, -47), nome: "Carnaval", minutosPrevistos: 0 },
+    { data: deslocar(pascoa, -2), nome: "Sexta-feira Santa", minutosPrevistos: 0 },
+    { data: emTexto(ano, 4, 21), nome: "Tiradentes", minutosPrevistos: 0 },
+    { data: emTexto(ano, 5, 1), nome: "Dia do Trabalho", minutosPrevistos: 0 },
+    { data: deslocar(pascoa, 60), nome: "Corpus Christi", minutosPrevistos: 0 },
+    { data: emTexto(ano, 9, 7), nome: "Independência do Brasil", minutosPrevistos: 0 },
+    { data: emTexto(ano, 10, 12), nome: "Nossa Senhora Aparecida", minutosPrevistos: 0 },
+    { data: emTexto(ano, 11, 2), nome: "Finados", minutosPrevistos: 0 },
+    { data: emTexto(ano, 11, 15), nome: "Proclamação da República", minutosPrevistos: 0 },
+    { data: emTexto(ano, 11, 20), nome: "Consciência Negra", minutosPrevistos: 0 },
+    { data: emTexto(ano, 12, 25), nome: "Natal", minutosPrevistos: 0 }
+  ];
+  return lista.sort((a, b) => a.data.localeCompare(b.data));
+};
+
 // src/servicos/feriadosMunicipais.ts
 var ESTADUAIS_SP = [
   { dia: 9, mes: 7, nome: "Revolução Constitucionalista" }
@@ -1050,7 +1041,7 @@ var feriadoNaLista = (cadastrados, data, loja) => {
       criadoEm: ""
     };
   }
-  const nacional = feriadosNacionaisDe(ano).find((f) => f.data === data) ?? vesperaEm(data);
+  const nacional = feriadosNacionaisDe(ano).find((f) => f.data === data);
   if (!nacional)
     return;
   return {

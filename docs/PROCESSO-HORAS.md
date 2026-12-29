@@ -190,12 +190,12 @@ Quem autoriza a folga que consome saldo?
 > fechado viram +8h. Domingo continua 1 para 1. O texto abaixo é o retrato
 > de antes.
 >
-> **Atualização (28/12/2026):** 24 e 31/12 são **véspera**, não feriado: o
-> calendário calculado (`vesperaEm`, em `feriadosNacionais.ts`) prevê 4h
-> (8h às 12h) sem cadastro, e a hora extra nelas conta simples. Na escala,
-> o meio período prevê 4h para todos, e a folga de quem não faz rodízio
-> desconta só as 4h do dia. Cadastrar o dia na tabela `feriados` vence a
-> véspera.
+> **Atualização (29/12/2026):** 24 e 31/12 não são feriado nem dia de 4h no
+> calendário. Na escala, quem não faz rodízio tem o dia inteiro previsto no
+> meio período (8h às 12h → deve 4h24) e na folga (deve 8h24); quem faz
+> rodízio tem 4h e o resto da semana abonado (`jornadaDaEscala` e
+> `abonoDaSemana`, em `escala.ts`). É a regra da planilha da escala. Entre
+> 28 e 29/12 o sistema previu 4h para todos (`vesperaEm`); foi desfeito.
 
 Feriado é tratado como dia útil comum. Na prática ninguém bate ponto no
 feriado, e como dia sem batida não é apurado, não gera débito — **funciona

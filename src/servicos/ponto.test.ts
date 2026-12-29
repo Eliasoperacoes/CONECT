@@ -5368,28 +5368,3 @@ test('a escala no espelho: a folga, as férias e a folga que desconta têm nome;
   expect(linhasDoRodape(totaisDoEspelho(sem)).some((l) => l.rotulo.startsWith('Abonado'))).toBe(false);
   expect(conteudoDoEspelho(sem, '2026-09-14', '2026-09-20')).not.toContain('abonadoEscala');
 });
-
-test('a véspera (24/12) no espelho: a folga e o meio período da escala dizem o que são; fora da escala, o nome da véspera', async () => {
-  const { registrarEscala } = await import('./escalaVigente');
-  const horario = { entrada: '07:30', saida: '17:30', intervaloSaida: '12:36', intervaloRetorno: '14:12' };
-  registrarEscala(
-    [
-      { colaboradorId: ANA.id, fazRodizio: true, horario },
-      { colaboradorId: ELIAS.id, fazRodizio: false, horario },
-    ],
-    [
-      { colaboradorId: ANA.id, dia: '2026-12-24', codigo: 'meio_periodo' },
-      { colaboradorId: ELIAS.id, dia: '2026-12-24', codigo: 'folga' },
-    ]
-  );
-  try {
-    // Sem cadastro nenhum: a véspera vem do calendário calculado
-    expect(motivoSemMarcacao('2026-12-24', 'entrada', ELIAS as any)).toBe('Folga · desconta do banco');
-    expect(servicoPonto.obterJornadaDoDia(ELIAS.id, '2026-12-24').minutosPrevistos).toBe(240);
-    expect(motivoSemMarcacao('2026-12-24', 'saida_almoco', ANA as any)).toBe('8h às 12h');
-    expect(motivoSemMarcacao('2026-12-24', 'saida_almoco', DO_TURNO_A as any)).toBe('Véspera de Natal (8h às 12h)');
-    expect(servicoPonto.obterJornadaDoDia(DO_TURNO_A.id, '2026-12-24').minutosPrevistos).toBe(240);
-  } finally {
-    registrarEscala([], []);
-  }
-});

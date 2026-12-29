@@ -17,8 +17,7 @@
  * O ABONO (decisão do Elias): para quem faz rodízio, o previsto do dia é o da
  * escala, e o que falta para a jornada da semana é ABONADO — a empresa paga,
  * não entra no banco. Quem não faz rodízio (e a 5x2) tem o dia útil inteiro
- * como previsto: o que trabalhar a menos vai para o banco. O meio período
- * de 24 e 31/12 (8h às 12h) prevê 4h para todos (Elias, 28/12/2026).
+ * como previsto: o que trabalhar a menos (24 e 31/12) vai para o banco.
  *
  * Só regras puras e tipos: vai inteiro para a função de servidor.
  */
@@ -221,28 +220,13 @@ export const semanaComSabado = (diasDaPessoa: DiaDaEscala[], dia: string): boole
 };
 
 /**
- * O QUE O CALENDÁRIO DIZ DO DIA, para a loja da pessoa: nulo no dia comum,
- * zero na loja fechada, os minutos do dia no meio expediente (24 e 31/12:
- * 240).
- *
- * A loja fechada vence o código: feriado é feriado mesmo quando a planilha
+ * O calendário vence o código: feriado é feriado mesmo quando a planilha
  * escreve "Trabalha" (o Carnaval em Porto Ferreira). Trabalhar nele é feriado
  * trabalhado — hora extra em dobro na apuração —, não dia útil da escala.
- *
- * O meio expediente limita a folga de quem não faz rodízio: a folga desconta
- * o que o dia valia, e não o dia inteiro (Elias, 28/12/2026).
  */
-export type CalendarioDoDia = (dia: string) => number | null;
-const diaComum: CalendarioDoDia = () => null;
-
-/** O calendário a partir da pergunta "que feriado vale neste dia" — a mesma para a apuração, o espelho e a tela. */
-export const calendarioPelosFeriados =
-  (feriadoNoDia: (dia: string) => { minutosPrevistos: number } | undefined): CalendarioDoDia =>
-  (dia) =>
-    feriadoNoDia(dia)?.minutosPrevistos ?? null;
-
-const codigoNoDia = (d: DiaDaEscala, calendario: CalendarioDoDia): CodigoDaEscala =>
-  calendario(d.dia) === 0 ? 'feriado' : d.codigo;
+export type EhFeriado = (dia: string) => boolean;
+const nenhumFeriado: EhFeriado = () => false;
+const codigoNoDia = (d: DiaDaEscala, ehFeriado: EhFeriado): CodigoDaEscala => (ehFeriado(d.dia) ? 'feriado' : d.codigo);
 
 /**
  * O PADRÃO DE QUEM NÃO FAZ RODÍZIO, para o dia que a planilha não traz.
@@ -269,12 +253,9 @@ export const diaNoPadrao = (pessoa: PessoaNaEscala, dia: string): DiaDaEscala | 
  *
  * - Feriado, folga, férias, falta e "não se aplica": não é dia de trabalho.
  *   Para quem faz rodízio, prevê zero. Para quem não faz, a FOLGA EM DIA
- *   ÚTIL desconta do banco o que o dia valia: o dia inteiro, ou as 4h do
- *   meio expediente do calendário (a folga de 24 ou 31/12).
- * - Sábado trabalhado e meio período: 8h às 12h, 4h previstas para todos.
- *   Até 28/12/2026 o meio período em dia útil de quem não faz rodízio
- *   previa o dia inteiro, e quem veio de 8h às 12h em 24/12 levou 4h24 de
- *   débito. O Elias corrigiu: o dia era de 4h, para todos.
+ *   ÚTIL prevê o dia inteiro — é a folga de 24 ou 31/12 que vai para o banco.
+ * - Sábado trabalhado e meio período: 8h às 12h. Para quem não faz rodízio,
+ *   o meio período em dia útil prevê o dia inteiro (as 4h24 vão ao banco).
  * - Dia útil trabalhado: o horário da pessoa; na semana com sábado, quem faz
  *   rodízio volta do almoço 36 min antes e o dia tem 9h.
  */
@@ -282,11 +263,11 @@ export const jornadaDaEscala = (
   pessoa: PessoaNaEscala,
   diasDaPessoa: DiaDaEscala[],
   dia: string,
-  calendario: CalendarioDoDia = diaComum
+  ehFeriado: EhFeriado = nenhumFeriado
 ): JornadaDaEscala | null => {
   const doDia = diasDaPessoa.find((d) => d.dia === dia) ?? diaNoPadrao(pessoa, dia);
   if (!doDia) return null;
-  const codigo = codigoNoDia(doDia, calendario);
+  const codigo = codigoNoDia(doDia, ehFeriado);
   const util = diaDaSemana(dia) >= 1 && diaDaSemana(dia) <= 5;
   // O horário que valia NAQUELE dia (em 14/12, o almoço de 1h30)
   const h = horarioDaPessoaNoDia(pessoa.horario, dia);
@@ -296,11 +277,11 @@ export const jornadaDaEscala = (
     return { codigo, horario: null, previstoMinutos: 0 };
   }
   if (codigo === 'folga') {
-    if (!util || pessoa.fazRodizio) return { codigo, horario: null, previstoMinutos: 0 };
-    return { codigo, horario: null, previstoMinutos: Math.min(diaInteiro, calendario(dia) ?? diaInteiro) };
+    return { codigo, horario: null, previstoMinutos: util && !pessoa.fazRodizio ? diaInteiro : 0 };
   }
   if (codigo === 'meio_periodo' || (codigo === 'trabalha' && diaDaSemana(dia) === 6)) {
-    return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: MINUTOS_DO_SABADO_DA_ESCALA };
+    const previsto = codigo === 'meio_periodo' && util && !pessoa.fazRodizio ? diaInteiro : MINUTOS_DO_SABADO_DA_ESCALA;
+    return { codigo, horario: { ...HORARIO_DO_SABADO_DA_ESCALA }, previstoMinutos: previsto };
   }
   // Dia útil trabalhado
   if (pessoa.fazRodizio && h.intervaloSaida && h.intervaloRetorno && semanaComSabado(diasDaPessoa, dia)) {
@@ -322,22 +303,22 @@ export const abonoDaSemana = (
   pessoa: PessoaNaEscala,
   diasDaPessoa: DiaDaEscala[],
   segunda: string,
-  calendario: CalendarioDoDia = diaComum
+  ehFeriado: EhFeriado = nenhumFeriado
 ): number => {
   if (!pessoa.fazRodizio) return 0;
   const daSemana = diasDaPessoa.filter((d) => segundaDaSemana(d.dia) === segunda);
   const neutros = new Set<CodigoDaEscala>(['feriado', 'ferias', 'falta', 'nao_se_aplica']);
-  const conta = daSemana.filter((d) => !neutros.has(codigoNoDia(d, calendario)));
+  const conta = daSemana.filter((d) => !neutros.has(codigoNoDia(d, ehFeriado)));
   // O dia útil da jornada é 8h24. No dia TRABALHADO de 14/12 (almoço de
   // 1h30) o previsto tem 6 min a mais; a jornada sobe junto, para o abono
   // não mudar. Folga em 14/12 não sobe nada: não se paga o almoço de quem
   // não veio.
   const util = (d: DiaDaEscala) => diaDaSemana(d.dia) >= 1 && diaDaSemana(d.dia) <= 5;
   const aMaisNoDia = (d: DiaDaEscala) =>
-    jornadaDaEscala(pessoa, diasDaPessoa, d.dia, calendario)?.codigo === 'trabalha'
+    jornadaDaEscala(pessoa, diasDaPessoa, d.dia, ehFeriado)?.codigo === 'trabalha'
       ? minutosDoHorario(horarioDaPessoaNoDia(pessoa.horario, d.dia)) - minutosDoHorario(pessoa.horario)
       : 0;
   const jornada = conta.filter(util).reduce((soma, d) => soma + MINUTOS_DIA_UTIL_DA_ESCALA + aMaisNoDia(d), 0);
-  const previsto = conta.reduce((soma, d) => soma + (jornadaDaEscala(pessoa, diasDaPessoa, d.dia, calendario)?.previstoMinutos ?? 0), 0);
+  const previsto = conta.reduce((soma, d) => soma + (jornadaDaEscala(pessoa, diasDaPessoa, d.dia, ehFeriado)?.previstoMinutos ?? 0), 0);
   return Math.max(0, jornada - previsto);
 };

@@ -83,25 +83,17 @@ describe('o dia', () => {
     expect(jornadaDaEscala(rodizio, dias, '2026-12-21')?.previstoMinutos).toBe(540);
   });
 
-  test('meio período em dia útil prevê 4h para todos, com ou sem rodízio (Elias, 28/12/2026)', () => {
+  test('quem não faz rodízio: folga e meio período em dia útil preveem o dia inteiro (a diferença vai ao banco)', () => {
     const dias = semana('2026-12-28', [T, T, T, M, H, F]);
     expect(jornadaDaEscala(semRodizio, dias, '2026-12-31')).toEqual({
-      codigo: 'meio_periodo', horario: { entrada: '08:00', saida: '12:00' }, previstoMinutos: 240,
+      codigo: 'meio_periodo', horario: { entrada: '08:00', saida: '12:00' }, previstoMinutos: 504,
     });
-    expect(jornadaDaEscala(rodizio, dias, '2026-12-31')?.previstoMinutos).toBe(240);
-  });
-
-  test('quem não faz rodízio: a folga em dia útil desconta o que o dia valia — o dia inteiro, ou as 4h da véspera', () => {
-    const comFolga = semana('2026-12-21', [F, T, T, F, H, F]);
-    const vespera = (d: string) => (d === '2026-12-24' ? 240 : null);
-    // Dia comum: o dia inteiro
-    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-21', vespera)).toEqual({ codigo: 'folga', horario: null, previstoMinutos: 504 });
-    // Véspera de 4h no calendário: só as 4h
-    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-24', vespera)).toEqual({ codigo: 'folga', horario: null, previstoMinutos: 240 });
+    const comFolga = semana('2026-12-21', [T, T, T, F, H, F]);
+    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-24')).toEqual({ codigo: 'folga', horario: null, previstoMinutos: 504 });
     // O sábado de folga não é dia útil: zero para todos
-    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-26', vespera)?.previstoMinutos).toBe(0);
-    // Quem faz rodízio: folga não desconta nada, véspera ou não
-    expect(jornadaDaEscala(rodizio, comFolga, '2026-12-24', vespera)?.previstoMinutos).toBe(0);
+    expect(jornadaDaEscala(semRodizio, comFolga, '2026-12-26')?.previstoMinutos).toBe(0);
+    // Para quem faz rodízio, o meio período prevê 4h
+    expect(jornadaDaEscala(rodizio, dias, '2026-12-31')?.previstoMinutos).toBe(240);
   });
 
   test('feriado, férias, falta e "não se aplica" não preveem nada; dia fora da escala é nulo', () => {
@@ -114,7 +106,7 @@ describe('o dia', () => {
 
   test('o calendário vence o código: "Trabalha" num feriado é feriado', () => {
     const dias = semana('2027-02-08', [T, T, T, T, F, T]);
-    const carnaval = (d: string) => (d === '2027-02-09' ? 0 : null);
+    const carnaval = (d: string) => d === '2027-02-09';
     expect(jornadaDaEscala(rodizio, dias, '2027-02-09', carnaval)).toEqual({ codigo: 'feriado', horario: null, previstoMinutos: 0 });
     expect(jornadaDaEscala(rodizio, dias, '2027-02-09')?.previstoMinutos).toBe(540);
   });
@@ -143,7 +135,7 @@ describe('o abono da semana (quem faz rodízio)', () => {
 
   test('Carnaval trabalhado: o feriado sai da jornada e não conta como dia útil (2h36)', () => {
     const dias = semana('2027-02-08', [T, T, T, T, F, T]);
-    expect(abonoDaSemana(rodizio, dias, '2027-02-08', (d) => (d === '2027-02-09' ? 0 : null))).toBe(156);
+    expect(abonoDaSemana(rodizio, dias, '2027-02-08', (d) => d === '2027-02-09')).toBe(156);
   });
 
   test('férias a semana toda: nada a abonar; quem não faz rodízio nunca tem abono', () => {
@@ -178,7 +170,7 @@ describe('o padrão de quem não faz rodízio (a 5x2 não tem planilha mensal)',
   });
 
   test('o feriado vence o padrão, como vence a planilha', () => {
-    expect(jornadaDaEscala(semRodizio, [], '2027-03-01', (d) => (d === '2027-03-01' ? 0 : null))?.codigo).toBe('feriado');
+    expect(jornadaDaEscala(semRodizio, [], '2027-03-01', (d) => d === '2027-03-01')?.codigo).toBe('feriado');
   });
 });
 

@@ -86,7 +86,7 @@ import {
 import { situacaoDoDia } from './justificativasCache';
 import { feriadoEm } from './feriadosCache';
 import { abonoDaSemanaDe, estaNaEscala, jornadaDaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
-import { calendarioPelosFeriados, minutosDoHorario as minutosDoHorarioDaEscala, segundaDaSemana, type CodigoDaEscala } from './escala';
+import { minutosDoHorario as minutosDoHorarioDaEscala, segundaDaSemana, type CodigoDaEscala } from './escala';
 import { montarDocumento } from './documento';
 import { codigoDeVerificacao, dataHoraDeBrasilia } from './comprovanteDeHolerite';
 import { temComprovante, montarComprovante, textoDoAvisoDoComprovante } from './comprovanteDeBatida';
@@ -257,18 +257,16 @@ export const motivoSemMarcacao = (
   }
 
   const feriado = feriadoEm(data, colaborador?.loja);
-  if (feriado && feriado.minutosPrevistos === 0) return feriado.nome;
+  if (feriado) return feriado.nome;
 
   /*
     O DIA DA ESCALA SEM TRABALHO SE DIZ (21/12/2026): a folga do rodízio, as
     férias e a falta marcadas na planilha da Dani. Sem isto o dia útil de
     folga caía no fim e o espelho escrevia "Sem intervalo" nas quatro
     colunas. A folga de quem não faz rodízio (24 ou 31/12) desconta do banco.
-    Vem antes do meio expediente do calendário: em 24/12 a folga é folga, e
-    não "Véspera de Natal".
   */
   if (colaborador) {
-    const daEscala = jornadaDaEscalaDe(colaborador.id, data, calendarioPelosFeriados((dia) => feriadoEm(dia, colaborador.loja)));
+    const daEscala = jornadaDaEscalaDe(colaborador.id, data);
     if (daEscala && !daEscala.horario) {
       return daEscala.codigo === 'folga' && daEscala.previstoMinutos > 0
         ? 'Folga · desconta do banco'
@@ -277,8 +275,6 @@ export const motivoSemMarcacao = (
     // 24 e 31/12 em dia útil: o almoço não existe porque o dia é das 8h às 12h
     if (daEscala?.codigo === 'meio_periodo' && !ehSabado(data)) return ROTULO_DO_DIA_DA_ESCALA.meio_periodo;
   }
-
-  if (feriado) return feriado.nome;
 
   if (ehDiaDeFolga(data)) return 'Domingo';
   if (ehSabado(data)) return 'Sábado';
@@ -540,9 +536,12 @@ const abonadoPelaEscala = (resumo: ResumoPontoColaborador): number => {
   if (!datas.length) return 0;
   const inicio = datas[0], fim = datas[datas.length - 1];
   const loja = resumo.colaborador.loja;
-  const calendario = calendarioPelosFeriados((dia) => feriadoEm(dia, loja));
+  const fechado = (dia: string) => {
+    const f = feriadoEm(dia, loja);
+    return !!f && f.minutosPrevistos === 0;
+  };
   const segundas = [...new Set(datas.map(segundaDaSemana))].filter((s) => s >= inicio && s <= fim);
-  return segundas.reduce((soma, s) => soma + (abonoDaSemanaDe(resumo.colaborador.id, s, calendario) ?? 0), 0);
+  return segundas.reduce((soma, s) => soma + (abonoDaSemanaDe(resumo.colaborador.id, s, fechado) ?? 0), 0);
 };
 
 /**

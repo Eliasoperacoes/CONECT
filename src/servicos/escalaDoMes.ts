@@ -20,7 +20,6 @@ import type { Colaborador, Feriado, Loja } from '../tipos';
 import { feriadoEm } from './feriadosCache';
 import { diasNaEscalaDe, pessoaNaEscalaDe } from './escalaVigente';
 import {
-  calendarioPelosFeriados,
   diaDaSemana,
   horarioDaPessoaNoDia,
   jornadaDaEscala,
@@ -128,6 +127,11 @@ export const diasDaEscalaNoMes = (ano: number, mes: number): string[] => {
 /** De onde vem o feriado: o cache do aparelho; os testes passam uma lista. */
 export type FeriadoDaLoja = (dia: string, loja: Loja) => Feriado | undefined;
 
+/** O feriado de loja fechada vence a escala — o mesmo critério da apuração. */
+const fechadoNaLoja = (loja: Loja, feriado: FeriadoDaLoja) => (dia: string): boolean => {
+  const f = feriado(dia, loja);
+  return !!f && f.minutosPrevistos === 0;
+};
 
 /** O que a célula mostra, a partir do que a escala diz do dia. */
 export const marcaDoDia = (
@@ -141,7 +145,7 @@ export const marcaDoDia = (
   const p = pessoaNaEscalaDe(colaboradorId, dia);
   if (!p) return { dia, marca: 'fora_da_escala', horario: null, previstoMinutos: 0 };
   // A mesma conta de jornadaDaEscalaDe (apuração e espelho), sobre os dias dados
-  const j = jornadaDaEscala(p, diasDaPessoa, dia, calendarioPelosFeriados((d) => feriado(d, loja)));
+  const j = jornadaDaEscala(p, diasDaPessoa, dia, fechadoNaLoja(loja, feriado));
   if (!j) return { dia, marca: 'sem_planilha', horario: null, previstoMinutos: 0 };
   const sabado = diaDaSemana(dia) === 6;
   const base = { dia, horario: j.horario, previstoMinutos: j.previstoMinutos };

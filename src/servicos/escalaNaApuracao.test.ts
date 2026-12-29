@@ -68,8 +68,6 @@ beforeEach(() => {
       ...semana('ana', '2027-01-04', [F, T, T, T, T, T]),
       // Semana do Natal: Bia trabalha 24/12 das 8h às 12h e folga o sábado
       ...semana('bia', '2026-12-21', [T, T, T, M, H, F]),
-      // Semana do Ano-Novo: Bia folga segunda (28/12) e a véspera (31/12)
-      ...semana('bia', '2026-12-28', [F, T, T, F, H, F]),
       // Carnaval: a planilha escreve "Trabalha" na terça
       ...semana('ana', '2027-02-08', [T, T, T, T, F, T]),
     ]
@@ -107,30 +105,14 @@ describe('quem faz rodízio', () => {
 });
 
 describe('quem não faz rodízio', () => {
-  test('24/12 das 8h às 12h: espera entrada e saída, prevê 4h e fecha zerado (Elias, 28/12/2026)', () => {
-    // Até 28/12 previa o dia inteiro, e as 4h24 iam de débito ao banco
+  test('24/12 das 8h às 12h: espera entrada e saída, prevê o dia inteiro e as 4h24 ficam de débito', () => {
+    // Mesmo com o calendário marcando meio expediente, vale a escala da pessoa
     feriados.push({ data: '2026-12-24', nome: 'Véspera de Natal', minutosPrevistos: 240 });
     dia('bia', '2026-12-24', ['08:00', '12:00']);
     expect(marcacoesEsperadas('2026-12-24', BIA)).toEqual(['entrada', 'saida']);
     const j = jornadaDoDia('bia', '2026-12-24');
-    expect([j.minutosPrevistos, j.minutosTrabalhados, j.saldoMinutos]).toEqual([240, 240, 0]);
+    expect([j.minutosPrevistos, j.minutosTrabalhados, j.saldoMinutos]).toEqual([504, 240, -264]);
     expect(abonoDaSemanaDe('bia', '2026-12-21')).toBe(0);
-  });
-
-  test('folga na véspera (31/12): desconta as 4h do dia, e não 8h24', () => {
-    feriados.push({ data: '2026-12-31', nome: 'Véspera de Ano-Novo', minutosPrevistos: 240 });
-    expect([cargaPrevistaEmMinutos(BIA, '2026-12-31'), marcacoesEsperadas('2026-12-31', BIA)]).toEqual([240, []]);
-    // Sem a véspera no calendário, a folga em dia útil desconta o dia inteiro
-    expect(cargaPrevistaEmMinutos(BIA, '2026-12-28')).toBe(504);
-  });
-
-  test('a hora extra na véspera conta simples: véspera não é feriado', () => {
-    feriados.push({ data: '2026-12-24', nome: 'Véspera de Natal', minutosPrevistos: 240 });
-    dia('bia', '2026-12-24', ['07:00', '12:30']);
-    const j = jornadaDoDia('bia', '2026-12-24');
-    expect(j.dobroDoFeriadoMinutos).toBe(0);
-    expect(j.saldoMinutos).toBe(j.tolerancia.saldoApurado);
-    expect(j.saldoMinutos).toBeGreaterThan(0);
   });
 
   test('o almoço não encurta: dia útil comum de 8h24', () => {

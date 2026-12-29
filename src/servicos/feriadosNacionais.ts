@@ -101,29 +101,3 @@ export const feriadosNacionaisDe = (ano: number): FeriadoNacional[] => {
 
   return lista.sort((a, b) => a.data.localeCompare(b.data));
 };
-
-/**
- * AS VÉSPERAS DE 24 E 31/12: A REDE ABRE DE 8h ÀS 12h.
- *
- * Não são feriado, nem entram na lista acima (que é do país): o dia é mais
- * curto, e só isso. O calendário as consulta depois dos feriados
- * (`feriadoNaLista`), para o dia prever 4h a quem está fora da escala
- * (estagiários, 24/12/2026) e para a folga de quem não faz rodízio
- * descontar 4h, e não o dia inteiro (Elias, 28/12/2026). A hora extra nelas
- * conta simples (`dobroDoFeriado`). Ano em que a rede funcionar diferente, o
- * RH cadastra o dia e o cadastro vence.
- */
-const VESPERAS = [
-  { mesDia: '12-24', nome: 'Véspera de Natal (8h às 12h)' },
-  { mesDia: '12-31', nome: 'Véspera de Ano-Novo (8h às 12h)' },
-] as const;
-const MINUTOS_DA_VESPERA = 4 * 60;
-
-/** A véspera deste dia (AAAA-MM-DD), se ele for 24 ou 31/12. */
-export const vesperaEm = (data: string): FeriadoNacional | undefined => {
-  const v = VESPERAS.find(({ mesDia }) => data.slice(5) === mesDia);
-  return v && { data, nome: v.nome, minutosPrevistos: MINUTOS_DA_VESPERA };
-};
-
-/** 24 ou 31/12: meio expediente de costume, não feriado. */
-export const ehVespera = (data: string): boolean => !!vesperaEm(data);

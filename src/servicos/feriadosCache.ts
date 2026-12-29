@@ -17,7 +17,7 @@
  * **Não acrescente import aqui.** Há teste conferindo.
  */
 import { Feriado, Loja, INFORMACOES_LOJAS } from '../tipos';
-import { feriadosNacionaisDe, vesperaEm } from './feriadosNacionais';
+import { feriadosNacionaisDe } from './feriadosNacionais';
 import { feriadosLocaisDe, cidadeDaLoja } from './feriadosMunicipais';
 import { lerLista } from './cacheDeLeitura';
 
@@ -124,8 +124,7 @@ export const feriadoNaLista = (
     };
   }
 
-  // A véspera (24 e 31/12, de 8h às 12h) vem por último: não é feriado, só um dia de 4h
-  const nacional = feriadosNacionaisDe(ano).find((f) => f.data === data) ?? vesperaEm(data);
+  const nacional = feriadosNacionaisDe(ano).find((f) => f.data === data);
   if (!nacional) return undefined;
 
   return {
