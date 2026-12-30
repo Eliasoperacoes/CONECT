@@ -9,7 +9,10 @@
 -- hash da marcação: a linha do registro tipo "7" que vai para o arquivo é
 -- a mesma que entrou no hash. Um lugar só.
 --
---   1 (cabeçalho) · 2, 5 e 7 na ordem do NSR · 9 (trailer) · assinatura
+--   1 (cabeçalho) · 2, 5, 6 e 7 na ordem do NSR · 9 (trailer) · assinatura
+--
+-- 30/12/2026: entra o tipo "6" (queda e volta do serviço do REP-P).
+-- Rodar DEPOIS de servico-do-rep.sql, que cria a coluna `evento`.
 --
 -- Por estabelecimento (CNPJ) e por período (Anexo IX, item 12). Só quem
 -- cuida de pessoas gera. A assinatura vai num .p7s à parte (CAdES, ICP-
@@ -75,6 +78,7 @@ declare
   v_cabeca text;
   v_n2     int;
   v_n5     int;
+  v_n6     int;
   v_n7     int;
 begin
   if not public.cuido_de_pessoas() then
@@ -112,7 +116,7 @@ begin
   linha := v_cabeca || public.afd_crc16(v_cabeca);
   return next;
 
-  -- Registros 2, 5 e 7 do período, na ordem do NSR
+  -- Registros 2, 5, 6 e 7 do período, na ordem do NSR
   return query
   with registros as (
     -- Tipo "2": inclusão ou alteração do empregador (331 posições)
@@ -144,6 +148,18 @@ begin
      where v.cnpj = v_cnpj and v.tipo = 5
        and (v.gravado_em at time zone 'America/Sao_Paulo')::date between p_inicio and p_fim
     union all
+    -- Tipo "6": evento sensível. No REP-P, "08" (indisponibilidade) e "07"
+    -- (disponibilidade) do serviço, gravados pelo vigia (servico-do-rep.sql).
+    -- 36 posições; o leiaute não tem CRC neste registro
+    select v.nsr,
+           public.afd_numero(v.nsr::text, 9) || '6'
+        || public.afd_data_hora(v.gravado_em)
+        || v.evento,
+           false
+      from public.eventos_rep v
+     where v.cnpj = v_cnpj and v.tipo = 6
+       and (v.gravado_em at time zone 'America/Sao_Paulo')::date between p_inicio and p_fim
+    union all
     -- Tipo "7": a marcação (137 posições) — os campos 1 a 7 são os do hash
     select o.nsr,
            public.afd_marcacao_sem_hash(o.nsr, o.registrado_em, o.cpf, o.registrado_em, o.coletor, o.offline)
@@ -162,6 +178,8 @@ begin
    where v.cnpj = v_cnpj and v.tipo = 2 and (v.gravado_em at time zone 'America/Sao_Paulo')::date between p_inicio and p_fim;
   select count(*) into v_n5 from public.eventos_rep v
    where v.cnpj = v_cnpj and v.tipo = 5 and (v.gravado_em at time zone 'America/Sao_Paulo')::date between p_inicio and p_fim;
+  select count(*) into v_n6 from public.eventos_rep v
+   where v.cnpj = v_cnpj and v.tipo = 6 and (v.gravado_em at time zone 'America/Sao_Paulo')::date between p_inicio and p_fim;
   select count(*) into v_n7 from public.marcacoes_originais o
    where o.cnpj_empregador = v_cnpj and o.data between p_inicio and p_fim;
 
@@ -171,7 +189,7 @@ begin
     || lpad('0', 9, '0')
     || lpad('0', 9, '0')
     || lpad(v_n5::text, 9, '0')
-    || lpad('0', 9, '0')
+    || lpad(v_n6::text, 9, '0')
     || lpad(v_n7::text, 9, '0')
     || '9';
   return next;
